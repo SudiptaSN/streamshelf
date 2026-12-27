@@ -341,6 +341,8 @@ internal fun StremioPlayerControls(
                             icon = Icons.Rounded.Subtitles,
                             label = if (showLabels) "Subtitles" else null,
                             contentDescription = "Subtitles",
+                            highlight = state.subtitlesActive,
+                            accent = accent,
                             onClick = { onOpenSubtitles() },
                         )
                         ActionTile(

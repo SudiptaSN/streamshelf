@@ -65,8 +65,8 @@ import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The player's own menus, opened by the controller's subtitle (CC) and settings (gear) buttons. */
-enum class PlayerMenu { SUBTITLES, SETTINGS }
+/** The player's own menus, opened by the controller's subtitle (CC), audio, and settings (gear) buttons. */
+enum class PlayerMenu { SUBTITLES, AUDIO, SETTINGS }
 
 /**
  * One line of a track menu. [id] is what the activity knows the choice by (-1: "Off" or
@@ -143,7 +143,11 @@ fun BoxScope.PlayerMenuPanel(
         Column {
             Row(Modifier.fillMaxWidth().padding(start = if (onTv) 28.dp else 20.dp, end = 4.dp, top = if (onTv) 28.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (menu == PlayerMenu.SUBTITLES) "Subtitles" else "Playback settings",
+                    when (menu) {
+                        PlayerMenu.SUBTITLES -> "Subtitles"
+                        PlayerMenu.AUDIO -> "Audio"
+                        PlayerMenu.SETTINGS -> "Playback settings"
+                    },
                     style = if (onTv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = if (onTv) Palette.Text else PanelText,
                     modifier = Modifier.weight(1f),
@@ -154,11 +158,35 @@ fun BoxScope.PlayerMenuPanel(
                 when (menu) {
                     PlayerMenu.SUBTITLES -> {
                         choices(content.subtitles, accent, onSubtitle)
+                        if (content.subtitles.size <= 1) {
+                            item(key = "no-subs") {
+                                Text(
+                                    "No built-in or addon subtitles found for this stream yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (onTv) Palette.TextDim else PanelTextDim,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
                         if (subtitleStyle != null) {
                             subtitleStyleItems(subtitleStyle, onSubtitleStyle, styleBackground, accent, accentBg)
                         }
                         if (onSubtitleDelay != null) {
                             subtitleDelayItem(subtitleDelayMs, onSubtitleDelay, accent)
+                        }
+                    }
+                    PlayerMenu.AUDIO -> {
+                        if (content.audio.isEmpty()) {
+                            item(key = "single-audio") {
+                                Text(
+                                    "Only one audio track in this stream.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (onTv) Palette.TextDim else PanelTextDim,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                )
+                            }
+                        } else {
+                            choices(content.audio, accent, onAudio)
                         }
                     }
                     PlayerMenu.SETTINGS -> {

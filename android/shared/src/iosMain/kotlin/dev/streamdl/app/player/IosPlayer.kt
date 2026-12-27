@@ -651,6 +651,7 @@ private class Session(
                     engine.subtitleTracks().map { MenuChoice(it.id, it.name, null, it.id == current) },
             )
         }
+        PlayerMenu.AUDIO,
         PlayerMenu.SETTINGS -> {
             val current = engine.currentAudio()
             PlayerMenuContent(

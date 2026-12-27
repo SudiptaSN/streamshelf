@@ -70,6 +70,18 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         }
 
     /**
+     * When true (default), every new video starts with subtitles OFF while keeping ALL built-in
+     * and addon subtitle tracks enabled and selectable in the CC menu. Picking a subtitle inside
+     * a video only applies to that playback session instead of overwriting this default.
+     */
+    var subtitlesOffByDefault: Boolean
+        get() = prefs.getBoolean(KEY_SUBS_OFF_DEFAULT, true)
+        set(value) {
+            prefs.putBoolean(KEY_SUBS_OFF_DEFAULT, value)
+            if (value) prefs.putString(KEY_LANGUAGE, "")
+        }
+
+    /**
      * The subtitle choice made last in the player's subtitle menu:
      * `""` (default) = subtitles off (picker stays fully enabled), else language code ("en", "bn", ...).
      */
@@ -108,6 +120,7 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         const val KEY_COLOR = "subtitle_color"
         const val KEY_BOLD = "subtitle_bold"
         const val KEY_OFFSET = "subtitle_offset_pct"
+        const val KEY_SUBS_OFF_DEFAULT = "subtitles_off_by_default"
         const val KEY_LANGUAGE = "subtitle_language"
         const val KEY_SW_DECODER = "prefer_software_decoder"
         const val KEY_RESIZE = "resize_mode_ordinal"

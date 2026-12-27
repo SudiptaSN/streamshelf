@@ -176,6 +176,7 @@ internal class PlayerUiState {
      */
     var controlsAlpha by mutableFloatStateOf(0f)
     var subtitleStyle by mutableStateOf(SubtitleStyle())
+    var subtitlesActive by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
 
     /** With [error]: "Try again" and "Other streams" make sense (a stream, not a downloaded file). */
@@ -497,8 +498,9 @@ class PlayerActivity : ComponentActivity() {
             request.stream?.sizeBytes, movie = request.season == null && request.episode == null,
             text = listOfNotNull(request.stream?.name, request.stream?.description, request.stream?.filename).joinToString(" "),
         )
+        val initialSubLang = if (prefs.subtitlesOffByDefault) "" else prefs.subtitleLanguage
         val player = buildPlayer(
-            this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
+            this, headers, initialSubLang, subtitleLinks, failedDecoders, stream, keepMs,
             preferSoftware = prefs.preferSoftwareDecoder,
             subtitleDelayMs = { ui.subtitleDelayMs },
         )
@@ -1379,7 +1381,7 @@ class PlayerActivity : ComponentActivity() {
         }
         // Only the very same one: else the best by language is shown already.
         choices.subtitle?.takeIf { prefs?.subtitleLanguage != "" }?.let { wanted ->
-            val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT)
+            val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT, includeForced = true)
             sameTrack(wanted, subtitles.map { (group, i) -> trackChoice(group.getTrackFormat(i)) })?.let { subtitles[it] }
                 ?.let { (group, i) -> parameters.showSubtitle(group, i) }
         }
@@ -1637,6 +1639,8 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun noteSubtitleChoice(parameters: TrackSelectionParameters) {
         val prefs = prefs ?: return
+        // Respect global "Subtitles off by default" — per-video subtitle picks apply only to this session.
+        if (prefs.subtitlesOffByDefault) return
         val chosen = parameters.overrides.values.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.trackIndices.isNotEmpty() }
         if (chosen != null) {
             val language = chosen.mediaTrackGroup.getFormat(chosen.trackIndices[0]).language
@@ -1673,14 +1677,14 @@ class PlayerActivity : ComponentActivity() {
         hideControls()
     }
 
-    /** The tracks of [type] a menu can offer: supported, and not forced (those are always shown). */
-    private fun menuTracks(tracks: Tracks, type: Int): List<Pair<Tracks.Group, Int>> {
+    /** The tracks of [type] a menu can offer: supported tracks, optionally including forced tracks. */
+    private fun menuTracks(tracks: Tracks, type: Int, includeForced: Boolean = false): List<Pair<Tracks.Group, Int>> {
         val out = ArrayList<Pair<Tracks.Group, Int>>()
         for (group in tracks.groups) {
             if (group.type != type) continue
             for (i in 0 until group.length) {
                 if (!group.isTrackSupported(i)) continue
-                if (group.getTrackFormat(i).selectionFlags and C.SELECTION_FLAG_FORCED != 0) continue
+                if (!includeForced && group.getTrackFormat(i).selectionFlags and C.SELECTION_FLAG_FORCED != 0) continue
                 out += group to i
             }
         }
@@ -1691,7 +1695,7 @@ class PlayerActivity : ComponentActivity() {
         val tracks = player.currentTracks
         val parameters = player.trackSelectionParameters
 
-        val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT)
+        val subtitles = menuTracks(tracks, C.TRACK_TYPE_TEXT, includeForced = true)
         menuSubtitles = subtitles
         val subtitleOn = subtitles.any { (group, i) -> group.isTrackSelected(i) }
         // Each line by its language and where it comes from (the controller would call every
@@ -1739,10 +1743,34 @@ class PlayerActivity : ComponentActivity() {
      * id starts with "addon:", its label is the addon's name) is told from a track inside the
      * video by that.
      */
-    private fun subtitleInfo(format: Format): SubtitleTrackInfo = subtitleInfo(
-        format.language, format.label,
-        fromAddon = format.id?.contains("addon:") == true || format.roleFlags and C.ROLE_FLAG_SUPPLEMENTARY != 0,
-    )
+    private fun subtitleFormatTag(mime: String?): String? = when (mime) {
+        androidx.media3.common.MimeTypes.APPLICATION_SUBRIP -> "SRT"
+        androidx.media3.common.MimeTypes.TEXT_SSA -> "ASS"
+        androidx.media3.common.MimeTypes.TEXT_VTT -> "VTT"
+        androidx.media3.common.MimeTypes.APPLICATION_PGS -> "PGS"
+        androidx.media3.common.MimeTypes.APPLICATION_TX3G -> "TX3G"
+        androidx.media3.common.MimeTypes.APPLICATION_TTML -> "TTML"
+        androidx.media3.common.MimeTypes.APPLICATION_DVBSUBS -> "DVB"
+        androidx.media3.common.MimeTypes.APPLICATION_CEA608,
+        androidx.media3.common.MimeTypes.APPLICATION_CEA708,
+        -> "CC"
+        else -> null
+    }
+
+    private fun subtitleInfo(format: Format): SubtitleTrackInfo {
+        val fromAddon = format.id?.contains("addon:") == true || format.roleFlags and C.ROLE_FLAG_SUPPLEMENTARY != 0
+        val enrichedLabel = if (fromAddon) {
+            format.label
+        } else {
+            val parts = buildList {
+                format.label?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                if (format.selectionFlags and C.SELECTION_FLAG_FORCED != 0) add("Forced")
+                subtitleFormatTag(format.sampleMimeType)?.let(::add)
+            }
+            parts.joinToString(" · ").ifEmpty { null }
+        }
+        return subtitleInfo(format.language, enrichedLabel, fromAddon = fromAddon)
+    }
 
     private fun subtitleInfo(file: MediaItem.SubtitleConfiguration): SubtitleTrackInfo = subtitleInfo(file.language, file.label, fromAddon = true)
 
@@ -1776,12 +1804,14 @@ class PlayerActivity : ComponentActivity() {
         val track = menuSubtitles.getOrNull(id)
         if (track == null) {
             choices = choices.copy(subtitle = null)
+            ui.subtitlesActive = false
             // What the controller's own "None" sets: [noteSubtitleChoice] knows it by this.
             parameters.clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
                 .setPreferredTextLanguage(null)
                 .setPreferredTextRoleFlags(0)
         } else {
+            ui.subtitlesActive = true
             parameters.showSubtitle(track.first, track.second)
         }
         player.trackSelectionParameters = parameters.build()
@@ -1950,6 +1980,7 @@ class PlayerActivity : ComponentActivity() {
             val chapters = chaptersOf(tracks)
             nextUp.onChapters(chapters)
             skipIntro.onChapters(chapters)
+            ui.subtitlesActive = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
             showLiveControls()
             // What the track selector made of it: a track above the device's stated limits is still tried.
             val playing = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) || tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)

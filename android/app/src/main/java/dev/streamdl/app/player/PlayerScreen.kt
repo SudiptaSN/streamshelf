@@ -179,7 +179,7 @@ internal fun PlayerScreen(
                     onLock = onToggleLock,
                     onCycleResize = onCycleResize,
                     onOpenSubtitles = { onOpenMenu(PlayerMenu.SUBTITLES) },
-                    onOpenAudio = { onOpenMenu(PlayerMenu.SETTINGS) },
+                    onOpenAudio = { onOpenMenu(PlayerMenu.AUDIO) },
                     onOpenSpeed = { onOpenMenu(PlayerMenu.SETTINGS) },
                     onOpenSettings = { onOpenMenu(PlayerMenu.SETTINGS) },
                     onOtherPlayer = onOtherPlayer,

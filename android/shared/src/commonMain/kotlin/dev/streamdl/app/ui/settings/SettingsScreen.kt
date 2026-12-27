@@ -329,7 +329,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                 Card("Player & Subtitles") {
                     val prefs = remember { PlayerPrefs(Platform.current.settings("player")) }
                     var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
-                    var subsOff by remember { mutableStateOf(prefs.subtitleLanguage == "") }
+                    var subsOff by remember { mutableStateOf(prefs.subtitlesOffByDefault) }
                     var swDecoder by remember { mutableStateOf(prefs.preferSoftwareDecoder) }
                     var resizeOrd by remember { mutableStateOf(prefs.resizeModeOrdinal) }
                     var style by remember { mutableStateOf(prefs.subtitleStyle) }
@@ -340,7 +340,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     }
                     SwitchRow("Subtitles off by default", subsOff) {
                         subsOff = it
-                        prefs.subtitleLanguage = if (it) "" else null
+                        prefs.subtitlesOffByDefault = it
                     }
                     Text(
                         "Keeps subtitles off until you pick one in the player menu (never disables the picker).",
