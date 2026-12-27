@@ -219,7 +219,11 @@ fun StreamDlRoot(startRoute: String? = null) {
         // A link or a notification that started the app is taken up afterwards.
         val firstStart by app.firstStart.collectAsStateWithLifecycle()
         if (startRoute == null && firstStart != false) {
-            Surface(Modifier.fillMaxSize().then(if (onTv) Modifier else Modifier.royalBackdrop()), color = if (onTv) MaterialTheme.colorScheme.background else Color.Transparent) { if (firstStart == true) FirstStart(app) }
+            Surface(
+                Modifier.fillMaxSize().then(if (onTv) Modifier else Modifier.royalBackdrop()),
+                color = if (onTv) MaterialTheme.colorScheme.background else Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+            ) { if (firstStart == true) FirstStart(app) }
             if (onTv) StartScene()
             LaunchedEffect(firstStart) { if (firstStart == true) Start.ready = true }
             return@StreamDlTheme
@@ -285,6 +289,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                     // Without the rail nothing keeps the page clear of a camera cut-out at the side.
                     modifier = Modifier.weight(1f).then(if (showRail) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))),
                     containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets.navigationBars,
                     snackbarHost = {
                         SnackbarHost(snackbar) {

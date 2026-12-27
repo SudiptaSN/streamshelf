@@ -326,7 +326,9 @@ fun StreamDlTheme(content: @Composable () -> Unit) {
         val scheme = remember(resolved) { phoneColors(resolved) }
         val hasPlatform = remember { runCatching { Platform.current }.isSuccess }
         if (hasPlatform) Platform.current.ApplySystemBars(darkIcons = resolved.isLight)
-        return MaterialTheme(colorScheme = scheme, typography = PhoneType, shapes = AppShapes, content = content)
+        return MaterialTheme(colorScheme = scheme, typography = PhoneType, shapes = AppShapes) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+        }
     }
     val type = remember { tvType() }
     MaterialTheme(colorScheme = remember { tvColors() }, typography = type, shapes = TvShapes) {
