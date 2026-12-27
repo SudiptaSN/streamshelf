@@ -16,22 +16,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
-import coil3.compose.LocalPlatformContext
-import coil3.request.ImageRequest
 import dev.streamdl.app.platform.SimilarItem
+import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.PageSide
-import dev.streamdl.app.ui.common.imageModel
+import dev.streamdl.app.ui.common.posterThumbUrl
 import dev.streamdl.app.ui.theme.Palette
 
 /**
@@ -45,14 +40,6 @@ fun MoreLikeThisSection(
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
-    val context = LocalPlatformContext.current
-    LaunchedEffect(items) {
-        val loader = SingletonImageLoader.get(context)
-        items.forEach { item ->
-            val model = imageModel(item.poster, thumb = true) ?: return@forEach
-            loader.enqueue(ImageRequest.Builder(context).data(model).size(360, 540).build())
-        }
-    }
     BoxWithConstraints(modifier = modifier.fillMaxWidth().padding(horizontal = PageSide, vertical = 18.dp)) {
         val cols = when {
             maxWidth >= 900.dp -> 6
@@ -118,11 +105,12 @@ private fun SimilarPosterCard(
                 .border(0.65.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), RoundedCornerShape(12.dp)),
         ) {
             if (!item.poster.isNullOrBlank()) {
-                AsyncImage(
-                    model = imageModel(item.poster, thumb = true),
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
+                Artwork(
+                    source = posterThumbUrl(item.poster),
+                    title = item.name,
                     modifier = Modifier.fillMaxSize(),
+                    showTitle = false,
+                    fallbackSource = item.poster,
                 )
             }
             val rating = item.rating?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }
@@ -141,20 +129,22 @@ private fun SimilarPosterCard(
                 )
             }
         }
-        Text(
-            item.name,
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = Palette.Text,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (!item.year.isNullOrBlank()) {
+        Column(Modifier.padding(horizontal = 2.dp, vertical = 1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                item.year,
-                style = MaterialTheme.typography.labelSmall,
-                color = Palette.TextDim,
-                maxLines = 1,
+                item.name,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = Palette.Text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (!item.year.isNullOrBlank()) {
+                Text(
+                    item.year,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Palette.TextDim,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

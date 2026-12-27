@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.withFontPadding
 
 /**
  * Dynamic theme palette backing all phone/tablet screens from [ThemeState].
@@ -259,15 +260,18 @@ private fun phoneColors(t: SchemeTokens) = if (t.isLight) {
 }
 
 private val PhoneType = Typography().let { base ->
-    base.copy(
-        displaySmall = base.displaySmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black, letterSpacing = (-0.025).em),
-        headlineMedium = base.headlineMedium.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.025).em),
-        headlineSmall = base.headlineSmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em),
-        titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em),
-        titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.005).em),
-        titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        bodyMedium = base.bodyMedium.copy(lineHeight = 20.sp),
-        labelSmall = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.015.em, lineHeight = 16.sp, fontFeatureSettings = "tnum"),
+    withFontPadding(
+        base.copy(
+            displaySmall = base.displaySmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black, letterSpacing = 0.sp),
+            headlineMedium = base.headlineMedium.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.sp),
+            headlineSmall = base.headlineSmall.copy(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
+            titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
+            titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+            titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            bodyMedium = base.bodyMedium.copy(lineHeight = 21.sp),
+            bodySmall = base.bodySmall.copy(lineHeight = 18.sp),
+            labelSmall = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.015.em, lineHeight = 18.sp, fontFeatureSettings = "tnum"),
+        ),
     )
 }
 

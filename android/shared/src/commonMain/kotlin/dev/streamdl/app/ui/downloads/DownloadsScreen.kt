@@ -81,6 +81,7 @@ import dev.streamdl.app.ui.common.formatBytes
 import dev.streamdl.app.ui.common.formatEta
 import dev.streamdl.app.ui.common.formatSpeed
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.posterThumbUrl
 import dev.streamdl.app.ui.common.rememberRowMenu
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.icons.CheckCircle
@@ -572,7 +573,7 @@ private fun ShowDownloadGroupCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Artwork(
-                group.poster,
+                posterThumbUrl(group.poster),
                 group.title,
                 Modifier
                     .width(50.dp)
@@ -580,6 +581,7 @@ private fun ShowDownloadGroupCard(
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClickLabel = "Open ${group.title}", onClick = onOpenShow),
                 showTitle = false,
+                fallbackSource = group.poster,
             )
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(group.title, style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -636,7 +638,7 @@ private fun DownloadRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!inGroup) {
-            Artwork(item.poster, item.title, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
+            Artwork(posterThumbUrl(item.poster), item.title, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false, fallbackSource = item.poster)
         }
         Column(Modifier.weight(1f).padding(start = if (inGroup) 0.dp else 14.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (inGroup) {
@@ -777,7 +779,7 @@ private fun TitleRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall)) {
-            Artwork(poster, name, Modifier.fillMaxSize(), showTitle = false)
+            Artwork(posterThumbUrl(poster), name, Modifier.fillMaxSize(), showTitle = false, fallbackSource = poster)
             if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
         }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

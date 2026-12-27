@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,10 +120,14 @@ fun Artwork(
     tile: Brush = PlaceholderBrush,
     /** Without a title: something quiet to look at when there is no picture. For large ones. */
     mark: Boolean = false,
+    /** Retried once if [source] (e.g. a resized CDN thumbnail) fails to load. */
+    fallbackSource: String? = null,
     onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
 ) {
-    val model = imageModel(source)
+    var useFallback by remember(source, fallbackSource) { mutableStateOf(false) }
+    val activeSource = if (useFallback) fallbackSource else source
+    val model = imageModel(activeSource)
     // Once the picture covers the cell, the title under it is not laid out or drawn any more.
     var loaded by remember(model) { mutableStateOf(false) }
     var failed by remember(model) { mutableStateOf(false) }
@@ -156,8 +161,12 @@ fun Artwork(
                     onShown()
                 },
                 onError = {
-                    failed = true
-                    onFailed()
+                    if (!useFallback && !fallbackSource.isNullOrBlank() && fallbackSource != source) {
+                        useFallback = true
+                    } else {
+                        failed = true
+                        onFailed()
+                    }
                 },
             )
         }
@@ -262,7 +271,7 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
             .then(if (onTv) Modifier else Modifier.border(0.6.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)),
     ) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
-        else TitlePicture(kind, posterThumbUrl(source), name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
+        else TitlePicture(kind, posterThumbUrl(source), name, shape, Modifier.fillMaxSize(), showTitle = false, fallbackSource = source, onFailed = { failed = true })
         if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
     }
     TileCaption(name.takeIf { !asText && !failed }, year, room = failed)
@@ -453,3 +462,6 @@ fun PullableMessage(
 
 /** A local file for Coil (Android: `java.io.File`, iOS: an okio `Path`). */
 expect fun localImageModel(path: String): Any
+
+/** Applies platform font padding on Android phone typography to avoid vertical glyph clipping. */
+expect fun withFontPadding(typography: Typography): Typography

@@ -20,13 +20,13 @@ import okio.buffer
 /** More than any poster or logo has. */
 private const val PICTURE_MAX_BYTES = 20L * 1024 * 1024
 
-/** A screen of posters comes from one CDN: raise concurrency so rows load in parallel instead of waves. */
-private const val PICTURES_MAX_TOTAL = 128
-private const val PICTURES_PER_HOST = 32
+/** A screen of posters comes from one CDN: keep concurrency smooth so visible rows load fast without throttling. */
+private const val PICTURES_MAX_TOTAL = 64
+private const val PICTURES_PER_HOST = 12
 
 /**
- * Coil's downloads, tuned for fast parallel poster loading: high per-host concurrency, HTTP/2,
- * warm connection pool, tight timeouts, long cache-friendly headers, and a response size cap.
+ * Coil's downloads, tuned for smooth parallel poster loading: balanced per-host concurrency, HTTP/2,
+ * warm connection pool, resilient timeouts, safe cache-control defaults, and a response size cap.
  */
 @OptIn(ExperimentalCoilApi::class)
 fun pictureFetcher(maxBytes: Long = PICTURE_MAX_BYTES): NetworkFetcher.Factory =
@@ -39,10 +39,10 @@ fun pictureFetcher(maxBytes: Long = PICTURE_MAX_BYTES): NetworkFetcher.Factory =
                         maxRequestsPerHost = PICTURES_PER_HOST
                     },
                 )
-                .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
+                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                .connectTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .addNetworkInterceptor(LongPosterCache)
                 .addInterceptor(SizeLimit(maxBytes))
@@ -53,18 +53,19 @@ fun pictureFetcher(maxBytes: Long = PICTURE_MAX_BYTES): NetworkFetcher.Factory =
     )
 
 /**
- * Ensures valid image responses are cached aggressively in Coil's disk cache instead of forcing
- * unnecessary revalidation on proxies/CDNs that omit or shorten `Cache-Control`.
+ * Supplies a sensible disk-cache lifetime only when a CDN omits `Cache-Control` altogether.
+ * Explicit `no-store` / `no-cache` / `must-revalidate` headers are respected so transient error
+ * images returned with HTTP 200 are never pinned in cache.
  */
 private object LongPosterCache : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val response = chain.proceed(chain.request())
         if (!response.isSuccessful) return response
-        val cc = response.header("Cache-Control").orEmpty().lowercase()
-        return if (cc.isEmpty() || cc.contains("no-cache") || cc.contains("no-store") || cc.contains("max-age=0") || cc.contains("must-revalidate")) {
+        val cc = response.header("Cache-Control").orEmpty()
+        return if (cc.isBlank()) {
             response.newBuilder()
                 .removeHeader("Pragma")
-                .header("Cache-Control", "public, max-age=2592000")
+                .header("Cache-Control", "public, max-age=604800")
                 .build()
         } else {
             response

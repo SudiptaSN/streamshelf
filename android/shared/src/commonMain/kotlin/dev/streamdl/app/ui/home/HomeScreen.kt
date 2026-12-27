@@ -58,9 +58,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.SingletonImageLoader
-import coil3.compose.LocalPlatformContext
-import coil3.request.ImageRequest
 import dev.streamdl.app.bridge.CatalogRow
 import dev.streamdl.app.bridge.CoreEvent
 import dev.streamdl.app.bridge.DiscoverQuery
@@ -101,10 +98,10 @@ import dev.streamdl.app.ui.common.WidePicture
 import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.common.formatEta
 import dev.streamdl.app.ui.common.hasRemote
-import dev.streamdl.app.ui.common.imageModel
 import dev.streamdl.app.ui.common.loading
 import dev.streamdl.app.ui.common.markIn
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.posterThumbUrl
 import dev.streamdl.app.ui.common.posterClick
 import dev.streamdl.app.ui.common.pulse
 import dev.streamdl.app.ui.common.rememberPulse
@@ -354,15 +351,6 @@ fun HomeScreen(
     val online by app.online.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()
-    val context = LocalPlatformContext.current
-    // Warm the disk & memory cache for the top visible Home posters before the user scrolls to them.
-    LaunchedEffect(state.rows) {
-        val loader = SingletonImageLoader.get(context)
-        state.rows.take(5).flatMap { it.items.take(8) }.forEach { item ->
-            val model = imageModel(item.poster, thumb = true) ?: return@forEach
-            loader.enqueue(ImageRequest.Builder(context).data(model).size(360, 540).build())
-        }
-    }
     // A tap on the Home tab while Home is shown: back to the top.
     LaunchedEffect(listState) {
         app.tabReselected.collect { if (it == Routes.HOME) listState.animateScrollToItem(0) }
@@ -610,7 +598,7 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
                     onClick = onOpen,
                 ),
         ) {
-            Artwork(item.poster, item.name, Modifier.fillMaxSize(), showTitle = false)
+            Artwork(posterThumbUrl(item.poster), item.name, Modifier.fillMaxSize(), showTitle = false, fallbackSource = item.poster)
             // A play badge: the tap continues the title.
             Box(
                 Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color(0xB8080C18))

@@ -50,21 +50,21 @@ fun kindIcon(kind: String): ImageVector = when {
 /** A title's picture in its cell ([Kinds.shape]): a poster cut to fill it, a logo or a cover whole. */
 @Composable
 fun TitlePicture(
-    kind: String, source: String?, name: String, shape: PosterShape, modifier: Modifier = Modifier, showTitle: Boolean = true, onFailed: () -> Unit = {},
+    kind: String, source: String?, name: String, shape: PosterShape, modifier: Modifier = Modifier, showTitle: Boolean = true, fallbackSource: String? = null, onFailed: () -> Unit = {},
 ) {
     when {
-        !Kinds.hasLogo(kind) -> Artwork(source, name, modifier, showTitle, onFailed = onFailed)
-        Kinds.isForListening(kind) && !Kinds.isOnAir(kind) -> Artwork(source, name, modifier, showTitle, contentScale = ContentScale.Fit, onFailed = onFailed)
+        !Kinds.hasLogo(kind) -> Artwork(source, name, modifier, showTitle, fallbackSource = fallbackSource, onFailed = onFailed)
+        Kinds.isForListening(kind) && !Kinds.isOnAir(kind) -> Artwork(source, name, modifier, showTitle, contentScale = ContentScale.Fit, fallbackSource = fallbackSource, onFailed = onFailed)
         // No shape was named: it can be any logo, and gets some room around it.
         else -> Artwork(
-            source, name, modifier, showTitle, contentScale = ContentScale.Fit, onFailed = onFailed,
+            source, name, modifier, showTitle, contentScale = ContentScale.Fit, fallbackSource = fallbackSource, onFailed = onFailed,
             imagePadding = if (shape == PosterShape.POSTER) 10.dp else 0.dp, tile = LogoTile,
         )
     }
 }
 
-/** Longer than a picture takes to fade in. */
-private const val COVERED_MS = 400L
+/** Slightly longer than a network crossfade takes (160 ms). */
+private const val COVERED_MS = 220L
 
 /** [source] as a few soft patches of its colours: decoded tiny and drawn large, which costs next to nothing. */
 @Composable
@@ -104,7 +104,7 @@ fun WidePicture(
         }
         Box(modifier.background(Palette.Slate)) {
             // (The first one stays: the addon may name another poster than the row did.)
-            val under = remember { poster }
+            val under = remember(poster) { poster }
             if (!covered) SoftPicture(under, Modifier.matchParentSize(), keep)
             if (picture != null) Artwork(
                 picture, name, Modifier.matchParentSize(), showTitle = false, tile = SolidColor(Color.Transparent),
