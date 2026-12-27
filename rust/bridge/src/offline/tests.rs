@@ -60,6 +60,7 @@ pub(crate) fn test_ctx_config(root: &Path, change: impl FnOnce(&mut BridgeConfig
         storage_key: Some(vec![7u8; 32]),
         external_transfers: false,
         torrents: None,
+        download_engine: None,
         metered: false,
         library_dir: None,
         library_roots: Vec::new(),

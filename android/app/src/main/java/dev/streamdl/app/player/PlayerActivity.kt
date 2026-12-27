@@ -1,11 +1,18 @@
 package dev.streamdl.app.player
 
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,10 +24,10 @@ import android.util.Rational
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -31,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.clip
+import androidx.core.content.ContextCompat
 import androidx.core.os.BundleCompat
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
@@ -417,6 +425,8 @@ class PlayerActivity : ComponentActivity() {
                 onScrubbingChanged = ::onScrubbingChanged,
                 onBumpTimeout = ::bumpPhoneControlsTimeout,
                 onOpenMenu = ::openMenu,
+                canPip = hasPip && !onTv,
+                onEnterPip = ::enterPip,
             )
         }
 
@@ -824,6 +834,34 @@ class PlayerActivity : ComponentActivity() {
             },
         )
         detector.setIsLongpressEnabled(false)
+        var pinchRatio = 1f
+        var pinchHandled = false
+        val scaleDetector = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    pinchRatio = 1f
+                    pinchHandled = false
+                    return !ui.locked && !failed && !ended && !ui.inPip
+                }
+
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (ui.locked || failed || ended || ui.inPip || pinchHandled) return true
+                    pinchRatio *= detector.scaleFactor
+                    when {
+                        pinchRatio > 1.12f -> {
+                            applyFit(PictureFit.Fill)
+                            pinchHandled = true
+                        }
+                        pinchRatio < 0.88f -> {
+                            applyFit(PictureFit.Whole)
+                            pinchHandled = true
+                        }
+                    }
+                    return true
+                }
+            },
+        )
         view.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN && !onTv && !ui.locked && !ui.live && loaded && !failed && !ui.inPip) {
                 endHold2x()
@@ -838,16 +876,26 @@ class PlayerActivity : ComponentActivity() {
                 hold2xRunnable = r
                 main.postDelayed(r, 380L)
             }
-            if (event.pointerCount > 1) endHold2x()
-            detector.onTouchEvent(event)
+            if (!onTv) scaleDetector.onTouchEvent(event)
+            if (event.pointerCount > 1) {
+                endHold2x()
+                endSwipe(view, seek = false)
+                swipeOver = true
+            } else if (!scaleDetector.isInProgress) {
+                detector.onTouchEvent(event)
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_UP -> {
                     endHold2x()
                     endSwipe(view, seek = true)
+                    pinchRatio = 1f
+                    pinchHandled = false
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     endHold2x()
                     endSwipe(view, seek = false)
+                    pinchRatio = 1f
+                    pinchHandled = false
                 }
             }
             true
@@ -909,6 +957,14 @@ class PlayerActivity : ComponentActivity() {
             staysPaused = false
             if (foreground) openVideo(player) else pendingPrepare = true
             if (fromAddons != null) awaitLateSubtitles(request, fromAddons)
+            if (!ui.live && request.season != null && request.episode != null) {
+                lifecycleScope.launch {
+                    val seg = fetchEpisodeSegments(request.metaId, request.season, request.episode) ?: return@launch
+                    if (this@PlayerActivity.request !== request) return@launch
+                    skipIntro.setExternalIntro(seg.intro)
+                    nextUp.onCreditsAt(seg.outroStartMs)
+                }
+            }
         }
     }
 
@@ -1184,6 +1240,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (pipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipReceiver) }
+            pipReceiverRegistered = false
+        }
         release()
         if (isFinishing) giveBackTorrent()
         if (current?.get() === this) current = null
@@ -1430,14 +1490,19 @@ class PlayerActivity : ComponentActivity() {
         )
     }
 
-    private fun nextFit() {
-        val fit = PictureFit.entries[(ui.film.fit.ordinal + 1) % PictureFit.entries.size]
+    private fun applyFit(fit: PictureFit, persist: Boolean = true, toast: Boolean = true) {
         ui.film.fit = fit
         playerView?.resizeMode = when (fit) {
             PictureFit.Whole -> AspectRatioFrameLayout.RESIZE_MODE_FIT
             PictureFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             PictureFit.Stretch -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         }
+        if (persist) prefs?.resizeModeOrdinal = fit.ordinal
+        if (toast) flashPill(fitShortLabel(fit))
+    }
+
+    private fun nextFit() {
+        applyFit(PictureFit.entries[(ui.film.fit.ordinal + 1) % PictureFit.entries.size], persist = false, toast = false)
     }
 
     /** What lies beside the film goes, and the subtitles have its place again. */
@@ -1546,21 +1611,101 @@ class PlayerActivity : ComponentActivity() {
     // Picture-in-picture
     // ------------------------------------------------------------------------------------
 
+    private val hasPip: Boolean by lazy {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
+    private var pipReceiverRegistered = false
+
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val p = player ?: return
+            when (intent?.action) {
+                ACTION_PIP_PLAY_PAUSE -> if (p.playWhenReady) p.pause() else p.play()
+                ACTION_PIP_BACK -> p.seekBack()
+                ACTION_PIP_NEXT -> nextUp.next()
+            }
+            updatePipParams()
+        }
+    }
+
+    private fun ensurePipReceiver() {
+        if (!hasPip || pipReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(ACTION_PIP_PLAY_PAUSE)
+            addAction(ACTION_PIP_BACK)
+            addAction(ACTION_PIP_NEXT)
+        }
+        ContextCompat.registerReceiver(this, pipReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        pipReceiverRegistered = true
+    }
+
+    private fun pipAction(action: String, iconRes: Int, title: String, requestCode: Int): RemoteAction {
+        val intent = Intent(action).setPackage(packageName)
+        val pending = PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return RemoteAction(Icon.createWithResource(this, iconRes), title, title, pending)
+    }
+
+    private fun pipParams(): PictureInPictureParams {
+        val player = player
+        val size = player?.videoSize
+        val w = if (size != null) size.width * size.pixelWidthHeightRatio else 0f
+        val h = size?.height?.toFloat() ?: 0f
+        // The system accepts ratios between 1:2.39 and 2.39:1.
+        val ratio = if (w > 0f && h > 0f) (w / h).coerceIn(0.42f, 2.38f) else 16f / 9f
+        val isPlaying = player?.playWhenReady == true && loaded && !failed && !ended
+        val actions = buildList {
+            if (!ui.live) add(pipAction(ACTION_PIP_BACK, android.R.drawable.ic_media_rew, "Back 10s", 101))
+            add(
+                pipAction(
+                    ACTION_PIP_PLAY_PAUSE,
+                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                    if (isPlaying) "Pause" else "Play",
+                    102,
+                ),
+            )
+            if (nextUp.state.value.next != null && !ui.live) {
+                add(pipAction(ACTION_PIP_NEXT, android.R.drawable.ic_media_next, "Next", 103))
+            }
+        }
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+            .setActions(actions)
+        playerView?.let { view ->
+            val rect = Rect()
+            if (view.getGlobalVisibleRect(rect) && !rect.isEmpty) {
+                builder.setSourceRectHint(rect)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(isPlaying)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (!hasPip) return
+        ensurePipReceiver()
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    private fun enterPip() {
+        if (!hasPip || !loaded || failed || ended) return
+        ensurePipReceiver()
+        runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         val player = player ?: return
-        if (!loaded || failed || ended || !player.playWhenReady) return
-        runCatching {
-            val size = player.videoSize
-            val w = size.width * size.pixelWidthHeightRatio
-            val h = size.height.toFloat()
-            // The system accepts ratios between 1:2.39 and 2.39:1.
-            val ratio = if (w > 0 && h > 0) (w / h).coerceIn(0.42f, 2.38f) else 16f / 9f
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
-                .build()
-            enterPictureInPictureMode(params)
-        }
+        if (!hasPip || !loaded || failed || ended || !player.playWhenReady) return
+        ensurePipReceiver()
+        runCatching { enterPictureInPictureMode(pipParams()) }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -1925,7 +2070,7 @@ class PlayerActivity : ComponentActivity() {
                 if (t is CancellationException) throw t
                 t.userMessage()
             }
-            if (problem != null) Toast.makeText(this@PlayerActivity, problem, Toast.LENGTH_LONG).show()
+            if (problem != null) flashPill(problem, ms = 3_200L)
         }
     }
 
@@ -1960,6 +2105,7 @@ class PlayerActivity : ComponentActivity() {
                 return
             }
             updateKeepScreenOn()
+            updatePipParams()
             if (playWhenReady || !started || ended || failed || stoppedReported) return
             // At the end the player stops on the last frame: that is ENDED, not PAUSED.
             if (player.playbackState == Player.STATE_ENDED) return
@@ -1969,6 +2115,10 @@ class PlayerActivity : ComponentActivity() {
         /** After a seek finishes or playback parameters change, mirror speed/position instantly. */
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
             ui.playbackSpeed = playbackParameters.speed
+        }
+
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            if (loaded && !failed && !ended) updatePipParams()
         }
 
         override fun onPlayerError(error: PlaybackException) = onError(error)
@@ -2032,6 +2182,7 @@ class PlayerActivity : ComponentActivity() {
             nextUp.onReplay()
         }
         loaded = true
+        updatePipParams()
         if (ui.waiting) {
             // The first picture is there: the controls take over from the spinner.
             ui.waiting = false
@@ -2497,6 +2648,10 @@ class PlayerActivity : ComponentActivity() {
         private const val LIVE_LOST_MESSAGE = "The live stream broke off."
 
         private const val NO_PLAYER_MESSAGE = "The video player could not be started on this device."
+
+        private const val ACTION_PIP_PLAY_PAUSE = "dev.streamdl.app.PIP_PLAY_PAUSE"
+        private const val ACTION_PIP_BACK = "dev.streamdl.app.PIP_BACK"
+        private const val ACTION_PIP_NEXT = "dev.streamdl.app.PIP_NEXT"
 
         private const val OFFLINE_MESSAGE = "You are offline."
 

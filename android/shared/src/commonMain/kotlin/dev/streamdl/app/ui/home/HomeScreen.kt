@@ -629,8 +629,8 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
                     }
                     Menu(expanded = menu, onDismiss = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Remove from Continue watching") },
-                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null) },
+                            text = { Text("Remove from Continue watching", color = if (onTv) Palette.Text else Palette.Rose) },
+                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = if (onTv) Palette.TextDim else Palette.Rose) },
                             onClick = {
                                 menu = false
                                 onRemove()

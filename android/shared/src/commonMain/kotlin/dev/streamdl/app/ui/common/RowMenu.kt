@@ -1,12 +1,13 @@
 package dev.streamdl.app.ui.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.MoreVert
 import dev.streamdl.app.ui.theme.Palette
@@ -29,7 +31,16 @@ class RowAction(val label: String, val danger: Boolean = false, val icon: ImageV
 /** The small menus of the app, all of one shape. On a television a list at the right, under [title]. */
 @Composable
 fun Menu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    if (!onTv) DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.medium, containerColor = Palette.SlateHigh, content = content)
+    if (!onTv) DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(18.dp),
+        containerColor = Palette.GlassDockTop,
+        tonalElevation = 0.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(0.8.dp, Palette.GlassRimTop),
+        content = content,
+    )
     else if (expanded) SidePanel(title, onDismiss, content = content)
 }
 

@@ -10,7 +10,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -28,7 +30,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -41,7 +45,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -59,8 +62,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -292,15 +298,49 @@ fun StreamDlRoot(startRoute: String? = null) {
                     contentColor = MaterialTheme.colorScheme.onBackground,
                     contentWindowInsets = WindowInsets.navigationBars,
                     snackbarHost = {
-                        SnackbarHost(snackbar) {
-                            if (onTv) TvNote(it.visuals.message)
-                            else Snackbar(
-                                it,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).royalGlass(RoundedCornerShape(18.dp), strong = true),
-                                containerColor = Color.Transparent,
-                                contentColor = Palette.Text,
-                                actionColor = Palette.Amber,
-                            )
+                        SnackbarHost(snackbar) { data ->
+                            if (onTv) TvNote(data.visuals.message)
+                            else {
+                                val msg = data.visuals.message
+                                val isError = remember(msg) {
+                                    val low = msg.lowercase()
+                                    "could not" in low || "cannot" in low || "failed" in low || "error" in low || "invalid" in low || "denied" in low
+                                }
+                                val accent = if (isError) Palette.Rose else Palette.Amber
+                                Row(
+                                    modifier = Modifier
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        .widthIn(max = 460.dp)
+                                        .shadow(14.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
+                                        .royalGlass(RoundedCornerShape(22.dp), strong = true)
+                                        .clickable { data.dismiss() }
+                                        .padding(start = 16.dp, end = if (data.visuals.actionLabel != null) 8.dp else 18.dp, top = 11.dp, bottom = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+                                    Text(
+                                        msg,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Palette.Text,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    data.visuals.actionLabel?.let { action ->
+                                        Text(
+                                            action,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accent,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(accent.copy(alpha = 0.14f))
+                                                .clickable { data.performAction() }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     },
                     bottomBar = belowListenBar(atTheEdge = wide || !topLevel) {

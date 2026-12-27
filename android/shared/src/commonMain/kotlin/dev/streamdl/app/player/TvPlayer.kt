@@ -105,7 +105,7 @@ import kotlinx.coroutines.delay
 enum class TvKey { Line, StartOver, Episodes, Back, Play, Forward, Next, Subtitles, Sound, Speed, Fit, Elsewhere }
 
 /** How a picture of another shape stands on the screen. */
-enum class PictureFit(val words: String) { Whole("Whole picture"), Fill("Fill the screen"), Stretch("Stretch") }
+enum class PictureFit(val words: String) { Whole("Fit"), Fill("Crop"), Stretch("Stretch") }
 
 /** Where the film is, asked for while the controls are shown. */
 data class TvPlace(val positionMs: Long, val bufferedMs: Long, val durationMs: Long, val playing: Boolean, val speed: Float)

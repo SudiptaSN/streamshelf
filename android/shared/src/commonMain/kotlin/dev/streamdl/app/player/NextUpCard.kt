@@ -1,7 +1,18 @@
 package dev.streamdl.app.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,26 +20,38 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,10 +61,15 @@ import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.WhiteButton
 import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.SkipNext
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
-import kotlinx.coroutines.cancel
+
+private val NetflixCardBg = Color(0xE80A0D16)
+private val NetflixCardRim = Color(0x3DFFFFFF)
+private val NetflixButtonBase = Color(0xFF2B3140)
+private val NetflixCreditsBg = Color(0x2EFFFFFF)
 
 /** The "Next episode" button of the player's title bar. */
 @Composable
@@ -54,9 +82,10 @@ fun NextEpisodeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 /**
- * The card of [NextUp] over the video. At the top right, under the title bar: the subtitles and
- * the seek bar at the bottom stay clear. [small]: the picture-in-picture window, which takes no
- * touch: one line says what is going on. [side]: the width of a camera cut-out.
+ * The floating popup card of [NextUp] near the end of an episode.
+ * On phone/tablet it renders bottom-right in Netflix style (leaving the show visible behind it),
+ * with a sweeping progress-fill `"Next Episode"` button and `"Watch Credits"` dismiss pill.
+ * [small]: the picture-in-picture window, which takes no touch: one line says what is going on.
  */
 @Composable
 fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, side: Dp = 0.dp, controls: Boolean = false) {
@@ -67,11 +96,20 @@ fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, sid
     } else if (onTv) {
         TvNextUp(next, card, controls, onPlay = nextUp::next, onChoose = nextUp::choose, onKeepWatching = nextUp::keepWatching, onCancel = nextUp::cancel)
     } else {
-        Card(
-            next, card,
-            onPlay = nextUp::next, onChoose = nextUp::choose, onKeepWatching = nextUp::keepWatching, onCancel = nextUp::cancel,
-            modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = side).padding(start = 16.dp, top = 64.dp, end = 16.dp, bottom = 16.dp),
-        )
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 3 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 4 },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(horizontal = side)
+                .padding(start = 16.dp, end = 20.dp, bottom = if (controls) 118.dp else 28.dp),
+        ) {
+            Card(
+                next, card,
+                onPlay = nextUp::next, onChoose = nextUp::choose, onKeepWatching = nextUp::keepWatching, onCancel = nextUp::cancel,
+            )
+        }
     }
 }
 
@@ -84,52 +122,171 @@ private fun Card(
     onChoose: () -> Unit,
     onKeepWatching: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier,
 ) {
-    // Large text gets a wider card, so that the words and the buttons still fit next to each other.
     val textScale = LocalDensity.current.fontScale
     val heading = if (card == NextUpCard.StillThere) "Are you still watching?" else "Next episode"
-    Surface(
-        color = Palette.Night, contentColor = Palette.Text, shape = MaterialTheme.shapes.large, shadowElevation = 8.dp,
-        // A screen reader says that it came up; the countdown in it stays quiet.
-        modifier = modifier.widthIn(max = 304.dp * textScale.coerceIn(1f, 1.5f)).semantics { paneTitle = heading },
+    val shape = RoundedCornerShape(20.dp)
+    var totalSeconds by remember(next.code, next.title) { mutableIntStateOf(0) }
+    val offerSeconds = (card as? NextUpCard.Offer)?.seconds
+    LaunchedEffect(offerSeconds) {
+        if (offerSeconds != null && offerSeconds > totalSeconds) {
+            totalSeconds = offerSeconds
+        }
+    }
+    val targetProgress = when {
+        offerSeconds == null -> 1f
+        totalSeconds <= 0 -> 0f
+        else -> (1f - (offerSeconds.toFloat() / totalSeconds.toFloat())).coerceIn(0f, 1f)
+    }
+    val sweep by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = if (offerSeconds == null) 0 else 950, easing = LinearEasing),
+        label = "nextUpSweep",
+    )
+
+    Column(
+        modifier = Modifier
+            .widthIn(min = 272.dp, max = 372.dp * textScale.coerceIn(1f, 1.35f))
+            .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.55f))
+            .clip(shape)
+            .background(NetflixCardBg)
+            .border(0.9.dp, NetflixCardRim, shape)
+            .padding(14.dp)
+            .semantics { paneTitle = heading },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.padding(12.dp)) {
-            // With the largest text it can be higher than the screen: the words scroll, the buttons stay.
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    EpisodeArtwork(next.picture, next.showPicture, next.title, Modifier.width(96.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (onTv) Text(heading, style = MaterialTheme.typography.titleMedium) else Text(heading.uppercase(), style = Overline, color = Palette.Amber)
-                        Text(next.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                EpisodeArtwork(
+                    next.picture, next.showPicture, next.title,
+                    Modifier.width(108.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)),
+                    showTitle = false,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(heading.uppercase(), style = Overline, color = Palette.Amber)
+                    Text(
+                        next.name,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val note = when (card) {
+                        is NextUpCard.Offer -> card.seconds?.let { "Playing in ${it}\u00A0s" } ?: "Up next"
+                        NextUpCard.Choose -> "No stream from the same source"
+                        NextUpCard.MobileData -> "You are not on Wi-Fi"
+                        NextUpCard.Working -> "Loading episode..."
+                        NextUpCard.Offline -> "You are offline"
+                        NextUpCard.StillThere -> null
+                    }
+                    if (note != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (card == NextUpCard.Working) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = Palette.Amber)
+                            Text(note, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                        }
                     }
                 }
-                val note = when (card) {
-                    is NextUpCard.Offer -> card.seconds?.let { "Starts in $it\u00A0s" }
-                    NextUpCard.Choose -> "No stream from the same source"
-                    NextUpCard.MobileData -> "You are not on Wi-Fi"
-                    NextUpCard.Working -> "Getting the episode..."
-                    NextUpCard.Offline -> "You are offline"
-                    NextUpCard.StillThere -> null
-                }
-                if (note != null) {
-                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (card == NextUpCard.Working) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text(note, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                    }
-                }
-            }
-            FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                when (card) {
-                    is NextUpCard.Offer, NextUpCard.MobileData -> Button(onClick = onPlay) { Text("Play now") }
-                    NextUpCard.Choose -> Button(onClick = onChoose) { Text("Choose a stream") }
-                    NextUpCard.Offline -> Button(onClick = onPlay) { Text("Try again") }
-                    NextUpCard.StillThere -> Button(onClick = onKeepWatching) { Text("Keep watching") }
-                    NextUpCard.Working -> Unit
-                }
-                TextButton(onClick = onCancel) { Text(if (card == NextUpCard.StillThere) "Stop" else "Cancel") }
             }
         }
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (card) {
+                is NextUpCard.Offer -> {
+                    NetflixCountdownButton(
+                        label = "Next Episode",
+                        progress = if (card.seconds == null) 1f else sweep,
+                        onClick = onPlay,
+                    )
+                    CreditsButton(onClick = onCancel)
+                }
+                NextUpCard.MobileData -> {
+                    Button(onClick = onPlay) { Text("Play now") }
+                    TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.85f)) }
+                }
+                NextUpCard.Choose -> {
+                    Button(onClick = onChoose) { Text("Choose a stream") }
+                    TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.85f)) }
+                }
+                NextUpCard.Offline -> {
+                    Button(onClick = onPlay) { Text("Try again") }
+                    TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.85f)) }
+                }
+                NextUpCard.StillThere -> {
+                    Button(onClick = onKeepWatching) { Text("Keep watching") }
+                    TextButton(onClick = onCancel) { Text("Stop", color = Color.White.copy(alpha = 0.85f)) }
+                }
+                NextUpCard.Working -> {
+                    CreditsButton(label = "Cancel", onClick = onCancel)
+                }
+            }
+        }
+    }
+}
+
+/** Netflix-signature button whose bright fill sweeps left-to-right across the countdown. */
+@Composable
+private fun NetflixCountdownButton(label: String, progress: Float, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    val fill = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(NetflixButtonBase)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(fill)
+                .background(Color(0xFFF4F6FB)),
+        )
+        // Base light text (visible on the unfilled track).
+        Row(
+            Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1)
+        }
+        // Dark ink clipped to the lit sweeping bar for crisp Netflix contrast everywhere.
+        Row(
+            Modifier
+                .drawWithContent {
+                    clipRect(right = size.width * fill) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF0A0D16), modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color(0xFF0A0D16), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun CreditsButton(label: String = "Watch Credits", onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(NetflixCreditsBg)
+            .border(0.75.dp, Color(0x38FFFFFF), shape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1)
     }
 }
 

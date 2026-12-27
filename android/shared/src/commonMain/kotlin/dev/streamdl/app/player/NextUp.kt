@@ -180,6 +180,7 @@ class NextUp(
         this.request = request
         request.stream?.let { lastStream = it }
         chapters = emptyList()
+        externalCreditsAtMs = null
         next = null
         mobileDataAgreed = false
         heldBack = null
@@ -216,12 +217,19 @@ class NextUp(
         this.chapters = chapters
     }
 
+    private var externalCreditsAtMs: Long? = null
+
+    /** Online outro/credits start timestamp (e.g. IntroDB), used when chapters don't name credits. */
+    fun onCreditsAt(creditsAtMs: Long?) {
+        externalCreditsAtMs = creditsAtMs
+    }
+
     /** Where the video is; called about twice a second, and also while it is paused. */
     fun onPosition(positionMs: Long, durationMs: Long, speed: Float) {
         if (request == null || over) return
         this.positionMs = positionMs
         this.durationMs = durationMs
-        val timing = nextUpTiming(durationMs, creditsStart(chapters, durationMs)) ?: return
+        val timing = nextUpTiming(durationMs, creditsStart(chapters, durationMs) ?: externalCreditsAtMs) ?: return
         // Away from the end by hand: somebody is there.
         if (_state.value.card == NextUpCard.StillThere && positionMs < timing.showAtMs) waitsForAnswer = false
         if (busy || waitsForAnswer) return

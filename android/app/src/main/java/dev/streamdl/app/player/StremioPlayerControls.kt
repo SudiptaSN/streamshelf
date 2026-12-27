@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons as ComposeIcons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -117,6 +118,8 @@ internal fun StremioPlayerControls(
     onOpenSettings: () -> Unit,
     onOtherPlayer: () -> Unit,
     onTapBackground: () -> Unit,
+    canPip: Boolean = false,
+    onEnterPip: () -> Unit = {},
 ) {
     val accent = if (Palette.isLight) Color(0xFF9CD0FF) else Palette.Amber
     var showRemaining by remember { mutableStateOf(true) }
@@ -190,6 +193,11 @@ internal fun StremioPlayerControls(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+                if (canPip) {
+                    IconButton(onClick = { onBumpTimeout(); onEnterPip() }) {
+                        Icon(ComposeIcons.Rounded.PictureInPictureAlt, contentDescription = "Picture in picture", tint = Color.White)
                     }
                 }
                 if (hasNext && !state.live) NextEpisodeButton(onClick = { onBumpTimeout(); onNext() })

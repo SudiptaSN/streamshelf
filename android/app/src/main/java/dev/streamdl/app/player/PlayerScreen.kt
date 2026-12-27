@@ -69,11 +69,7 @@ import dev.streamdl.app.ui.tv.MessagePage
 private val OverlayGlassBg = Color(0x94070B14)
 private val OverlayGlassRim = Color(0x38FFFFFF)
 
-internal fun fitShortLabel(fit: PictureFit): String = when (fit) {
-    PictureFit.Whole -> "Fit"
-    PictureFit.Fill -> "Fill"
-    PictureFit.Stretch -> "Stretch"
-}
+internal fun fitShortLabel(fit: PictureFit): String = fit.words
 
 /**
  * Full-screen player UI wrapping ExoPlayer's [PlayerView] surface:
@@ -113,6 +109,8 @@ internal fun PlayerScreen(
     onScrubbingChanged: (Boolean) -> Unit = {},
     onBumpTimeout: () -> Unit = {},
     onOpenMenu: (PlayerMenu) -> Unit = {},
+    canPip: Boolean = false,
+    onEnterPip: () -> Unit = {},
 ) {
     val next by nextUp.state.collectAsState()
     StreamDlTheme {
@@ -184,6 +182,8 @@ internal fun PlayerScreen(
                     onOpenSettings = { onOpenMenu(PlayerMenu.SETTINGS) },
                     onOtherPlayer = onOtherPlayer,
                     onTapBackground = onHideControls,
+                    canPip = canPip,
+                    onEnterPip = onEnterPip,
                 )
             }
 

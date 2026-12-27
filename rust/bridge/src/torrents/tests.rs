@@ -201,7 +201,20 @@ struct App {
 }
 
 fn options() -> TorrentOptions {
-    TorrentOptions { enabled: true, accepted: true, mobile_data: false }
+    TorrentOptions {
+        enabled: true,
+        accepted: true,
+        mobile_data: false,
+        peer_limit: 250,
+        max_parallel: 6,
+        connect_timeout_secs: 3,
+        upload_limit_kbps: 0,
+        download_limit_kbps: 0,
+        dht_enabled: true,
+        seed_after_finish: false,
+        max_trackers: 100,
+        extra_trackers: Vec::new(),
+    }
 }
 
 fn app(root: &Path, rules: Rules) -> App {
@@ -840,7 +853,7 @@ fn turned_off_while_watching() {
     let app = app(tmp.path(), rules());
     let s = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
     let video = block_on(app.downloads.resolve_stream(s.clone())).unwrap();
-    app.ctx.set_torrent_options(TorrentOptions { enabled: false, accepted: false, mobile_data: false });
+    app.ctx.set_torrent_options(TorrentOptions { enabled: false, accepted: false, ..options() });
     app.downloads.torrent_options_changed();
     assert!(block_on(app.downloads.resolve_stream(s)).is_err());
     wait_for("the torrent to close", || !app.is_open());

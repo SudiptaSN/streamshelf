@@ -3,23 +3,29 @@ package dev.streamdl.app.ui.common
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +70,7 @@ import dev.streamdl.app.ui.theme.Stage
 import dev.streamdl.app.ui.theme.lampOf
 import dev.streamdl.app.ui.theme.lamplit
 import dev.streamdl.app.ui.theme.poster
+import dev.streamdl.app.ui.theme.royalGlass
 import dev.streamdl.app.ui.tv.PanelLine
 import dev.streamdl.app.ui.tv.Plan
 import dev.streamdl.app.ui.tv.Scene
@@ -175,7 +183,28 @@ internal fun TvTab(
 
 @Composable
 fun DropdownMenuItem(text: @Composable () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier, leadingIcon: (@Composable () -> Unit)? = null, trailingIcon: (@Composable () -> Unit)? = null) {
-    if (!onTv) return androidx.compose.material3.DropdownMenuItem(text, onClick, modifier, leadingIcon = leadingIcon, trailingIcon = trailingIcon)
+    if (!onTv) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onClick)
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (leadingIcon != null) CompositionLocalProvider(LocalContentColor provides Palette.TextDim) { leadingIcon() }
+            Box(Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalContentColor provides Palette.Text) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)) { text() }
+                }
+            }
+            if (trailingIcon != null) CompositionLocalProvider(LocalContentColor provides Palette.TextDim) { trailingIcon() }
+        }
+        return
+    }
     PanelLine(onClick, modifier, begins = trailingIcon != null) {
         leadingIcon?.invoke()
         Box(Modifier.weight(1f)) { ProvideTextStyle(MaterialTheme.typography.labelLarge) { text() } }
@@ -194,11 +223,26 @@ fun ModalBottomSheet(
     containerColor: Color = if (onTv) Palette.Night else Palette.SheetSurface, contentColor: Color = Palette.Text,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!onTv) return androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onDismissRequest, sheetState = sheetState, sheetGesturesEnabled = sheetGesturesEnabled, dragHandle = dragHandle,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp,
-        containerColor = containerColor, contentColor = contentColor, content = content,
-    )
+    if (!onTv) {
+        val handle: (@Composable () -> Unit)? = dragHandle ?: {
+            Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 38.dp, height = 4.dp).clip(CircleShape).background(Palette.Outline.copy(alpha = 0.55f)))
+            }
+        }
+        val scrim = if (Palette.isLight) Color(0x52000000) else Color(0x9902040A)
+        return androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = onDismissRequest,
+            sheetState = sheetState,
+            sheetGesturesEnabled = sheetGesturesEnabled,
+            dragHandle = handle,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            tonalElevation = 0.dp,
+            scrimColor = scrim,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            content = content,
+        )
+    }
     Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false)) {
         // The page gives way to it: the picture moves to the left, and the title under it.
         DisposableEffect(Unit) {
@@ -227,16 +271,51 @@ fun ModalBottomSheet(
 /** In a question on a television: its answers are keys, all alike. */
 private val LocalAsked = compositionLocalOf { false }
 
-/** A question. On a television it is asked at the right, and the remote begins at the answer that changes nothing. */
+/** A question. Modern frosted glass dialog on phones; side panel on televisions. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AlertDialog(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, modifier: Modifier = Modifier, dismissButton: (@Composable () -> Unit)? = null, icon: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null, containerColor: Color = if (onTv) Palette.Slate else Palette.DialogSurface,
 ) {
-    if (!onTv) return androidx.compose.material3.AlertDialog(
-        onDismissRequest, confirmButton, modifier, dismissButton, icon, title, text,
-        shape = RoundedCornerShape(26.dp), containerColor = containerColor, tonalElevation = 0.dp,
-    )
+    if (!onTv) {
+        return Dialog(onDismissRequest = onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(
+                modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(min = 280.dp, max = 440.dp)
+                    .fillMaxWidth()
+                    .royalGlass(RoundedCornerShape(26.dp), strong = true)
+                    .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (icon != null) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CompositionLocalProvider(LocalContentColor provides Palette.Amber) { icon() }
+                    }
+                }
+                if (title != null) {
+                    CompositionLocalProvider(LocalContentColor provides Palette.Text) {
+                        ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) { title() }
+                    }
+                }
+                if (text != null) {
+                    CompositionLocalProvider(LocalContentColor provides Palette.TextDim) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
+                    }
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            }
+        }
+    }
     SidePanel(null, onDismissRequest) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (title != null) ProvideTextStyle(MaterialTheme.typography.headlineMedium) { title() }

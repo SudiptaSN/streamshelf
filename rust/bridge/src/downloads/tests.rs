@@ -1046,7 +1046,20 @@ fn a_retry_with_an_unreachable_addon_asks_it_once() {
 }
 
 fn torrents(on: bool) -> TorrentOptions {
-    TorrentOptions { enabled: on, accepted: on, mobile_data: false }
+    TorrentOptions {
+        enabled: on,
+        accepted: on,
+        mobile_data: false,
+        peer_limit: 250,
+        max_parallel: 6,
+        connect_timeout_secs: 3,
+        upload_limit_kbps: 0,
+        download_limit_kbps: 0,
+        dht_enabled: true,
+        seed_after_finish: false,
+        max_trackers: 100,
+        extra_trackers: Vec::new(),
+    }
 }
 
 // ---- the network goes away, the addon is asked again: the states in between ----------------------

@@ -3,7 +3,8 @@
 //! planned, asked and stored the way stremio-core does it, so that both agree with the user's
 //! other Stremio apps.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::{DateTime, Duration as Days, Utc};
 use stremio_core::constants::{CALENDAR_IDS_EXTRA_PROP, CALENDAR_ITEMS_COUNT};
@@ -82,17 +83,53 @@ pub(super) async fn ask_calendar(addons: &[Descriptor], titles: Vec<(String, Str
     }
 }
 
+/// Computes watched flags for calendar videos using the same authoritative `meta.videos` list
+/// that `DetailScreen` and `mark_watched` use (avoiding bitfield index shifts when the
+/// `calendarVideosIds` addon orders or includes different specials/episodes). Falls back to
+/// `(season, episode)` when cross-addon video IDs differ, and to `calendar_videos` only when no
+/// authoritative meta is available.
+fn watched_flags(item: &CoreLibraryItem, calendar_videos: &[CoreVideo], auth_videos: Option<&[CoreVideo]>) -> (HashMap<String, bool>, HashMap<(u32, u32), bool>) {
+    let Some(videos) = auth_videos.filter(|v| !v.is_empty()) else {
+        let bf = item.state.watched_bitfield(calendar_videos);
+        let by_id = calendar_videos.iter().map(|v| (v.id.clone(), bf.get_video(&v.id))).collect();
+        return (by_id, HashMap::new());
+    };
+    let bf = item.state.watched_bitfield(videos);
+    let mut by_id = HashMap::with_capacity(videos.len());
+    let mut by_se = HashMap::with_capacity(videos.len());
+    for v in videos {
+        let is_watched = bf.get_video(&v.id);
+        by_id.insert(v.id.clone(), is_watched);
+        if let Some(info) = &v.series_info {
+            by_se.entry((info.season, info.episode)).and_modify(|w: &mut bool| *w |= is_watched).or_insert(is_watched);
+        }
+    }
+    (by_id, by_se)
+}
+
 /// The episodes of `titles` around `now`, oldest first; only of titles that are (still) in the
-/// library, with the library's own name, picture and watched marks.
-pub(super) fn calendar_episodes(titles: &[MetaItem], library: &LibraryBucket, now: DateTime<Utc>) -> Vec<CalendarEpisode> {
+/// library, with the library's own name, picture and watched marks (decoded against `authoritative`
+/// meta video lists when present so New Episodes always agrees with the title page).
+pub(super) fn calendar_episodes(
+    titles: &[MetaItem],
+    library: &LibraryBucket,
+    authoritative: &HashMap<String, Arc<MetaItem>>,
+    now: DateTime<Utc>,
+) -> Vec<CalendarEpisode> {
     let (from, to) = (now - Days::days(CALENDAR_PAST_DAYS), now + Days::days(CALENDAR_AHEAD_DAYS));
     let mut out: Vec<(DateTime<Utc>, CalendarEpisode)> = Vec::new();
     for meta in titles {
         let Some(item) = library.items.get(&meta.preview.id).filter(|i| !i.removed && !i.temp) else { continue };
-        let watched = item.state.watched_bitfield(&meta.videos);
+        let auth_videos = authoritative.get(&item.id).map(|m| m.videos.as_slice());
+        let (by_id, by_se) = watched_flags(item, &meta.videos, auth_videos);
         let shown = |v: &&CoreVideo| v.released.is_some_and(|at| at >= from && at <= to);
         out.extend(meta.videos.iter().filter(shown).filter_map(|v| {
             let released = v.released?;
+            let is_watched = by_id
+                .get(&v.id)
+                .copied()
+                .or_else(|| v.series_info.as_ref().and_then(|s| by_se.get(&(s.season, s.episode)).copied()))
+                .unwrap_or(false);
             Some((released, CalendarEpisode {
                 meta_id: item.id.clone(),
                 kind: item.r#type.clone(),
@@ -105,7 +142,7 @@ pub(super) fn calendar_episodes(titles: &[MetaItem], library: &LibraryBucket, no
                 episode: v.series_info.as_ref().map(|s| s.episode as i32),
                 released: map::iso(&released),
                 thumbnail: v.thumbnail.clone(),
-                watched: watched.get_video(&v.id),
+                watched: is_watched,
             }))
         }));
     }
@@ -151,15 +188,93 @@ pub(super) async fn forget() {
     }
 }
 
+/// Maximum missing watched series whose authoritative `meta` we fetch on a calendar refresh.
+const MAX_AUTH_FETCHES: usize = 12;
+
 impl Stremio {
-    fn episodes_of(&self, titles: &[MetaItem]) -> Vec<CalendarEpisode> {
-        calendar_episodes(titles, &self.core.model().library, AppEnv::now())
+    async fn authoritative_metas(&self, titles: &[MetaItem], fetch_missing: bool) -> HashMap<String, Arc<MetaItem>> {
+        let uid = self.uid();
+        let installed: HashSet<Url> = self.installed().into_iter().map(|a| a.transport_url).collect();
+        let mut out: HashMap<String, Arc<MetaItem>> = HashMap::new();
+        let mut check_disk: Vec<(String, String)> = Vec::new();
+        let mut need_fetch: Vec<(String, String)> = Vec::new();
+        let now = AppEnv::now();
+        let (from, to) = (now - Days::days(CALENDAR_PAST_DAYS), now + Days::days(CALENDAR_AHEAD_DAYS));
+        {
+            let model = self.core.model();
+            for meta in titles {
+                let Some(item) = model.library.items.get(&meta.preview.id).filter(|i| !i.removed && !i.temp) else { continue };
+                if let Some(kept) = self.metas.asked(&item.id) {
+                    out.insert(item.id.clone(), kept);
+                } else {
+                    check_disk.push((item.r#type.clone(), item.id.clone()));
+                }
+            }
+        }
+        if !check_disk.is_empty() {
+            let (ctx, disk_uid) = (self.ctx.clone(), uid.clone());
+            let disk_found = runtime()
+                .spawn_blocking(move || {
+                    check_disk
+                        .into_iter()
+                        .filter_map(|(kind, id)| saved_titles::read(&ctx, disk_uid.clone(), &kind, &id).map(|s| (id, s)))
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default();
+            for (id, saved) in disk_found {
+                if installed.contains(&saved.addon) {
+                    let kept = self.metas.keep_saved(&id, saved.meta, saved.addon);
+                    out.insert(id, kept);
+                }
+            }
+        }
+        if fetch_missing && self.ctx.is_online() {
+            let model = self.core.model();
+            for meta in titles {
+                let Some(item) = model.library.items.get(&meta.preview.id).filter(|i| !i.removed && !i.temp) else { continue };
+                if out.contains_key(&item.id) || item.state.watched.is_none() {
+                    continue;
+                }
+                let in_window = meta.videos.iter().any(|v| v.released.is_some_and(|at| at >= from && at <= to));
+                if in_window {
+                    need_fetch.push((item.r#type.clone(), item.id.clone()));
+                    if need_fetch.len() >= MAX_AUTH_FETCHES {
+                        break;
+                    }
+                }
+            }
+        }
+        if !need_fetch.is_empty() {
+            let addons = self.askable();
+            let asks = need_fetch.into_iter().map(|(kind, id)| {
+                let addons = &addons;
+                async move {
+                    let res = fetch_meta(addons, &kind, &id).await.ok();
+                    (kind, id, res)
+                }
+            });
+            for (kind, id, res) in answered_within(asks, CATALOG_TIMEOUT).await.into_iter().flatten() {
+                if let Some((meta, addon)) = res {
+                    let (ctx, save_uid, save_id, save_meta, save_addon) = (self.ctx.clone(), uid.clone(), id.clone(), meta.clone(), addon.clone());
+                    runtime().spawn_blocking(move || saved_titles::save(&ctx, save_uid, kind, save_id, save_addon, save_meta));
+                    let kept = self.metas.keep(&id, meta, addon);
+                    out.insert(id, kept);
+                }
+            }
+        }
+        out
+    }
+
+    async fn episodes_of(&self, titles: &[MetaItem], fetch_missing: bool) -> Vec<CalendarEpisode> {
+        let authoritative = self.authoritative_metas(titles, fetch_missing).await;
+        calendar_episodes(titles, &self.core.model().library, &authoritative, AppEnv::now())
     }
 
     /// The calendar as it was loaded last, for this account. No network.
     pub async fn saved_calendar(&self) -> Vec<CalendarEpisode> {
         match saved_file().await.filter(|s| s.uid == self.uid()) {
-            Some(saved) => self.episodes_of(&saved.titles),
+            Some(saved) => self.episodes_of(&saved.titles, false).await,
             None => Vec::new(),
         }
     }
@@ -178,11 +293,11 @@ impl Stremio {
         let at = crate::offline::db::now_secs();
         let saved = saved_file().await.filter(|s| s.uid == uid);
         if let Some(saved) = saved.as_ref().filter(|s| !refresh && s.asked == asked && (0..CALENDAR_FRESH_SECS).contains(&(at - s.at))) {
-            return Ok(self.episodes_of(&saved.titles));
+            return Ok(self.episodes_of(&saved.titles, false).await);
         }
         match ask_calendar(&self.askable(), titles).await {
             Ok(titles) => {
-                let episodes = self.episodes_of(&titles);
+                let episodes = self.episodes_of(&titles, true).await;
                 // Not for another account (a login meanwhile).
                 if self.uid() == uid {
                     if let Err(e) = AppEnv::set_storage(CALENDAR_KEY, Some(&SavedCalendar { uid, at, asked, titles })).await {
@@ -192,7 +307,7 @@ impl Stremio {
                 Ok(episodes)
             }
             Err(reason) => match saved {
-                Some(saved) => Ok(self.episodes_of(&saved.titles)),
+                Some(saved) => Ok(self.episodes_of(&saved.titles, false).await),
                 None => Err(CoreError::network(format!("Cannot load the new episodes: {reason}"))),
             },
         }

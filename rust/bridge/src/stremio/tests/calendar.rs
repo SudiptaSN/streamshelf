@@ -82,7 +82,8 @@ fn the_calendar_has_the_episodes_around_today_with_their_marks() {
     let bitfield = a.state.watched_bitfield(&found[0].videos);
     a.mark_video_as_watched::<AppEnv>(&bitfield, &found[0].videos[2], true);
     let library = library(vec![a, item("calb", "series", 30)]);
-    let episodes = calendar_episodes(&found, &library, Utc::now());
+    let empty = std::collections::HashMap::new();
+    let episodes = calendar_episodes(&found, &library, &empty, Utc::now());
     let short: Vec<(&str, bool)> = episodes.iter().map(|e| (e.video_id.as_str(), e.watched)).collect();
     assert_eq!(short, [("cala:1:3", true), ("calb:1:1", false), ("cala:1:4", false), ("calb:1:2", false)]);
     let third = &episodes[0];
@@ -90,13 +91,55 @@ fn the_calendar_has_the_episodes_around_today_with_their_marks() {
     assert_eq!((third.season, third.episode, third.kind.as_str()), (Some(1), Some(3), "series"));
 
     // Taken out of the library: gone, also from the saved answer.
-    assert!(calendar_episodes(&found, &LibraryBucket::new(None, vec![]), Utc::now()).is_empty());
+    assert!(calendar_episodes(&found, &LibraryBucket::new(None, vec![]), &empty, Utc::now()).is_empty());
 
     // One addon down is no error, all of them is; no addon with a calendar is an empty one.
     site.pages_remove(&format!("/one/{path}"));
     let missing = runtime().block_on(ask_calendar(&[first.clone()], titles.clone()));
     assert!(missing.is_err());
     assert!(runtime().block_on(ask_calendar(&[], titles)).unwrap().is_empty());
+}
+
+#[test]
+fn watched_bits_use_authoritative_meta_when_calendar_video_list_differs() {
+    // Authoritative meta has an extra pilot (S1E1) before S1E2 & S1E3 — shifting bitfield indices.
+    let auth_meta: MetaItem = serde_json::from_value(serde_json::json!({
+        "id": "caldiff",
+        "type": "series",
+        "name": "Diff Show",
+        "videos": [
+            {"id": "caldiff:1:1", "title": "Pilot", "season": 1, "episode": 1, "released": map::iso(&in_days(-10))},
+            {"id": "caldiff:1:2", "title": "Ep 2", "season": 1, "episode": 2, "released": map::iso(&in_days(-5))},
+            {"id": "caldiff:1:3", "title": "Ep 3", "season": 1, "episode": 3, "released": map::iso(&in_days(-2))},
+        ]
+    }))
+    .unwrap();
+    // Calendar addon omits the pilot and uses a different ID format for S1E2/S1E3.
+    let cal_meta: MetaItem = serde_json::from_value(serde_json::json!({
+        "id": "caldiff",
+        "type": "series",
+        "name": "Diff Show",
+        "videos": [
+            {"id": "alt:1:2", "title": "Ep 2", "season": 1, "episode": 2, "released": map::iso(&in_days(-5))},
+            {"id": "alt:1:3", "title": "Ep 3", "season": 1, "episode": 3, "released": map::iso(&in_days(-2))},
+        ]
+    }))
+    .unwrap();
+    let mut show = item("caldiff", "series", 2);
+    let bitfield = show.state.watched_bitfield(&auth_meta.videos);
+    let ep3 = auth_meta.videos.iter().find(|v| v.id == "caldiff:1:3").unwrap();
+    show.mark_video_as_watched::<AppEnv>(&bitfield, ep3, true); // S1E3 watched
+    let library = library(vec![show]);
+
+    // Without authoritative meta, the shifted bitfield misreports S1E3 as unwatched.
+    let without_auth = calendar_episodes(&[cal_meta.clone()], &library, &std::collections::HashMap::new(), Utc::now());
+    assert_eq!(without_auth.iter().map(|e| (e.episode, e.watched)).collect::<Vec<_>>(), [(Some(2), false), (Some(3), false)]);
+
+    // With authoritative meta, S1E3 matches DetailScreen (and falls back across differing video IDs).
+    let mut auth_map = std::collections::HashMap::new();
+    auth_map.insert("caldiff".to_owned(), std::sync::Arc::new(auth_meta));
+    let with_auth = calendar_episodes(&[cal_meta], &library, &auth_map, Utc::now());
+    assert_eq!(with_auth.iter().map(|e| (e.episode, e.watched)).collect::<Vec<_>>(), [(Some(2), false), (Some(3), true)]);
 }
 
 #[test]

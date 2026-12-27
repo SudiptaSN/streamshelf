@@ -776,7 +776,12 @@ impl Stremio {
             return Ok(meta);
         }
         match fetch_meta(&self.askable(), kind, id).await {
-            Ok((meta, addon)) => Ok(self.metas.keep(id, meta, addon)),
+            Ok((meta, addon)) => {
+                let (ctx, uid, save_kind, asked, saved, from) =
+                    (self.ctx.clone(), self.uid(), kind.to_owned(), id.to_owned(), meta.clone(), addon.clone());
+                runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, save_kind, asked, from, saved));
+                Ok(self.metas.keep(id, meta, addon))
+            }
             Err(e) => self.metas.any(id).map(|kept| kept.meta).ok_or(e),
         }
     }

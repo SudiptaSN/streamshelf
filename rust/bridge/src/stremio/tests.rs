@@ -62,6 +62,7 @@ fn stremio() -> &'static Arc<Stremio> {
             storage_key: Some(vec![5u8; 32]),
             external_transfers: false,
             torrents: None,
+            download_engine: None,
             metered: false,
             library_dir: None,
             library_roots: Vec::new(),
