@@ -101,26 +101,31 @@ internal fun SourceSwitchVisualizer(
     modifier: Modifier = Modifier,
     barCount: Int = 7,
     compact: Boolean = false,
+    active: Boolean = true,
+    tint: Color = PlayerOverlayTheme.accent,
 ) {
-    val accent = PlayerOverlayTheme.accent
-    val transition = rememberInfiniteTransition(label = "sourceVisualizer")
-    val barWidth = if (compact) 3.5.dp else 4.5.dp
-    val maxHeight = if (compact) 18.dp else 32.dp
-    val minHeight = if (compact) 5.dp else 8.dp
-    val spacing = if (compact) 3.5.dp else 5.dp
-    val heights = List(barCount) { idx ->
-        val dist = kotlin.math.abs(idx - (barCount - 1) / 2f)
-        val duration = 420 + idx * 65
-        val targetFrac = (1f - dist * 0.14f).coerceIn(0.45f, 1f)
-        transition.animateFloat(
-            initialValue = 0.22f,
-            targetValue = targetFrac,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = duration, delayMillis = idx * 55, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "bar$idx",
-        )
+    val barWidth = if (compact) 3.dp else 4.5.dp
+    val maxHeight = if (compact) 16.dp else 32.dp
+    val minHeight = if (compact) 4.dp else 8.dp
+    val spacing = if (compact) 2.5.dp else 5.dp
+    val fractions = if (active) {
+        val transition = rememberInfiniteTransition(label = "sourceVisualizer")
+        List(barCount) { idx ->
+            val dist = kotlin.math.abs(idx - (barCount - 1) / 2f)
+            val duration = 420 + idx * 65
+            val targetFrac = (1f - dist * 0.14f).coerceIn(0.45f, 1f)
+            transition.animateFloat(
+                initialValue = 0.22f,
+                targetValue = targetFrac,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = duration, delayMillis = idx * 55, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "bar$idx",
+            ).value
+        }
+    } else {
+        List(barCount) { idx -> if (idx % 2 == 0) 0.28f else 0.44f }
     }
 
     Row(
@@ -139,12 +144,12 @@ internal fun SourceSwitchVisualizer(
         horizontalArrangement = Arrangement.spacedBy(spacing),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        heights.forEachIndexed { idx, anim ->
-            val h = minHeight + (maxHeight - minHeight) * anim.value
+        fractions.forEachIndexed { idx, frac ->
+            val h = minHeight + (maxHeight - minHeight) * frac
             val brush = if (idx % 2 == 0) {
-                Brush.verticalGradient(listOf(Color.White, accent))
+                Brush.verticalGradient(listOf(Color.White, tint))
             } else {
-                Brush.verticalGradient(listOf(accent, accent.copy(alpha = 0.55f)))
+                Brush.verticalGradient(listOf(tint, tint.copy(alpha = 0.55f)))
             }
             Box(
                 Modifier
@@ -167,6 +172,9 @@ private data class LocalCandidate(val path: String, val label: String, val detai
 internal fun BoxScope.PlayerSourcesDrawer(
     target: SourceTarget,
     currentStream: StreamItem?,
+    currentUrl: String? = null,
+    currentVideoId: String? = null,
+    isPlaybackActive: Boolean = true,
     resolvingStreamId: String?,
     resolveError: String?,
     showVisualizer: Boolean,
@@ -371,22 +379,46 @@ internal fun BoxScope.PlayerSourcesDrawer(
             ) {
                 localCandidate?.let { local ->
                     item(key = "local") {
+                        val isCurrentLocal = !currentUrl.isNullOrBlank() &&
+                            (currentVideoId == null || currentVideoId == req.videoId) &&
+                            sameLocalPath(currentUrl, local.path)
                         val cardShape = RoundedCornerShape(14.dp)
+                        val localAccent = if (isCurrentLocal) accent else Palette.Mint
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(cardShape)
-                                .background(Palette.Mint.copy(alpha = 0.16f))
-                                .border(0.8.dp, Palette.Mint.copy(alpha = 0.45f), cardShape)
+                                .background(if (isCurrentLocal) SourceDrawerCurrentBg else Palette.Mint.copy(alpha = 0.16f))
+                                .border(if (isCurrentLocal) 1.dp else 0.8.dp, if (isCurrentLocal) accent.copy(alpha = 0.78f) else Palette.Mint.copy(alpha = 0.45f), cardShape)
                                 .clickable(role = Role.Button) { onPickLocal(local.path) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.Mint, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = localAccent, modifier = Modifier.size(22.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(local.label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Palette.Mint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        local.label,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = localAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (isCurrentLocal) {
+                                        Text(
+                                            "PLAYING",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = PlayerOverlayTheme.onAccent,
+                                            modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(accent).padding(horizontal = 5.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                }
                                 Text(local.detail, style = MaterialTheme.typography.labelSmall, color = SourceDrawerTextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (isCurrentLocal) {
+                                SourceSwitchVisualizer(barCount = 4, compact = true, active = isPlaybackActive, tint = accent)
                             }
                         }
                     }
@@ -409,10 +441,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
                 }
 
                 items(allStreams, key = { (_, s) -> "${s.addonUrl}|${s.id}" }) { (addonName, stream) ->
-                    val isCurrent = currentStream != null &&
-                        currentStream.videoId == stream.videoId &&
-                        currentStream.source == stream.source &&
-                        currentStream.addonUrl == stream.addonUrl
+                    val isCurrent = matchesCurrentStream(currentStream, stream)
                     val isResolving = resolvingStreamId == stream.id
                     val cardShape = RoundedCornerShape(14.dp)
                     val headline = stream.name?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" · ").orEmpty()
@@ -459,8 +488,10 @@ internal fun BoxScope.PlayerSourcesDrawer(
                         }
                         if (isResolving) {
                             CircularProgressIndicator(strokeWidth = 2.dp, color = accent, modifier = Modifier.size(20.dp))
+                        } else if (isCurrent) {
+                            SourceSwitchVisualizer(barCount = 4, compact = true, active = isPlaybackActive, tint = accent)
                         } else {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play stream", tint = if (isCurrent) accent else SourceDrawerTextDim, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play stream", tint = SourceDrawerTextDim, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -470,3 +501,23 @@ internal fun BoxScope.PlayerSourcesDrawer(
 }
 
 private object SourcesFinishedSignal : CancellationException()
+
+private fun sameLocalPath(a: String, b: String): Boolean {
+    fun norm(s: String) = s.removePrefix("file://").trimEnd('/')
+    return norm(a) == norm(b)
+}
+
+private fun matchesCurrentStream(current: StreamItem?, candidate: StreamItem): Boolean {
+    if (current == null || current.videoId != candidate.videoId) return false
+    return when (val cs = current.source) {
+        is StreamSource.Torrent -> {
+            val ds = candidate.source as? StreamSource.Torrent ?: return false
+            cs.infoHash.equals(ds.infoHash, ignoreCase = true) && cs.fileIdx == ds.fileIdx
+        }
+        is StreamSource.Url -> {
+            val ds = candidate.source as? StreamSource.Url ?: return false
+            cs.url == ds.url
+        }
+        else -> current.source == candidate.source && current.addonUrl == candidate.addonUrl
+    }
+}

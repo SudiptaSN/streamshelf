@@ -137,6 +137,8 @@ internal fun PlayerScreen(
     onPickStreamSource: (StreamItem) -> Unit = {},
     onCloseSources: () -> Unit = {},
     currentStream: StreamItem? = null,
+    currentUrl: String? = null,
+    currentVideoId: String? = null,
     onHold2xStart: () -> Unit = {},
     onHold2xEnd: () -> Unit = {},
     showTitle: String = "",
@@ -273,7 +275,7 @@ internal fun PlayerScreen(
 
             SwipeHint(state.swipe, Modifier.align(Alignment.TopCenter).padding(top = statusPad + 12.dp))
 
-            if (state.error == null && !state.waiting && !state.inPip && !state.locked && state.sourceTarget == null) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
+            if (state.error == null && !state.waiting && !state.inPip && !state.locked && state.sourceTarget == null && next.card == null) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
             if (state.error == null && !state.locked && state.sourceTarget == null) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = if (onTv) barShown else state.controlsVisible)
 
             // Dynamic source fallback status + manual "Choose source" button while loading.
@@ -314,6 +316,7 @@ internal fun PlayerScreen(
                     episodes = next.episodes,
                     playingVideoId = playingId(),
                     playingSeason = season(),
+                    isPlaybackActive = state.isPlaying && !state.buffering,
                     onPlayEpisode = { ep ->
                         onCloseEpisodes()
                         nextUp.playEpisode(ep)
@@ -378,6 +381,9 @@ internal fun PlayerScreen(
                     PlayerSourcesDrawer(
                         target = target,
                         currentStream = currentStream,
+                        currentUrl = currentUrl,
+                        currentVideoId = currentVideoId,
+                        isPlaybackActive = state.isPlaying && !state.buffering,
                         resolvingStreamId = state.resolvingStreamId,
                         resolveError = state.resolveError,
                         showVisualizer = state.showSourceVisualizer,

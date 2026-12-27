@@ -43,7 +43,7 @@ data class SubtitleStyle(
     val fontSizeSp: Int = size.defaultSp,
 ) {
     companion object {
-        const val MIN_FONT_SP = 12
+        const val MIN_FONT_SP = 1
         const val MAX_FONT_SP = 40
         const val DEFAULT_FONT_SP = 20
     }

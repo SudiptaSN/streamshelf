@@ -170,7 +170,7 @@ private fun Card(
                     Text(
                         next.name,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
+                        color = PlayerOverlayTheme.text,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -184,8 +184,8 @@ private fun Card(
                     }
                     if (note != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (card == NextUpCard.Working) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = Palette.Amber)
-                            Text(note, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                            if (card == NextUpCard.Working) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = PlayerOverlayTheme.accent)
+                            Text(note, style = MaterialTheme.typography.labelSmall, color = PlayerOverlayTheme.textDim)
                         }
                     }
                 }

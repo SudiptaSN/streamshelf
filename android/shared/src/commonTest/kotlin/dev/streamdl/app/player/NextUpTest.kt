@@ -670,4 +670,22 @@ class NextUpTest {
         assertEquals("tt1:1:2", next.videoId)
         assertFalse(finished)
     }
+
+    @Test
+    fun offlineLocalLibraryFallbackAndExternalCreditsWork() {
+        source.online = false
+        // Incomplete (offline/local) episode list still populates Episodes drawer and offers next local episode.
+        source.episodes = EpisodeList(listOf(episode(1, 1), episode(1, 2)), complete = false)
+        source.downloads["tt1:1:2"] = "/storage/emulated/0/Download/Show/S01E02.mkv"
+        nextUp.start(request(episode = 1, url = "/storage/emulated/0/Download/Show/S01E01.mkv", stream = null))
+        assertEquals(2, nextUp.state.value.episodes.size)
+
+        // External credits marker (e.g. cached IntroDB outro) triggers NextUp card before the standard 24s tail.
+        val creditsAt = length - 90_000L
+        nextUp.onCreditsAt(creditsAt)
+        at(creditsAt - 5_000L)
+        assertNull(card)
+        at(creditsAt)
+        assertTrue(card is NextUpCard.Offer)
+    }
 }

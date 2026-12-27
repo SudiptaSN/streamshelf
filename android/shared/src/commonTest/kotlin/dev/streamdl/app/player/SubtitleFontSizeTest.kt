@@ -30,7 +30,7 @@ class SubtitleFontSizeTest {
         // Clamping guards.
         prefs.subtitleStyle = prefs.subtitleStyle.copy(fontSizeSp = 99)
         assertEquals(SubtitleStyle.MAX_FONT_SP, prefs.subtitleStyle.fontSizeSp)
-        prefs.subtitleStyle = prefs.subtitleStyle.copy(fontSizeSp = 2)
+        prefs.subtitleStyle = prefs.subtitleStyle.copy(fontSizeSp = 0)
         assertEquals(SubtitleStyle.MIN_FONT_SP, prefs.subtitleStyle.fontSizeSp)
     }
 }

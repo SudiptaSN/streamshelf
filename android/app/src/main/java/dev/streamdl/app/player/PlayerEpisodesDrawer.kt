@@ -77,6 +77,7 @@ internal fun BoxScope.PlayerEpisodesDrawer(
     episodes: List<Video>,
     playingVideoId: String,
     playingSeason: Int?,
+    isPlaybackActive: Boolean = true,
     onPlayEpisode: (Video) -> Unit,
     onChooseSources: (Video) -> Unit,
     onDismiss: () -> Unit,
@@ -242,6 +243,9 @@ internal fun BoxScope.PlayerEpisodesDrawer(
                             ep.overview?.takeIf { it.isNotBlank() }?.let { desc ->
                                 Text(desc, style = MaterialTheme.typography.bodySmall, color = DrawerTextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                        if (isPlaying) {
+                            SourceSwitchVisualizer(barCount = 4, compact = true, active = isPlaybackActive, tint = accent)
                         }
                         IconButton(onClick = { onChooseSources(ep) }, modifier = Modifier.size(36.dp)) {
                             Icon(ComposeIcons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Choose source for ${ep.title}", tint = DrawerTextDim, modifier = Modifier.size(18.dp))

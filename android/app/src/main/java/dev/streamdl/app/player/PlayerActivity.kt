@@ -227,6 +227,9 @@ internal class PlayerUiState {
     var sourceTarget by mutableStateOf<SourceTarget?>(null)
     var resolvingStreamId by mutableStateOf<String?>(null)
     var resolveError by mutableStateOf<String?>(null)
+    var currentStream by mutableStateOf<StreamItem?>(null)
+    var currentUrl by mutableStateOf<String?>(null)
+    var currentVideoId by mutableStateOf<String?>(null)
 
     /** Per-video subtitle sync offset in ms (negative = earlier, positive = later). */
     var subtitleDelayMs by mutableStateOf(0L)
@@ -374,6 +377,9 @@ class PlayerActivity : ComponentActivity() {
         }
         this.request = request
         current = WeakReference(this)
+        ui.currentStream = request.stream
+        ui.currentUrl = request.url
+        ui.currentVideoId = request.videoId
         ui.title = request.title
         ui.subtitle = request.subtitle
         ui.film.shows(request)
@@ -465,7 +471,9 @@ class PlayerActivity : ComponentActivity() {
                 onPickLocalSource = ::pickLocalInPlayer,
                 onPickStreamSource = ::pickStreamInPlayer,
                 onCloseSources = ::closeSourceChooser,
-                currentStream = this.request?.stream,
+                currentStream = ui.currentStream,
+                currentUrl = ui.currentUrl,
+                currentVideoId = ui.currentVideoId,
                 onHold2xStart = ::startHold2x,
                 onHold2xEnd = ::endHold2x,
                 showTitle = this.request?.title.orEmpty(),
@@ -1535,6 +1543,9 @@ class PlayerActivity : ComponentActivity() {
         givenBack = false
         ui.buffering = false
         request = next
+        ui.currentStream = next.stream
+        ui.currentUrl = next.url
+        ui.currentVideoId = next.videoId
         intent = PlayerIntents.intent(this, next)
         ui.title = next.title
         ui.subtitle = next.subtitle
