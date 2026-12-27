@@ -57,12 +57,12 @@ import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.theme.Palette
 
-private val DrawerBg = Color(0xEC0A0E19)
-private val DrawerRim = Color(0x33FFFFFF)
-private val DrawerText = Color(0xFFF3F6FC)
-private val DrawerTextDim = Color(0xFFB3BED4)
-private val DrawerCardBg = Color(0x66151C2E)
-private val DrawerPlayingBg = Color(0x2E6DAEFF)
+private val DrawerBg: Color get() = PlayerOverlayTheme.panelBg
+private val DrawerRim: Color get() = PlayerOverlayTheme.rim
+private val DrawerText: Color get() = PlayerOverlayTheme.text
+private val DrawerTextDim: Color get() = PlayerOverlayTheme.textDim
+private val DrawerCardBg: Color get() = PlayerOverlayTheme.cardBg
+private val DrawerPlayingBg: Color get() = PlayerOverlayTheme.cardActiveBg
 
 /**
  * Stremio-Enhanced style slide-in Season Overview drawer inside the phone/tablet player:
@@ -82,7 +82,7 @@ internal fun BoxScope.PlayerEpisodesDrawer(
     onDismiss: () -> Unit,
 ) {
     MenuBackHandler(onBack = onDismiss)
-    val accent = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber
+    val accent = PlayerOverlayTheme.accent
     val seasons = remember(episodes) {
         episodes.mapNotNull { it.season }.distinct().sortedWith(compareBy { if (it == 0) Int.MAX_VALUE else it })
     }
@@ -98,6 +98,19 @@ internal fun BoxScope.PlayerEpisodesDrawer(
         else episodes.filter { it.season == selectedSeason }.sortedBy { it.episode ?: Int.MAX_VALUE }
     }
     val listState = rememberLazyListState()
+    val seasonRowState = rememberLazyListState()
+    var seasonInitialized by remember(playingVideoId, seasons) { mutableStateOf(false) }
+    LaunchedEffect(selectedSeason, seasons) {
+        val seasonIdx = seasons.indexOf(selectedSeason)
+        if (seasonIdx >= 0) {
+            if (!seasonInitialized) {
+                seasonRowState.scrollToItem(seasonIdx)
+                seasonInitialized = true
+            } else {
+                seasonRowState.animateScrollToItem(seasonIdx)
+            }
+        }
+    }
     LaunchedEffect(selectedSeason, playingVideoId) {
         val idx = seasonEpisodes.indexOfFirst { it.id == playingVideoId }
         if (idx >= 0) listState.scrollToItem((idx - 1).coerceAtLeast(0))
@@ -140,6 +153,7 @@ internal fun BoxScope.PlayerEpisodesDrawer(
 
             if (seasons.size > 1) {
                 LazyRow(
+                    state = seasonRowState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -197,12 +211,12 @@ internal fun BoxScope.PlayerEpisodesDrawer(
                                 Text(
                                     if (isPlaying) "PLAYING" else "LOCAL",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isPlaying) Color(0xFF07101C) else Palette.Mint,
+                                    color = if (isPlaying) PlayerOverlayTheme.onAccent else Palette.Mint,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(4.dp)
                                         .clip(RoundedCornerShape(5.dp))
-                                        .background(if (isPlaying) accent else Color(0xCC07101C))
+                                        .background(if (isPlaying) accent else PlayerOverlayTheme.glassBg)
                                         .padding(horizontal = 5.dp, vertical = 1.dp),
                                 )
                             }

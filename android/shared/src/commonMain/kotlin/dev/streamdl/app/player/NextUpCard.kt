@@ -43,8 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalDensity
@@ -66,10 +68,10 @@ import dev.streamdl.app.ui.icons.SkipNext
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 
-private val NetflixCardBg = Color(0xE80A0D16)
-private val NetflixCardRim = Color(0x3DFFFFFF)
-private val NetflixButtonBase = Color(0xFF2B3140)
-private val NetflixCreditsBg = Color(0x2EFFFFFF)
+private val NetflixCardBg: Color get() = PlayerOverlayTheme.glassSolidBg
+private val NetflixCardRim: Color get() = PlayerOverlayTheme.rimStrong
+private val NetflixButtonBase: Color get() = PlayerOverlayTheme.buttonBase
+private val NetflixCreditsBg: Color get() = PlayerOverlayTheme.creditsBg
 
 /** The "Next episode" button of the player's title bar. */
 @Composable
@@ -164,7 +166,7 @@ private fun Card(
                     showTitle = false,
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(heading.uppercase(), style = Overline, color = Palette.Amber)
+                    Text(heading.uppercase(), style = Overline, color = PlayerOverlayTheme.accent)
                     Text(
                         next.name,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -239,15 +241,15 @@ private fun NetflixCountdownButton(label: String, progress: Float, onClick: () -
             .height(40.dp)
             .clip(shape)
             .background(NetflixButtonBase)
+            .drawBehind {
+                drawRect(
+                    color = PlayerOverlayTheme.accent,
+                    size = Size(size.width * fill, size.height),
+                )
+            }
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(fill)
-                .background(Color(0xFFF4F6FB)),
-        )
         // Base light text (visible on the unfilled track).
         Row(
             Modifier.padding(horizontal = 16.dp),
@@ -257,7 +259,7 @@ private fun NetflixCountdownButton(label: String, progress: Float, onClick: () -
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1)
         }
-        // Dark ink clipped to the lit sweeping bar for crisp Netflix contrast everywhere.
+        // Dark ink clipped to the lit sweeping bar for crisp contrast everywhere.
         Row(
             Modifier
                 .drawWithContent {
@@ -269,8 +271,8 @@ private fun NetflixCountdownButton(label: String, progress: Float, onClick: () -
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color(0xFF0A0D16), modifier = Modifier.size(18.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color(0xFF0A0D16), maxLines = 1)
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = PlayerOverlayTheme.onAccent, modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = PlayerOverlayTheme.onAccent, maxLines = 1)
         }
     }
 }

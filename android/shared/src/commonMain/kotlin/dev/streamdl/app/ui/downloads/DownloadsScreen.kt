@@ -303,7 +303,19 @@ fun DownloadsScreen(
                             if (show.metaId != null) onOpenTitle("series", show.metaId)
                             else {
                                 val first = show.episodes.first()
-                                PlayerLauncher.play(PlayRequest(url = first.uri, title = show.name, subtitle = first.fileName, kind = "series", metaId = show.key, videoId = first.videoId, poster = show.poster))
+                                PlayerLauncher.play(
+                                    PlayRequest(
+                                        url = first.uri,
+                                        title = show.name,
+                                        subtitle = first.fileName,
+                                        kind = "series",
+                                        metaId = show.metaId ?: show.key,
+                                        videoId = first.videoId,
+                                        poster = show.poster,
+                                        season = first.parsed.season,
+                                        episode = first.parsed.episode,
+                                    ),
+                                )
                             }
                         },
                         onDelete = {},

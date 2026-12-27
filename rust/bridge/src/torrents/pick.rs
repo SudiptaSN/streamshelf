@@ -23,7 +23,7 @@ impl TorrentFile {
         ((2..=5).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| e.to_ascii_lowercase())
     }
 
-    fn is_video(&self) -> bool {
+    pub(super) fn is_video(&self) -> bool {
         const EXT: [&str; 16] =
             ["mkv", "mp4", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "ts", "m2ts", "3gp", "ogv", "divx", "vob"];
         !self.padding && self.len > 0 && self.extension().is_some_and(|e| EXT.contains(&e.as_str()))

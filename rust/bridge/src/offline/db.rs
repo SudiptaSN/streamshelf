@@ -77,13 +77,13 @@ pub struct Row {
     pub completed_at: i64,
 }
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 /// Last streams kept (the oldest go first).
 const LAST_STREAMS_MAX: i64 = 500;
 
 const COLUMNS: &str = "id, meta_id, kind, video_id, name, year, poster_url, background, description, season, episode, \
      episode_title, episode_overview, episode_thumbnail, stream, state, error, refetched, file_path, size_bytes, \
-     position_ms, duration_ms, watched, created_at, completed_at, stream_key, downloaded_bytes, total_bytes";
+     position_ms, duration_ms, watched, created_at, completed_at, stream_key, downloaded_bytes, total_bytes, collection";
 
 fn db_err(e: rusqlite::Error) -> CoreError {
     CoreError::storage(format!("the downloads database failed: {e}"))
@@ -192,6 +192,15 @@ impl Db {
                 conn.execute_batch("ALTER TABLE downloads ADD COLUMN stream_group TEXT;").map_err(db_err)?;
             }
         }
+        if version < 5 {
+            // Version 5: optional movie collection folder name (`Movies/<collection>/<movie>.<ext>`).
+            let has: i64 = conn
+                .query_row("SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name = 'collection'", [], |r| r.get(0))
+                .map_err(db_err)?;
+            if has == 0 {
+                conn.execute_batch("ALTER TABLE downloads ADD COLUMN collection TEXT;").map_err(db_err)?;
+            }
+        }
         if version < SCHEMA_VERSION {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(db_err)?;
         }
@@ -282,6 +291,7 @@ impl Db {
                 episode_title: r.get(11)?,
                 episode_overview: r.get(12)?,
                 episode_thumbnail: r.get(13)?,
+                collection: r.get::<_, Option<String>>(28)?.filter(|c| !c.trim().is_empty()),
             },
             stream_json: r.get(14)?,
             state: RowState::parse(&r.get::<_, String>(15)?),
@@ -325,9 +335,9 @@ impl Db {
         self.conn
             .execute(
                 "INSERT INTO downloads (id, seq, meta_id, kind, video_id, name, year, poster_url, background, description,
-                    season, episode, episode_title, episode_overview, episode_thumbnail, stream, state, created_at, stream_key)
+                    season, episode, episode_title, episode_overview, episode_thumbnail, collection, stream, state, created_at, stream_key)
                  VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM downloads), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                    ?10, ?11, ?12, ?13, ?14, ?15, 'queued', ?16, ?17)",
+                    ?10, ?11, ?12, ?13, ?14, ?15, ?16, 'queued', ?17, ?18)",
                 params![
                     id,
                     meta.meta_id,
@@ -343,6 +353,7 @@ impl Db {
                     meta.episode_title,
                     meta.episode_overview,
                     meta.episode_thumbnail,
+                    meta.collection.as_deref().map(str::trim).filter(|c| !c.is_empty()),
                     self.stored_stream(stream_json),
                     now_secs(),
                     stream_key,

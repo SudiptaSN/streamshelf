@@ -174,7 +174,54 @@ interface AppPlatform {
         year: Int?,
         addonUrls: List<String>,
     ): List<SimilarItem> = emptyList()
+
+    /** Fetches a movie's collection (AIO Metadata first, then curated franchise + Cinemeta fallback). */
+    suspend fun fetchMovieCollection(
+        metaId: String,
+        title: String,
+        addonUrls: List<String>,
+    ): MovieCollectionInfo? = null
+
+    /** Lists all files and directories under a local path or SAF `content://` tree URI (including hidden `.streamdl*.json` and subtitles). */
+    suspend fun listLocalFolderEntries(root: String): List<LocalFolderEntry> = emptyList()
+
+    /** Moves a file within [root] from [sourceRel] to [targetRel]. Returns `null` on success, else an error message. */
+    suspend fun moveLocalFile(
+        root: String,
+        sourceUri: String,
+        sourceRel: String,
+        targetRel: String,
+    ): String? = "File moving is not supported on this platform."
+
+    /** Removes empty leftover subdirectories inside [root] (never removes [root] itself). */
+    suspend fun cleanupEmptyLocalDirs(root: String, relativeDirs: List<String>) {}
 }
+
+/** A file or directory entry discovered inside a local folder (used by Smart categorize). */
+data class LocalFolderEntry(
+    val uri: String,
+    val name: String,
+    val relativePath: String,
+    val isDir: Boolean,
+    val sizeBytes: Long,
+    val root: String,
+)
+
+/** A movie collection returned for a movie detail page or download flow. */
+data class MovieCollectionInfo(
+    val name: String,
+    val movies: List<CollectionMovie> = emptyList(),
+)
+
+/** One movie entry inside a [MovieCollectionInfo]. */
+data class CollectionMovie(
+    val id: String,
+    val kind: String = "movie",
+    val name: String,
+    val year: Int? = null,
+    val poster: String? = null,
+    val released: String? = null,
+)
 
 /** A plain video file discovered during read-only local library scanning. */
 data class ScannedVideo(

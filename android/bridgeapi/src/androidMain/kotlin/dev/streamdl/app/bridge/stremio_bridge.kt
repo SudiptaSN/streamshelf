@@ -5080,6 +5080,7 @@ public object FfiConverterTypeMetaSnapshot: FfiConverterRustBuffer<MetaSnapshot>
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -5096,7 +5097,8 @@ public object FfiConverterTypeMetaSnapshot: FfiConverterRustBuffer<MetaSnapshot>
             FfiConverterOptionalInt.allocationSize(value.`episode`) +
             FfiConverterOptionalString.allocationSize(value.`episodeTitle`) +
             FfiConverterOptionalString.allocationSize(value.`episodeOverview`) +
-            FfiConverterOptionalString.allocationSize(value.`episodeThumbnail`)
+            FfiConverterOptionalString.allocationSize(value.`episodeThumbnail`) +
+            FfiConverterOptionalString.allocationSize(value.`collection`)
     )
 
     override fun write(value: MetaSnapshot, buf: ByteBuffer) {
@@ -5113,6 +5115,7 @@ public object FfiConverterTypeMetaSnapshot: FfiConverterRustBuffer<MetaSnapshot>
             FfiConverterOptionalString.write(value.`episodeTitle`, buf)
             FfiConverterOptionalString.write(value.`episodeOverview`, buf)
             FfiConverterOptionalString.write(value.`episodeThumbnail`, buf)
+            FfiConverterOptionalString.write(value.`collection`, buf)
     }
 }
 

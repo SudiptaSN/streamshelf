@@ -78,12 +78,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val SourceDrawerBg = Color(0xEE0A0E19)
-private val SourceDrawerRim = Color(0x33FFFFFF)
-private val SourceDrawerText = Color(0xFFF3F6FC)
-private val SourceDrawerTextDim = Color(0xFFB3BED4)
-private val SourceDrawerCardBg = Color(0x66151C2E)
-private val SourceDrawerCurrentBg = Color(0x2E6DAEFF)
+private val SourceDrawerBg: Color get() = PlayerOverlayTheme.panelBg
+private val SourceDrawerRim: Color get() = PlayerOverlayTheme.rim
+private val SourceDrawerText: Color get() = PlayerOverlayTheme.text
+private val SourceDrawerTextDim: Color get() = PlayerOverlayTheme.textDim
+private val SourceDrawerCardBg: Color get() = PlayerOverlayTheme.cardBg
+private val SourceDrawerCurrentBg: Color get() = PlayerOverlayTheme.cardActiveBg
 private val SourceSizeRegex = Regex("""\d\s?[GM]i?B\b""", RegexOption.IGNORE_CASE)
 
 /** Active target for the in-player source chooser drawer. */
@@ -102,7 +102,7 @@ internal fun SourceSwitchVisualizer(
     barCount: Int = 7,
     compact: Boolean = false,
 ) {
-    val accent = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber
+    val accent = PlayerOverlayTheme.accent
     val transition = rememberInfiniteTransition(label = "sourceVisualizer")
     val barWidth = if (compact) 3.5.dp else 4.5.dp
     val maxHeight = if (compact) 18.dp else 32.dp
@@ -131,8 +131,8 @@ internal fun SourceSwitchVisualizer(
                 } else {
                     Modifier
                         .clip(CircleShape)
-                        .background(Color(0x99070B14))
-                        .border(0.8.dp, Color(0x33FFFFFF), CircleShape)
+                        .background(PlayerOverlayTheme.glassBg)
+                        .border(0.8.dp, PlayerOverlayTheme.rimStrong, CircleShape)
                         .padding(horizontal = 20.dp, vertical = 14.dp)
                 },
             ),
@@ -176,7 +176,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
 ) {
     MenuBackHandler(onBack = onDismiss)
     val req = target.request
-    val accent = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber
+    val accent = PlayerOverlayTheme.accent
     var reloadTick by remember { mutableIntStateOf(0) }
     var loading by remember(req.videoId, reloadTick) { mutableStateOf(true) }
     var selectedAddon by remember(req.videoId) { mutableStateOf<String?>(null) }
@@ -444,7 +444,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
                                     Text(
                                         "PLAYING",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Color(0xFF07101C),
+                                        color = PlayerOverlayTheme.onAccent,
                                         modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(accent).padding(horizontal = 5.dp, vertical = 1.dp),
                                     )
                                 }

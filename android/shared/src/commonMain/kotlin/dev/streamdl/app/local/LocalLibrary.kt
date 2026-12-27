@@ -134,6 +134,15 @@ class LocalLibraryStore(private val store: KeyValueStore) {
 
     fun hasCachedEntry(cacheKey: String): Boolean = store.getString("cm:$cacheKey") != null
 
+    fun getCachedCollection(cacheKey: String): String? =
+        store.getString("col:$cacheKey")?.takeIf { it != NONE_SENTINEL && it.isNotBlank() }
+
+    fun hasCachedCollection(cacheKey: String): Boolean = store.getString("col:$cacheKey") != null
+
+    fun putCachedCollection(cacheKey: String, collection: String?) {
+        store.putString("col:$cacheKey", collection?.trim()?.takeIf { it.isNotEmpty() } ?: NONE_SENTINEL)
+    }
+
     fun putCachedMatch(cacheKey: String, match: CinemetaMatch?) {
         if (match == null) {
             store.putString("cm:$cacheKey", NONE_SENTINEL)

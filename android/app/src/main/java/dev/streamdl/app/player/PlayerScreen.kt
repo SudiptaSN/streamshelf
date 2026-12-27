@@ -84,8 +84,8 @@ import dev.streamdl.app.ui.theme.posterFor
 import dev.streamdl.app.ui.tv.Curtain
 import dev.streamdl.app.ui.tv.MessagePage
 
-private val OverlayGlassBg = Color(0x94070B14)
-private val OverlayGlassRim = Color(0x38FFFFFF)
+private val OverlayGlassBg: Color get() = PlayerOverlayTheme.glassBg
+private val OverlayGlassRim: Color get() = PlayerOverlayTheme.rimStrong
 
 internal fun fitShortLabel(fit: PictureFit): String = fit.words
 
@@ -400,7 +400,7 @@ private fun SwipeToUnlockBar(
     val trackHeight = 50.dp
     val thumbSize = 42.dp
     val maxDragPx = with(LocalDensity.current) { (trackWidth - thumbSize - 8.dp).toPx() }.coerceAtLeast(1f)
-    val accent = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber
+    val accent = PlayerOverlayTheme.accent
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
@@ -476,7 +476,7 @@ private fun SwipeToUnlockBar(
             Icon(
                 if (fraction >= 0.8f) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
                 contentDescription = "Swipe to unlock",
-                tint = Color(0xFF0A0E19),
+                tint = PlayerOverlayTheme.onAccent,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -500,7 +500,7 @@ private fun BoxScope.TvWaiting(state: PlayerUiState, hasOthers: Boolean, onOther
 private fun StartBar(progress: Float) {
     val shown by animateFloatAsState(progress, tween(900, easing = LinearEasing), label = "start")
     LinearProgressIndicator(
-        progress = { shown }, color = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber, trackColor = Color.White.copy(alpha = 0.2f), drawStopIndicator = {},
+        progress = { shown }, color = PlayerOverlayTheme.accent, trackColor = Color.White.copy(alpha = 0.2f), drawStopIndicator = {},
         modifier = if (onTv) Modifier.fillMaxSize() else Modifier.padding(bottom = 14.dp).width(220.dp).height(4.dp),
     )
 }

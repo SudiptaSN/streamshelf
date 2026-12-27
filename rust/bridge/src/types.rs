@@ -932,7 +932,8 @@ impl ProgressReport {
 // ------------------------------------------------------------------------------------------
 
 /// What the Downloads tab needs to show a title offline, and what builds the file path:
-/// `Shows/<name (year)>/Season 01/S01E03 - <episode_title>.<ext>` or
+/// `Shows/<name (year)>/Season 01/S01E03 - <episode_title>.<ext>`,
+/// `Movies/<collection>/<name (year)>.<ext>`, or
 /// `Movies/<name (year)>/<name (year)>.<ext>`. Filled by the UI from `MetaDetail` + `Video`.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MetaSnapshot {
@@ -951,6 +952,9 @@ pub struct MetaSnapshot {
     pub episode_title: Option<String>,
     pub episode_overview: Option<String>,
     pub episode_thumbnail: Option<String>,
+    /// Optional movie collection name (`Movies/<collection>/<movie>.<ext>`).
+    #[uniffi(default = None)]
+    pub collection: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

@@ -47,6 +47,7 @@ import java.net.URL
 import java.net.URLEncoder
 import org.json.JSONObject
 import dev.streamdl.app.local.LocalMediaParser
+import dev.streamdl.app.local.MovieCollections
 import dev.streamdl.app.core.FakeCore
 import dev.streamdl.app.core.RustCore
 import dev.streamdl.app.core.StreamCore
@@ -283,8 +284,15 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             activity.askFor("local_folder", ActivityResultContracts.OpenDocumentTree(), null)
         }.getOrNull() ?: return null
         return withContext(Dispatchers.IO) {
-            runCatching {
-                app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                app.contentResolver.takePersistableUriPermission(
+                    tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (_: Throwable) {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
             DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)).toString()
         }
@@ -469,6 +477,364 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             }
             out
         }.getOrDefault(emptyList())
+
+    override suspend fun fetchMovieCollection(
+        metaId: String,
+        title: String,
+        addonUrls: List<String>,
+    ): MovieCollectionInfo? = withContext(Dispatchers.IO) {
+        var collectionName: String? = null
+        val movies = LinkedHashMap<String, CollectionMovie>()
+
+        // 1. Check installed AIO Metadata addon (if any) for explicit collection info.
+        val aiomRoot = addonUrls
+            .firstOrNull { it.contains("aiometadata", ignoreCase = true) }
+            ?.substringBefore("/manifest.json")
+            ?.trimEnd('/')
+        if (!aiomRoot.isNullOrBlank() && metaId.startsWith("tt")) {
+            val body = fetchText("$aiomRoot/meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json", 6_000)
+            if (!body.isNullOrBlank()) {
+                runCatching {
+                    val meta = JSONObject(body).optJSONObject("meta") ?: return@runCatching
+                    val colObj = meta.optJSONObject("belongs_to_collection") ?: meta.optJSONObject("collection")
+                    if (colObj != null) {
+                        collectionName = colObj.optString("name").takeIf { it.isNotBlank() }
+                        val parts = colObj.optJSONArray("parts")
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val p = parts.optJSONObject(i) ?: continue
+                                val pId = p.optString("id").ifBlank { p.optString("imdb_id") }.takeIf { it.isNotBlank() } ?: continue
+                                val pName = p.optString("name").ifBlank { p.optString("title") }.takeIf { it.isNotBlank() } ?: continue
+                                val rel = p.optString("released").ifBlank { p.optString("release_date") }.takeIf { it.isNotBlank() }
+                                val yr = rel?.take(4)?.toIntOrNull() ?: p.optInt("year").takeIf { it > 1900 }
+                                movies[pId] = CollectionMovie(
+                                    id = pId,
+                                    kind = "movie",
+                                    name = pName,
+                                    year = yr,
+                                    poster = p.optString("poster").takeIf { it.startsWith("http") },
+                                    released = rel,
+                                )
+                            }
+                        }
+                    } else {
+                        collectionName = meta.optString("collection").takeIf { it.isNotBlank() }
+                    }
+                    if (collectionName.isNullOrBlank()) {
+                        val links = meta.optJSONArray("links")
+                        if (links != null) {
+                            for (i in 0 until links.length()) {
+                                val l = links.optJSONObject(i) ?: continue
+                                val cat = l.optString("category").lowercase()
+                                if (cat == "collection" || cat == "collections") {
+                                    collectionName = l.optString("name").takeIf { it.isNotBlank() }
+                                    if (collectionName != null) break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Conservative local franchise / multi-part detection fallback.
+        val resolvedName = collectionName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: MovieCollections.detectSingle(title)
+            ?: return@withContext null
+
+        // 3. Populate sibling movies via Cinemeta search if the addon didn't return `parts`.
+        if (movies.size < 2) {
+            val q = MovieCollections.searchQueryFor(resolvedName)
+            if (q.length >= 3) {
+                val enc = URLEncoder.encode(q, "UTF-8")
+                val body = fetchText("https://v3-cinemeta.strem.io/catalog/movie/top/search=$enc.json", 8_000)
+                if (!body.isNullOrBlank()) {
+                    runCatching {
+                        val metas = JSONObject(body).optJSONArray("metas") ?: return@runCatching
+                        for (i in 0 until metas.length()) {
+                            val m = metas.optJSONObject(i) ?: continue
+                            val id = m.optString("id").takeIf { it.startsWith("tt") } ?: continue
+                            val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
+                            if (id != metaId && !MovieCollections.belongsTo(name, resolvedName)) continue
+                            val rel = m.optString("released").ifBlank { m.optString("releaseInfo") }.takeIf { it.isNotBlank() }
+                            val yr = m.optString("releaseInfo").take(4).toIntOrNull() ?: rel?.take(4)?.toIntOrNull()
+                            movies.putIfAbsent(
+                                id,
+                                CollectionMovie(
+                                    id = id,
+                                    kind = "movie",
+                                    name = name,
+                                    year = yr,
+                                    poster = m.optString("poster").takeIf { it.startsWith("http") },
+                                    released = rel,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val sorted = movies.values.sortedWith(compareBy({ it.year ?: 9999 }, { it.name.lowercase() }))
+        MovieCollectionInfo(name = resolvedName, movies = sorted)
+    }
+
+    override suspend fun listLocalFolderEntries(root: String): List<LocalFolderEntry> = withContext(Dispatchers.IO) {
+        val results = ArrayList<LocalFolderEntry>()
+        if (root.startsWith("content://")) {
+            val rootUri = Uri.parse(root)
+            val treeId = runCatching { DocumentsContract.getTreeDocumentId(rootUri) }.getOrNull()
+                ?: runCatching { DocumentsContract.getDocumentId(rootUri) }.getOrNull()
+                ?: return@withContext emptyList()
+            val rootDocId = runCatching { DocumentsContract.getDocumentId(rootUri) }.getOrDefault(treeId)
+            fun walkSaf(docId: String, relPrefix: String, depth: Int) {
+                if (depth > 6 || results.size >= 5000) return
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, docId)
+                val cols = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                )
+                runCatching {
+                    app.contentResolver.query(childrenUri, cols, null, null, null)?.use { c ->
+                        while (c.moveToNext() && results.size < 5000) {
+                            val childId = c.getString(0) ?: continue
+                            val name = c.getString(1) ?: continue
+                            if (name == ".staging" || name == ".torrents" || name == ".nomedia") continue
+                            val mime = c.getString(2).orEmpty()
+                            val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                            val size = if (isDir || c.isNull(3)) 0L else c.getLong(3)
+                            val rel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                            val entryUri = DocumentsContract.buildDocumentUriUsingTree(rootUri, childId).toString()
+                            if (isDir) {
+                                if (!name.startsWith(".")) {
+                                    results += LocalFolderEntry(entryUri, name, rel, true, 0L, root)
+                                    walkSaf(childId, rel, depth + 1)
+                                }
+                            } else {
+                                results += LocalFolderEntry(entryUri, name, rel, false, size, root)
+                            }
+                        }
+                    }
+                }
+            }
+            walkSaf(rootDocId, "", 0)
+        } else {
+            val base = File(root)
+            if (!base.isDirectory) return@withContext emptyList()
+            fun walkFile(dir: File, relPrefix: String, depth: Int) {
+                if (depth > 6 || results.size >= 5000) return
+                val entries = dir.listFiles() ?: return
+                for (f in entries) {
+                    if (results.size >= 5000) break
+                    val name = f.name
+                    if (name == ".staging" || name == ".torrents" || name == ".nomedia") continue
+                    val rel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                    if (f.isDirectory) {
+                        if (!name.startsWith(".")) {
+                            results += LocalFolderEntry(f.absolutePath, name, rel, true, 0L, root)
+                            walkFile(f, rel, depth + 1)
+                        }
+                    } else if (f.isFile) {
+                        results += LocalFolderEntry(f.absolutePath, name, rel, false, f.length(), root)
+                    }
+                }
+            }
+            walkFile(base, "", 0)
+        }
+        results
+    }
+
+    override suspend fun moveLocalFile(
+        root: String,
+        sourceUri: String,
+        sourceRel: String,
+        targetRel: String,
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanTarget = targetRel.replace('\\', '/').trim('/')
+        val cleanSource = sourceRel.replace('\\', '/').trim('/')
+        if (cleanTarget.isEmpty() || cleanTarget.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
+            return@withContext "Invalid destination path."
+        }
+        if (cleanSource.equals(cleanTarget, ignoreCase = true)) return@withContext null
+
+        if (root.startsWith("content://")) {
+            val resolver = app.contentResolver
+            val rootUri = Uri.parse(root)
+            val srcUri = Uri.parse(sourceUri)
+            val dstDirParts = cleanTarget.split('/').dropLast(1)
+            val dstName = cleanTarget.substringAfterLast('/')
+            val srcDirParts = cleanSource.split('/').dropLast(1)
+            try {
+                fun findChild(parentUri: Uri, name: String): Pair<Uri, String>? {
+                    val parentId = DocumentsContract.getDocumentId(parentUri)
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, parentId)
+                    val cols = arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    )
+                    resolver.query(childrenUri, cols, null, null, null)?.use { c ->
+                        while (c.moveToNext()) {
+                            val id = c.getString(0) ?: continue
+                            val display = c.getString(1) ?: continue
+                            if (display.equals(name, ignoreCase = true)) {
+                                val doc = DocumentsContract.buildDocumentUriUsingTree(rootUri, id)
+                                return doc to c.getString(2).orEmpty()
+                            }
+                        }
+                    }
+                    return null
+                }
+                fun ensureDir(parts: List<String>, create: Boolean): Uri? {
+                    var cur = rootUri
+                    for (segment in parts) {
+                        val existing = findChild(cur, segment)
+                        cur = when {
+                            existing != null && existing.second == DocumentsContract.Document.MIME_TYPE_DIR -> existing.first
+                            existing != null -> return null
+                            !create -> return null
+                            else -> DocumentsContract.createDocument(resolver, cur, DocumentsContract.Document.MIME_TYPE_DIR, segment)
+                                ?: return null
+                        }
+                    }
+                    return cur
+                }
+
+                val dstParent = ensureDir(dstDirParts, create = true)
+                    ?: return@withContext "Could not create destination folder. Re-add this folder with write access."
+                if (findChild(dstParent, dstName) != null) {
+                    return@withContext "Destination already exists."
+                }
+                val srcParent = ensureDir(srcDirParts, create = false) ?: rootUri
+                val movedUri = runCatching {
+                    DocumentsContract.moveDocument(resolver, srcUri, srcParent, dstParent)
+                }.getOrNull()
+                if (movedUri != null) {
+                    val currentName = runCatching {
+                        resolver.query(movedUri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                    }.getOrNull()
+                    if (currentName != null && currentName != dstName) {
+                        runCatching { DocumentsContract.renameDocument(resolver, movedUri, dstName) }
+                    }
+                    return@withContext null
+                }
+
+                // Fallback: copy → verify size → delete source (never delete on failure).
+                val srcSize = resolver.query(srcUri, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)
+                    ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
+                val created = DocumentsContract.createDocument(resolver, dstParent, "application/octet-stream", dstName)
+                    ?: return@withContext "Could not create destination file."
+                val copiedOk = runCatching {
+                    val input = resolver.openInputStream(srcUri) ?: return@runCatching false
+                    val output = resolver.openOutputStream(created, "w") ?: return@runCatching false
+                    input.use { i -> output.use { o -> i.copyTo(o, 1024 * 1024) } }
+                    val dstSize = resolver.query(created, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)
+                        ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
+                    srcSize <= 0L || dstSize == srcSize
+                }.getOrDefault(false)
+                if (!copiedOk) {
+                    runCatching { DocumentsContract.deleteDocument(resolver, created) }
+                    return@withContext "Copy verification failed; original file kept."
+                }
+                val deleted = runCatching { DocumentsContract.deleteDocument(resolver, srcUri) }.getOrDefault(false)
+                if (!deleted) {
+                    return@withContext "Copied file, but could not remove original."
+                }
+                null
+            } catch (_: SecurityException) {
+                "No write access. Re-add this folder or enable All files access."
+            } catch (e: Exception) {
+                e.message ?: "Move failed."
+            }
+        } else {
+            val base = File(root)
+            val src = File(sourceUri)
+            val dst = File(base, cleanTarget)
+            if (!src.isFile) return@withContext "Source file is missing."
+            if (dst.exists()) return@withContext "Destination already exists."
+            val parent = dst.parentFile ?: return@withContext "Invalid destination folder."
+            if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                return@withContext "Could not create folder ${parent.name}."
+            }
+            if (src.renameTo(dst)) return@withContext null
+            // Cross-filesystem fallback: copy to temp .part, verify length, rename, then delete src.
+            val part = File(parent, ".${dst.name}.part")
+            val ok = runCatching {
+                src.inputStream().use { input ->
+                    part.outputStream().use { output ->
+                        input.copyTo(output, 1024 * 1024)
+                    }
+                }
+                part.length() == src.length() && part.renameTo(dst)
+            }.getOrDefault(false)
+            if (!ok) {
+                runCatching { part.delete() }
+                return@withContext "Could not move file (check storage space and All files access)."
+            }
+            if (!src.delete()) {
+                return@withContext "Copied file, but could not remove original."
+            }
+            null
+        }
+    }
+
+    override suspend fun cleanupEmptyLocalDirs(root: String, relativeDirs: List<String>) = withContext(Dispatchers.IO) {
+        val sorted = relativeDirs
+            .map { it.replace('\\', '/').trim('/') }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedByDescending { it.count { c -> c == '/' } }
+        if (root.startsWith("content://")) {
+            val resolver = app.contentResolver
+            val rootUri = Uri.parse(root)
+            for (rel in sorted) {
+                runCatching {
+                    var cur = rootUri
+                    for (seg in rel.split('/')) {
+                        val curId = DocumentsContract.getDocumentId(cur)
+                        val children = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, curId)
+                        var next: Uri? = null
+                        resolver.query(
+                            children,
+                            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                            null,
+                            null,
+                            null,
+                        )?.use { c ->
+                            while (c.moveToNext()) {
+                                val id = c.getString(0) ?: continue
+                                val name = c.getString(1) ?: continue
+                                val mime = c.getString(2).orEmpty()
+                                if (name.equals(seg, ignoreCase = true) && mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                    next = DocumentsContract.buildDocumentUriUsingTree(rootUri, id)
+                                    break
+                                }
+                            }
+                        }
+                        cur = next ?: return@runCatching
+                    }
+                    val dirId = DocumentsContract.getDocumentId(cur)
+                    val children = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, dirId)
+                    val empty = resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.count == 0 } == true
+                    if (empty) DocumentsContract.deleteDocument(resolver, cur)
+                }
+            }
+        } else {
+            val base = File(root)
+            for (rel in sorted) {
+                val dir = File(base, rel)
+                if (dir.isDirectory && dir.canonicalPath != base.canonicalPath) {
+                    val children = dir.list()
+                    if (children != null && children.isEmpty()) {
+                        runCatching { dir.delete() }
+                    }
+                }
+            }
+        }
+    }
 
     /** The core of this process (CoreProvider.factory): FakeCore for -PskipRust builds. */
     fun createCore(): StreamCore {

@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -82,13 +84,13 @@ data class PlayerMenuContent(
     val speed: Float = 1f,
 )
 
-// Cinema-grade dark frosted overlay palette (stays dark & crisp over video even when app is in Light mode).
-private val PanelBg = Color(0xEB0A0E19)
-private val PanelRim = Color(0x2EFFFFFF)
-private val PanelText = Color(0xFFF3F6FC)
-private val PanelTextDim = Color(0xFFB3BED4)
-private val PanelInset = Color(0x99161D2F)
-private val PanelChipSelectedBg = Color(0x336DAEFF)
+// Cinema-grade dark frosted overlay palette derived from the active theme palette.
+private val PanelBg: Color get() = PlayerOverlayTheme.panelBg
+private val PanelRim: Color get() = PlayerOverlayTheme.rim
+private val PanelText: Color get() = PlayerOverlayTheme.text
+private val PanelTextDim: Color get() = PlayerOverlayTheme.textDim
+private val PanelInset: Color get() = PlayerOverlayTheme.insetBg
+private val PanelChipSelectedBg: Color get() = PlayerOverlayTheme.accentBg
 private val SUBTITLE_OFFSET_CHOICES = listOf(0, 5, 10, 15, 20, 25)
 
 /**
@@ -117,8 +119,8 @@ fun BoxScope.PlayerMenuPanel(
     onToggleSoftware: (() -> Unit)? = null,
 ) {
     MenuBackHandler(onBack = onDismiss)
-    val accent = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber
-    val accentBg = if (Palette.isLight) PanelChipSelectedBg else Palette.AmberDeep
+    val accent = PlayerOverlayTheme.accent
+    val accentBg = PlayerOverlayTheme.accentBg
     Box(
         Modifier
             .fillMaxSize()
@@ -280,17 +282,44 @@ private fun LazyListScope.subtitleStyleItems(
     item(key = "style-h") { SectionTitle("Style", accent) }
     item(key = "style-size") {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Text("Text size", style = MaterialTheme.typography.bodyMedium, color = if (onTv) Palette.TextDim else PanelTextDim)
-            FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (size in SubtitleSize.entries) {
-                    FilterChip(
-                        selected = style.size == size,
-                        onClick = { onChange(style.copy(size = size)) },
-                        label = { Text(size.label) },
-                        colors = playerChipColors(accent, accentBg),
-                        modifier = Modifier.semantics { contentDescription = "Subtitle size ${size.spoken}" },
-                    )
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Font size", style = MaterialTheme.typography.bodyMedium, color = if (onTv) Palette.TextDim else PanelTextDim)
+                Text("${style.fontSizeSp} sp", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = accent)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = {
+                        val next = (style.fontSizeSp - 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                        onChange(style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next))
+                    },
+                    enabled = style.fontSizeSp > SubtitleStyle.MIN_FONT_SP,
+                ) { Text("−", color = PanelText, style = MaterialTheme.typography.titleMedium) }
+                Slider(
+                    value = style.fontSizeSp.toFloat(),
+                    onValueChange = { raw ->
+                        val next = raw.roundToInt().coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                        onChange(style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next))
+                    },
+                    valueRange = SubtitleStyle.MIN_FONT_SP.toFloat()..SubtitleStyle.MAX_FONT_SP.toFloat(),
+                    steps = SubtitleStyle.MAX_FONT_SP - SubtitleStyle.MIN_FONT_SP - 1,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = PanelRim,
+                    ),
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "Subtitle font size ${style.fontSizeSp} sp" },
+                )
+                TextButton(
+                    onClick = {
+                        val next = (style.fontSizeSp + 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                        onChange(style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next))
+                    },
+                    enabled = style.fontSizeSp < SubtitleStyle.MAX_FONT_SP,
+                ) { Text("+", color = PanelText, style = MaterialTheme.typography.titleMedium) }
             }
         }
     }

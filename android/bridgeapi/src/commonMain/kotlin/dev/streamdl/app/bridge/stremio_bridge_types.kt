@@ -1564,7 +1564,8 @@ data class MetaPreview (
 
 /**
  * What the Downloads tab needs to show a title offline, and what builds the file path:
- * `Shows/<name (year)>/Season 01/S01E03 - <episode_title>.<ext>` or
+ * `Shows/<name (year)>/Season 01/S01E03 - <episode_title>.<ext>`,
+ * `Movies/<collection>/<name (year)>.<ext>`, or
  * `Movies/<name (year)>/<name (year)>.<ext>`. Filled by the UI from `MetaDetail` + `Video`.
  */
 data class MetaSnapshot (
@@ -1599,6 +1600,11 @@ data class MetaSnapshot (
     var `episodeOverview`: kotlin.String?
     , 
     var `episodeThumbnail`: kotlin.String?
+    , 
+    /**
+     * Optional movie collection name (`Movies/<collection>/<movie>.<ext>`).
+     */
+    var `collection`: kotlin.String? = null 
     
 ){
     

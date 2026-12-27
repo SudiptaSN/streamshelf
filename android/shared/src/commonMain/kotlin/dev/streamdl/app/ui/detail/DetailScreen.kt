@@ -541,22 +541,23 @@ class DetailViewModel : ViewModel() {
     }
 }
 
-private fun snapshotOf(meta: MetaDetail, video: Video?): MetaSnapshot = MetaSnapshot(
+private fun snapshotOf(meta: MetaDetail, video: Video?, collection: String? = null): MetaSnapshot = MetaSnapshot(
     metaId = meta.id, kind = meta.kind, name = meta.name, year = meta.year,
     poster = meta.poster, background = meta.background, description = meta.description,
     videoId = video?.id ?: meta.defaultVideoId ?: meta.id,
     season = video?.season, episode = video?.episode,
     episodeTitle = video?.title, episodeOverview = video?.overview, episodeThumbnail = video?.thumbnail,
+    collection = collection,
 )
 
-private fun targetOf(meta: MetaDetail, video: Video?): StreamsTarget {
+private fun targetOf(meta: MetaDetail, video: Video?, collection: String? = null): StreamsTarget {
     val code = episodeCode(video?.season, video?.episode)
     val subtitle = when {
         video == null -> meta.releaseInfo ?: meta.year?.toString()
         code != null -> "$code - ${video.title}"
         else -> video.title
     }
-    return StreamsTarget(title = meta.name, subtitle = subtitle, snapshot = snapshotOf(meta, video), released = video?.released, notOut = video?.notOutYet(meta.videos, Clock.System.now()) ?: false)
+    return StreamsTarget(title = meta.name, subtitle = subtitle, snapshot = snapshotOf(meta, video, collection), released = video?.released, notOut = video?.notOutYet(meta.videos, Clock.System.now()) ?: false)
 }
 
 /** A channel or a station: its page has one video, whatever the addon lists. */
@@ -597,13 +598,34 @@ fun DetailScreen(
     val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
     val localLibrary by app.localLibrary.collectAsStateWithLifecycle()
     val seasonBusy by app.seasonBusy.collectAsStateWithLifecycle()
+    val collectionBusy by app.collectionBusy.collectAsStateWithLifecycle()
     val picking by app.picking.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     var similar by remember(id) { mutableStateOf<List<dev.streamdl.app.platform.SimilarItem>>(emptyList()) }
+    var movieCollection by remember(id) { mutableStateOf<dev.streamdl.app.platform.MovieCollectionInfo?>(null) }
     LaunchedEffect(state.meta?.id, kind) {
         val m = state.meta ?: return@LaunchedEffect
         if (state.channel) return@LaunchedEffect
         val addonUrls = runCatching { withContext(ioDispatcher) { CoreProvider.await().addons().map { it.transportUrl } } }.getOrDefault(emptyList())
+        if (m.kind == "movie" && !state.fromDevice) {
+            movieCollection = runCatching {
+                Platform.current.fetchMovieCollection(m.id, m.name, addonUrls)
+            }.getOrNull()
+        } else if ((m.kind.contains("collection", ignoreCase = true) || m.id.contains("collection", ignoreCase = true)) && m.videos.isNotEmpty()) {
+            movieCollection = dev.streamdl.app.platform.MovieCollectionInfo(
+                name = m.name,
+                movies = m.videos.map { v ->
+                    dev.streamdl.app.platform.CollectionMovie(
+                        id = v.id,
+                        kind = "movie",
+                        name = v.title,
+                        year = v.released?.take(4)?.toIntOrNull(),
+                        poster = v.thumbnail ?: m.poster,
+                        released = v.released,
+                    )
+                },
+            )
+        }
         similar = runCatching {
             Platform.current.fetchSimilarTitles(m.id, m.kind, m.genres, m.year ?: m.releaseInfo?.take(4)?.toIntOrNull(), addonUrls)
         }.getOrDefault(emptyList())
@@ -719,7 +741,7 @@ fun DetailScreen(
             // The download button: the app picks the stream (Settings > Smart download). If none
             // fits, the streams sheet opens for the user to pick one, unless the page was left.
             val download = { video: Video? ->
-                val target = targetOf(meta, video)
+                val target = targetOf(meta, video, collection = if (!isSeries) movieCollection?.name else null)
                 app.smartDownload(target.snapshot, meta.runtime) { reason ->
                     if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && streams.state.value.target == null) {
                         streams.open(target, notice = reason)
@@ -967,6 +989,23 @@ fun DetailScreen(
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
                     )
+                }
+                val activeCollection = movieCollection
+                if (!fromDevice && activeCollection != null && activeCollection.movies.isNotEmpty()) {
+                    item(key = "collection", contentType = "collection") {
+                        val allDownloads by app.downloads.collectAsStateWithLifecycle()
+                        val queuedMetaIds = remember(allDownloads) { allDownloads.map { it.metaId }.toSet() }
+                        MovieCollectionSection(
+                            collection = activeCollection,
+                            currentMetaId = meta.id,
+                            offlineFiles = offlineFiles,
+                            localLibrary = localLibrary,
+                            queuedMetaIds = queuedMetaIds,
+                            busy = activeCollection.name in collectionBusy,
+                            onOpenMovie = onOtherTitle,
+                            onDownloadCollection = { app.downloadCollection(activeCollection.name, activeCollection.movies) },
+                        )
+                    }
                 }
                 if (similar.isNotEmpty()) {
                     item(key = "more_like_this", contentType = "mlt") {

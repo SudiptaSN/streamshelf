@@ -87,6 +87,7 @@ pub(crate) fn snapshot(meta_id: &str, kind: &str, name: &str, year: Option<i32>,
         episode_title: title.map(String::from),
         episode_overview: se.map(|_| "What happens".to_string()),
         episode_thumbnail: None,
+        collection: None,
     }
 }
 

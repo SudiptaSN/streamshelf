@@ -2,6 +2,7 @@
 //! the metadata of every download, so the Downloads tab works with no network; the files are
 //! in the library folder (`places`), which is `ctx.downloads_dir` or one the app names:
 //!   Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>   (+ poster.jpg in the show folder)
+//!   Movies/<Collection Name>/<Movie (Year)>.<ext>                   (when `meta.collection` is set)
 //!   Movies/<Movie (Year)>/<Movie (Year)>.<ext>                      (+ poster.jpg)
 //! and `.streamdl.json` in every title's folder (`info`), by which they are found again.
 //!
@@ -415,7 +416,7 @@ impl Offline {
     /// downloaded at all). What is the app's own there goes with the last one; files of the
     /// user's stay, and with them the folder.
     fn leave_title_dir(&self, place: &Place, dir: &str, meta_id: &str, video_id: Option<&str>) {
-        if dir.is_empty() || !dir.contains('/') {
+        if dir.is_empty() || dir == "Shows" || dir == "Movies" {
             return; // never the library folder itself, or Shows and Movies
         }
         // (Not readable now: nothing is known of it, so nothing is removed.)
@@ -697,6 +698,22 @@ impl Offline {
     /// one cannot take it (the card is out, no space). `record(address, size)`: Ok(false) = the
     /// download is gone from the queue. Whatever fails, `from` is there as before, or removed
     /// when the download was cancelled. Blocking.
+    /// The finished file at `from` goes into the library at `rel` (or `paths::rel_target` when
+    /// called via `put_finished`). Blocking.
+    pub(crate) fn put_finished_at(
+        &self,
+        from: &Path,
+        meta: &MetaSnapshot,
+        rel: &str,
+        record: impl FnOnce(&str, u64) -> Result<bool, String>,
+    ) -> Result<String, String> {
+        let note = self.new_note();
+        let result = self.put_and_record(from, meta, rel, record, &note);
+        self.settle(&note);
+        result
+    }
+
+    #[cfg(test)]
     pub(crate) fn put_finished(
         &self,
         from: &Path,
@@ -704,23 +721,20 @@ impl Offline {
         ext: &str,
         record: impl FnOnce(&str, u64) -> Result<bool, String>,
     ) -> Result<String, String> {
-        let note = self.new_note();
-        let result = self.put_and_record(from, meta, ext, record, &note);
-        self.settle(&note);
-        result
+        let rel = paths::rel_target(meta, ext);
+        self.put_finished_at(from, meta, &rel, record)
     }
 
     fn put_and_record(
         &self,
         from: &Path,
         meta: &MetaSnapshot,
-        ext: &str,
+        rel: &str,
         record: impl FnOnce(&str, u64) -> Result<bool, String>,
         note: &Path,
     ) -> Result<String, String> {
         let from_text = from.to_string_lossy().into_owned();
         let size = std::fs::metadata(from).map_err(|e| format!("The downloaded file is missing: {e}"))?.len();
-        let rel = paths::rel_target(meta, ext);
         let mut places = self.library_place().into_iter().collect::<Vec<_>>();
         places.push(Place::Plain(self.ctx.downloads_dir.clone()));
         places.dedup_by(|a, b| a.same_as(b));
@@ -883,7 +897,14 @@ impl Offline {
             let Some(from) = row.file_path.clone().filter(|p| self.is_there(p)) else { continue };
             let Some((old, old_rel)) = self.place_of(&from).filter(|(p, _)| !p.same_as(&library)) else { continue };
             let ext = paths::extension_of(place::split(&old_rel).1).unwrap_or_default();
-            let put = library.put(&from, row.size_bytes.max(0) as u64, &paths::rel_target(&row.meta, &ext), self.folders.as_ref(), &|n| self.write_note(note, n)).map_err(CoreError::storage)?;
+            let old_name = place::split(&old_rel).1;
+            let is_pack = !old_rel.starts_with("Shows/") && !old_rel.starts_with("Movies/") && old_rel.contains('/');
+            let rel = if is_pack {
+                paths::pack_rel_target(Some(&old_rel)).unwrap_or_else(|| paths::rel_target_with_source(&row.meta, &ext, None, Some(old_name), old_name))
+            } else {
+                paths::rel_target_with_source(&row.meta, &ext, None, Some(old_name), old_name)
+            };
+            let put = library.put(&from, row.size_bytes.max(0) as u64, &rel, self.folders.as_ref(), &|n| self.write_note(note, n)).map_err(CoreError::storage)?;
             let _files = self.files.lock().unwrap_or_else(|e| e.into_inner());
             // Deleted while it was copied: the copy goes too.
             let still = self.db().get(&id)?.is_some_and(|r| r.file_path.as_deref() == Some(from.as_str()));
@@ -932,9 +953,15 @@ impl Offline {
 const MAX_POSTER_BYTES: usize = 20 * 1024 * 1024;
 
 /// The title's folder of a video in the library: the one above its season, if it has one.
+/// For pack paths with a single folder level (e.g. `Show.S01/ep1.mkv`), keeps that folder.
 fn title_dir_of<'a>(rel: &'a str, meta: &MetaSnapshot) -> &'a str {
     let dir = place::split(rel).0;
-    if paths::is_episode(meta) { place::split(dir).0 } else { dir }
+    if paths::is_episode(meta) {
+        let parent = place::split(dir).0;
+        if parent.is_empty() { dir } else { parent }
+    } else {
+        dir
+    }
 }
 
 /// The episode's title for the list: the addon's, else "Episode 3".

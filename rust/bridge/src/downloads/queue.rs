@@ -251,6 +251,8 @@ struct FinalizeJob {
     /// The size and file name the addon named for the stream.
     size_hint: Option<i64>,
     filename: Option<String>,
+    /// Multi-segment relative path for torrent packs (preserves pack structure & filename untouched).
+    pack_path: Option<String>,
     /// `StreamItem::binge_group` of the stream.
     group: Option<String>,
 }
@@ -319,7 +321,7 @@ fn finished_file(dir: &Path) -> Option<PathBuf> {
     let mut best: Option<(u64, PathBuf)> = None;
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().to_lowercase();
-        if name.ends_with(".part") || name.ends_with(".meta") || name.ends_with(".tmp") {
+        if name.ends_with(".part") || name.ends_with(".meta") || name.ends_with(".tmp") || name.ends_with(".packpath") {
             continue;
         }
         let Ok(md) = e.metadata() else { continue };
@@ -427,7 +429,19 @@ fn move_into_library(offline: &Offline, staging: &Path, job: &FinalizeJob, recor
         return Err(PLACEHOLDER.to_string());
     }
     let ext = paths::pick_extension(&name, job.filename.as_deref());
-    offline.put_finished(&file, &job.meta, &ext, record)
+    let staged_pack = std::fs::read_to_string(staging.join(".packpath")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    let rel = paths::rel_target_with_source(
+        &job.meta,
+        &ext,
+        staged_pack.as_deref().or(job.pack_path.as_deref()),
+        job.filename.as_deref(),
+        &name,
+    );
+    let res = offline.put_finished_at(&file, &job.meta, &rel, record);
+    if res.is_ok() {
+        let _ = std::fs::remove_file(staging.join(".packpath"));
+    }
+    res
 }
 
 /// Saves the image at `url` as `dest` (nothing happens if `dest` exists). Best effort.
@@ -1340,12 +1354,25 @@ impl Downloads {
                         e.samples.clear();
                         e.live.speed = 0;
                         e.live.note = None;
+                        let pack_path = e
+                            .stream
+                            .filename
+                            .as_deref()
+                            .filter(|f| f.contains('/') || f.contains('\\'))
+                            .or_else(|| {
+                                (e.stream.addon_name == "External Torrent")
+                                    .then_some(e.stream.description.as_deref())
+                                    .flatten()
+                                    .filter(|d| d.contains('/') || d.contains('\\'))
+                            })
+                            .map(str::to_owned);
                         finished.push(FinalizeJob {
                             id: e.id.clone(),
                             meta: e.meta.clone(),
                             mid: e.mid,
                             size_hint: expected_size(&e.stream, v.progress.size().unwrap_or(received)),
                             filename: e.stream.filename.clone(),
+                            pack_path,
                             group: e.stream.binge_group.clone(),
                         });
                         changed = true;
@@ -1665,7 +1692,7 @@ mod unit {
     use crate::offline::tests::snapshot;
 
     fn job(id: &str) -> FinalizeJob {
-        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, group: None }
+        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, pack_path: None, group: None }
     }
 
     /// A finished file is in the library only together with its record.
@@ -1680,7 +1707,7 @@ mod unit {
         let staged = staging.join("Moved.2001.1080p.mkv");
         std::fs::write(&staged, vec![1u8; 4096]).unwrap();
         std::fs::write(staging.join("other.mkv.part"), vec![1u8; 9000]).unwrap();
-        let target = downloads.join("Movies").join("Moved (2001)").join("Moved (2001).mkv");
+        let target = downloads.join("Movies").join("Moved (2001)").join("Moved.2001.1080p.mkv");
 
         // The database refuses: the file is back in its staging folder, where a retry finds it.
         let failed = move_into_library(&offline, &staging, &job("d1"), |file, size| {

@@ -56,15 +56,40 @@ internal fun parseEpisodeSegments(body: String): EpisodeSegments? {
     return if (intro == null && outroStart == null) null else EpisodeSegments(intro, outroStart)
 }
 
+private const val INTRO_SEGMENTS_STORE = "intro_segments"
+
+private fun serializeSegments(seg: EpisodeSegments): String =
+    "${seg.intro?.first ?: -1},${seg.intro?.last ?: -1}|${seg.outroStartMs ?: -1}"
+
+private fun deserializeSegments(raw: String): EpisodeSegments? {
+    val parts = raw.split('|')
+    if (parts.size != 2) return null
+    val introParts = parts[0].split(',')
+    val intro = if (introParts.size == 2) {
+        val s = introParts[0].toLongOrNull() ?: -1L
+        val e = introParts[1].toLongOrNull() ?: -1L
+        if (s >= 0L && e > s + 2_000L) s..e else null
+    } else null
+    val outro = parts[1].toLongOrNull()?.takeIf { it > 0L }
+    return if (intro == null && outro == null) null else EpisodeSegments(intro, outro)
+}
+
 /**
- * Fetches community intro/outro timestamps from IntroDB (`api.introdb.app`) for IMDb episodes.
- * Fails silently offline, for movies/non-IMDb IDs, or when no entry exists.
+ * Fetches community intro/outro timestamps from IntroDB (`api.introdb.app`) for IMDb episodes,
+ * backed by an app-private offline cache so downloaded/local episodes still get Skip Intro and
+ * credits Next Episode markers when watching offline.
  */
 suspend fun fetchEpisodeSegments(metaId: String, season: Int?, episode: Int?): EpisodeSegments? {
     if (!metaId.startsWith("tt") || season == null || episode == null || season <= 0 || episode <= 0) return null
+    val key = "$metaId:$season:$episode"
+    val store = runCatching { Platform.current.settings(INTRO_SEGMENTS_STORE) }.getOrNull()
+    store?.getString(key)?.let(::deserializeSegments)?.let { return it }
+    if (!runCatching { Platform.current.isOnline() }.getOrDefault(true)) return null
     val url = "https://api.introdb.app/segments?imdb_id=$metaId&season=$season&episode=$episode"
     val body = runCatching { Platform.current.fetchText(url, timeoutMs = 5_000) }.getOrNull() ?: return null
-    return parseEpisodeSegments(body)
+    val parsed = parseEpisodeSegments(body) ?: return null
+    store?.putString(key, serializeSegments(parsed))
+    return parsed
 }
 
 /**
@@ -164,8 +189,8 @@ fun BoxScope.SkipIntroLayer(skipIntro: SkipIntro, controls: Boolean, onSeekTo: (
             modifier = Modifier
                 .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.55f))
                 .clip(shape)
-                .background(Color(0xE80A0D16))
-                .border(0.9.dp, Color(0x4DFFFFFF), shape)
+                .background(PlayerOverlayTheme.glassSolidBg)
+                .border(0.9.dp, PlayerOverlayTheme.rimStrong, shape)
                 .clickable(role = Role.Button) { skipIntro.skip()?.let(onSeekTo) }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

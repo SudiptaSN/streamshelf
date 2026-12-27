@@ -23,7 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,7 @@ import dev.streamdl.app.player.PlayerPrefs
 import dev.streamdl.app.player.SubtitleBgStyle
 import dev.streamdl.app.player.SubtitleColor
 import dev.streamdl.app.player.SubtitleSize
+import dev.streamdl.app.player.SubtitleStyle
 import dev.streamdl.app.torrents.SpeedProfile
 import dev.streamdl.app.torrents.TorrentPrefs
 import dev.streamdl.app.ui.AppViewModel
@@ -87,6 +91,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var showTrackers by remember { mutableStateOf(false) }
     var showCustomTrackers by remember { mutableStateOf(false) }
     var showUploaders by remember { mutableStateOf(false) }
+    var showSmartCategorize by remember { mutableStateOf(false) }
 
     if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
     else Column(Modifier.fillMaxSize()) {
@@ -310,6 +315,24 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                             modifier = Modifier.weight(1f),
                         ) { Text(if (localLib.scanning) "Scanning…" else "Scan (${localLib.totalFiles})", maxLines = 1) }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (localLib.prefs.folders.isEmpty()) app.say("Add a folder above first, then tap Smart categorize.")
+                                else showSmartCategorize = true
+                            },
+                            enabled = !localLib.scanning,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Smart categorize (Shows / Collections / Movies)", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    Text(
+                        "Sorts loose files into Shows/<Show>/Season XX/, Movies/<Collection>/, and Movies/<Movie>/ (with a preview before moving).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
                 }
             }
 
@@ -384,9 +407,57 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         resizeOrd = it.ordinal
                         prefs.resizeModeOrdinal = it.ordinal
                     }
-                    ChoiceRow("Subtitle size", SubtitleSize.entries, style.size, { it.label }) {
-                        style = style.copy(size = it)
-                        prefs.subtitleStyle = style
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Subtitle font size", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "${style.fontSizeSp} sp",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Palette.Amber,
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(
+                                enabled = style.fontSizeSp > SubtitleStyle.MIN_FONT_SP,
+                                onClick = {
+                                    val next = (style.fontSizeSp - 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                                    style = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                                    prefs.subtitleStyle = style
+                                },
+                            ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                            Slider(
+                                value = style.fontSizeSp.toFloat(),
+                                onValueChange = { raw ->
+                                    val next = raw.roundToInt().coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                                    style = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                                    prefs.subtitleStyle = style
+                                },
+                                valueRange = SubtitleStyle.MIN_FONT_SP.toFloat()..SubtitleStyle.MAX_FONT_SP.toFloat(),
+                                steps = SubtitleStyle.MAX_FONT_SP - SubtitleStyle.MIN_FONT_SP - 1,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Palette.Amber,
+                                    activeTrackColor = Palette.Amber,
+                                    inactiveTrackColor = Palette.Line,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                enabled = style.fontSizeSp < SubtitleStyle.MAX_FONT_SP,
+                                onClick = {
+                                    val next = (style.fontSizeSp + 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                                    style = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                                    prefs.subtitleStyle = style
+                                },
+                            ) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                        }
                     }
                     ChoiceRow("Subtitle color", SubtitleColor.entries, style.color, { it.label }) {
                         style = style.copy(color = it)
@@ -450,6 +521,13 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     val current = user
     if (account && current != null) AccountSheet(app, current, onDismiss = { account = false })
     if (showTrackers) TrackersSheet(app) { showTrackers = false }
+    if (showSmartCategorize) {
+        SmartCategorizeDialog(
+            app = app,
+            addonUrls = installed.map { it.transportUrl },
+            onDismiss = { showSmartCategorize = false },
+        )
+    }
     if (showCustomTrackers) {
         var draft by remember(torrentPrefs.customTrackers) { mutableStateOf(torrentPrefs.customTrackers) }
         AlertDialog(

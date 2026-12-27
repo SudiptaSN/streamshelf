@@ -2,12 +2,16 @@ package dev.streamdl.app.player
 
 import dev.streamdl.app.platform.KeyValueStore
 
-/** Subtitle text size, as a factor of Media3's default size. */
-enum class SubtitleSize(val label: String, val scale: Float, val spoken: String) {
-    S("S", 0.75f, "small"),
-    M("M", 1f, "medium"),
-    L("L", 1.3f, "large"),
-    XL("XL", 1.65f, "extra large"),
+/** Subtitle text size, as a factor of Media3's default size (kept for legacy migration & TV/iOS). */
+enum class SubtitleSize(val label: String, val scale: Float, val spoken: String, val defaultSp: Int) {
+    S("S", 0.75f, "small", 15),
+    M("M", 1f, "medium", 20),
+    L("L", 1.3f, "large", 26),
+    XL("XL", 1.65f, "extra large", 33);
+
+    companion object {
+        fun nearest(sp: Int): SubtitleSize = entries.minByOrNull { kotlin.math.abs(it.defaultSp - sp) } ?: M
+    }
 }
 
 /** Subtitle text color presets matching Stremio Android. */
@@ -36,7 +40,14 @@ data class SubtitleStyle(
     val bgStyle: SubtitleBgStyle = if (background) SubtitleBgStyle.SHADOW_BOX else SubtitleBgStyle.OUTLINE,
     val bold: Boolean = false,
     val bottomOffsetPct: Int = 5,
-)
+    val fontSizeSp: Int = size.defaultSp,
+) {
+    companion object {
+        const val MIN_FONT_SP = 12
+        const val MAX_FONT_SP = 40
+        const val DEFAULT_FONT_SP = 20
+    }
+}
 
 /** What the player remembers between videos (the app's private preferences; nothing secret). */
 class PlayerPrefs(private val prefs: KeyValueStore) {
@@ -46,13 +57,17 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             val bgFallback = prefs.getBoolean(KEY_BACKGROUND, false)
             val bgStyle = SubtitleBgStyle.entries.firstOrNull { it.name == prefs.getString(KEY_BG_STYLE) }
                 ?: if (bgFallback) SubtitleBgStyle.SHADOW_BOX else SubtitleBgStyle.OUTLINE
+            val legacySize = SubtitleSize.entries.firstOrNull { it.name == prefs.getString(KEY_SIZE) } ?: SubtitleSize.M
+            val fontSizeSp = (prefs.getString(KEY_FONT_SIZE_SP)?.toIntOrNull() ?: legacySize.defaultSp)
+                .coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
             return SubtitleStyle(
-                size = SubtitleSize.entries.firstOrNull { it.name == prefs.getString(KEY_SIZE) } ?: SubtitleSize.M,
+                size = SubtitleSize.nearest(fontSizeSp),
                 background = bgStyle != SubtitleBgStyle.OUTLINE,
                 color = SubtitleColor.entries.firstOrNull { it.name == prefs.getString(KEY_COLOR) } ?: SubtitleColor.WHITE,
                 bgStyle = bgStyle,
                 bold = prefs.getBoolean(KEY_BOLD, false),
                 bottomOffsetPct = (prefs.getString(KEY_OFFSET)?.toIntOrNull() ?: 5).coerceIn(0, 25),
+                fontSizeSp = fontSizeSp,
             )
         }
         set(value) {
@@ -61,7 +76,9 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             } else {
                 value.bgStyle
             }
-            prefs.putString(KEY_SIZE, value.size.name)
+            val clampedSp = value.fontSizeSp.coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+            prefs.putString(KEY_FONT_SIZE_SP, clampedSp.toString())
+            prefs.putString(KEY_SIZE, SubtitleSize.nearest(clampedSp).name)
             prefs.putBoolean(KEY_BACKGROUND, effectiveBg != SubtitleBgStyle.OUTLINE)
             prefs.putString(KEY_BG_STYLE, effectiveBg.name)
             prefs.putString(KEY_COLOR, value.color.name)
@@ -122,6 +139,7 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_SIZE = "subtitle_size"
+        const val KEY_FONT_SIZE_SP = "subtitle_font_size_sp"
         const val KEY_BACKGROUND = "subtitle_background"
         const val KEY_BG_STYLE = "subtitle_bg_style"
         const val KEY_COLOR = "subtitle_color"

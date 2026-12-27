@@ -5,6 +5,7 @@ import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
@@ -35,7 +36,25 @@ object CoreNextUpSource : NextUpSource {
         } catch (e: CoreException) {
             // No connection: the downloaded episodes are still known.
         }
-        return withContext(ioDispatcher) { savedDetailOf(core.offlineLibrary(), metaId) }?.let { EpisodeList(it.videos, complete = false) }
+        val offlineVideos = withContext(ioDispatcher) { savedDetailOf(core.offlineLibrary(), metaId)?.videos.orEmpty() }
+        val localGroup = LocalLibraryRegistry.current.shows.firstOrNull { it.metaId == metaId || it.key == metaId }
+        val localVideos = localGroup?.episodes.orEmpty().map { ep ->
+            Video(
+                id = ep.videoId,
+                title = ep.displayTitle.takeIf { it.isNotBlank() } ?: ep.fileName.substringBeforeLast('.'),
+                season = ep.parsed.season,
+                episode = ep.parsed.episode,
+                released = null,
+                overview = ep.description,
+                thumbnail = ep.poster ?: localGroup?.poster,
+                watched = false,
+                progress = 0f,
+            )
+        }
+        val merged = (offlineVideos + localVideos)
+            .distinctBy { if (it.season != null && it.episode != null) "s${it.season}e${it.episode}" else it.id }
+            .sortedWith(compareBy({ it.season ?: Int.MAX_VALUE }, { it.episode ?: Int.MAX_VALUE }, { it.id }))
+        return merged.takeIf { it.isNotEmpty() }?.let { EpisodeList(it, complete = false) }
     }
 
     /** The core leaves out downloads whose file is gone. */

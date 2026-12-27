@@ -74,16 +74,19 @@ import dev.streamdl.app.ui.icons.Speed
 import dev.streamdl.app.ui.icons.Subtitles
 import dev.streamdl.app.ui.theme.Palette
 
-private val StremioScrim = Brush.verticalGradient(
-    0f to Color(0xCC04060D),
-    0.26f to Color(0x3804060D),
-    0.50f to Color(0x1804060D),
-    0.72f to Color(0x4D04060D),
-    1f to Color(0xE004060D),
-)
+private fun stremioScrim(): Brush {
+    val base = PlayerOverlayTheme.scrimBase
+    return Brush.verticalGradient(
+        0f to base.copy(alpha = 0.80f),
+        0.26f to base.copy(alpha = 0.22f),
+        0.50f to base.copy(alpha = 0.10f),
+        0.72f to base.copy(alpha = 0.30f),
+        1f to base.copy(alpha = 0.88f),
+    )
+}
 
-private val StremioPlayCircleBg = Color(0x5A0A0E1A)
-private val StremioPlayCircleRim = Color(0x4DFFFFFF)
+private val StremioPlayCircleBg: Color get() = PlayerOverlayTheme.playCircleBg
+private val StremioPlayCircleRim: Color get() = PlayerOverlayTheme.rimStrong
 private val StremioActionBg = Color(0x00000000)
 
 /**
@@ -128,7 +131,7 @@ internal fun StremioPlayerControls(
     onHold2xStart: () -> Unit = {},
     onHold2xEnd: () -> Unit = {},
 ) {
-    val accent = if (Palette.isLight) Color(0xFF9CD0FF) else Palette.Amber
+    val accent = PlayerOverlayTheme.accent
     var showRemaining by remember { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
@@ -141,7 +144,7 @@ internal fun StremioPlayerControls(
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0xB804060D), Color.Transparent)))
+                .background(Brush.verticalGradient(listOf(PlayerOverlayTheme.scrimBase.copy(alpha = 0.72f), Color.Transparent)))
                 .padding(top = statusPad, start = side + 8.dp, end = side + 12.dp, bottom = 18.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -168,7 +171,7 @@ internal fun StremioPlayerControls(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(StremioScrim)
+                .background(stremioScrim())
                 // Tapping empty overlay hides controls; holding anywhere on it engages YouTube-style 2x speed.
                 .pointerInput(state.live) {
                     detectTapGestures(

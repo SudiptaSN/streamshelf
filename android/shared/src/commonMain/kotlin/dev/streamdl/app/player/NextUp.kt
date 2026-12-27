@@ -418,7 +418,7 @@ class NextUp(
     }
 
     private fun isNearEnd(): Boolean =
-        over || nextUpTiming(durationMs, creditsStart(chapters, durationMs))?.let { positionMs >= it.showAtMs } == true
+        over || nextUpTiming(durationMs, creditsStart(chapters, durationMs) ?: externalCreditsAtMs)?.let { positionMs >= it.showAtMs } == true
 
     /** It is known that there is nothing to go on with. */
     private fun isMissing(found: Found?) = found is Found.Nothing && found.answered
@@ -468,7 +468,7 @@ class NextUp(
             mobileDataAgreed = false
         }
         _state.value = _state.value.copy(
-            episodes = if (request.season != null && list.complete) list.videos else emptyList(),
+            episodes = if (request.season != null && list.videos.isNotEmpty()) list.videos else emptyList(),
             next = after?.video?.let { NextUpEpisode(episodeCode(it.season, it.episode), it.title, it.thumbnail, request.poster) },
         )
     }

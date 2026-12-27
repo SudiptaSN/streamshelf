@@ -21,6 +21,15 @@ import dev.streamdl.app.local.LocalLibraryRegistry
 import dev.streamdl.app.local.LocalLibraryScanner
 import dev.streamdl.app.local.LocalLibraryState
 import dev.streamdl.app.local.LocalLibraryStore
+import dev.streamdl.app.local.LocalMediaParser
+import dev.streamdl.app.local.LocalOrganizer
+import dev.streamdl.app.local.MovieCollections
+import dev.streamdl.app.local.OrganizePlan
+import dev.streamdl.app.local.OrganizeResult
+import dev.streamdl.app.platform.CinemetaMatch
+import dev.streamdl.app.platform.CollectionMovie
+import dev.streamdl.app.ui.detail.isReleased
+import kotlin.time.Clock
 import dev.streamdl.app.torrents.TorrentPrefs
 import dev.streamdl.app.torrents.TorrentPrefsStore
 import dev.streamdl.app.torrents.TrackerSync
@@ -395,9 +404,10 @@ class AppViewModel : ViewModel() {
                     onResult(null)
                     return@launch
                 }
-                val id = queue(core) { startDownload(stream, meta) }
+                val finalMeta = withCollection(core, meta)
+                val id = queue(core) { startDownload(stream, finalMeta) }
                 onResult(null)
-                saveSubtitles(core, id, stream, meta)
+                saveSubtitles(core, id, stream, finalMeta)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 onResult(t.userMessage())
@@ -418,6 +428,11 @@ class AppViewModel : ViewModel() {
      * none the core asks once more at the end of the download; the file can have its own, too.
      */
     private suspend fun saveSubtitles(core: StreamCore, downloadId: String, stream: StreamItem, video: MetaSnapshot) {
+        if (video.season != null && video.episode != null && video.metaId.startsWith("tt")) {
+            viewModelScope.launch(ioDispatcher) {
+                runCatching { dev.streamdl.app.player.fetchEpisodeSegments(video.metaId, video.season, video.episode) }
+            }
+        }
         val language = _smartPrefs.value.subtitles
         // No addon: the developer's test clip.
         if (language.isEmpty() || stream.addonUrl.isEmpty()) return
@@ -528,6 +543,104 @@ class AppViewModel : ViewModel() {
                 _localLibrary.update { it.copy(scanning = false, lastError = t.userMessage()) }
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Smart categorize: preview + organize pre-downloaded local folders
+    // ------------------------------------------------------------------------------------
+
+    suspend fun previewSmartCategorize(addonUrls: List<String> = emptyList()): List<OrganizePlan> = withContext(ioDispatcher) {
+        val prefs = _localLibrary.value.prefs
+        val plans = ArrayList<OrganizePlan>()
+        for (folder in prefs.folders) {
+            val entries = runCatching { Platform.current.listLocalFolderEntries(folder) }.getOrDefault(emptyList())
+            val metaByRel = HashMap<String, CinemetaMatch>()
+            val colByTitle = HashMap<String, String>()
+            for (e in entries) {
+                if (e.isDir || e.name.startsWith(".") || !LocalMediaParser.isVideoFile(e.name)) continue
+                val parsed = LocalMediaParser.parse(e.name, e.relativePath)
+                val cacheKey = "${if (parsed.isSeries) "s" else "m"}:${parsed.title.lowercase()}:${parsed.year ?: 0}"
+                val cached = localStore.getCachedMatch(cacheKey)
+                if (cached != null) metaByRel[e.relativePath] = cached
+                if (!parsed.isSeries && (cached == null || cached.kind != "series")) {
+                    val title = cached?.name ?: parsed.title
+                    val normTitle = MovieCollections.normalizeForMatch(title)
+                    val colKey = cached?.id ?: normTitle
+                    if (localStore.hasCachedCollection(colKey)) {
+                        localStore.getCachedCollection(colKey)?.let { colByTitle[normTitle] = it }
+                    } else if (cached != null && addonUrls.any { it.contains("aiometadata", ignoreCase = true) }) {
+                        val found = runCatching {
+                            Platform.current.fetchMovieCollection(cached.id, title, addonUrls)?.name
+                        }.getOrNull()
+                        localStore.putCachedCollection(colKey, found)
+                        if (!found.isNullOrBlank()) colByTitle[normTitle] = found
+                    } else {
+                        val detected = MovieCollections.detectSingle(title)
+                        if (!detected.isNullOrBlank()) colByTitle[normTitle] = detected
+                    }
+                }
+            }
+            plans += LocalOrganizer.plan(folder, entries, metaByRel, colByTitle)
+        }
+        plans
+    }
+
+    suspend fun executeSmartCategorize(
+        plans: List<OrganizePlan>,
+        onProgress: (done: Int, total: Int) -> Unit,
+    ): OrganizeResult = withContext(ioDispatcher) {
+        val total = plans.sumOf { it.totalFilesToMove }
+        var done = 0
+        var moved = 0
+        var failed = 0
+        var skipped = plans.sumOf { it.totalSkipped }
+        var firstError: String? = null
+
+        for (plan in plans) {
+            val movedItems = ArrayList<dev.streamdl.app.local.OrganizeItem>()
+            for (item in plan.items) {
+                val videoErr = Platform.current.moveLocalFile(
+                    root = plan.root,
+                    sourceUri = item.videoMove.sourceUri,
+                    sourceRel = item.videoMove.sourceRel,
+                    targetRel = item.videoMove.targetRel,
+                )
+                done++
+                if (videoErr == null) {
+                    moved++
+                    val movedSubs = ArrayList<dev.streamdl.app.local.FileMove>()
+                    for (sub in item.sidecarMoves) {
+                        val subErr = Platform.current.moveLocalFile(
+                            root = plan.root,
+                            sourceUri = sub.sourceUri,
+                            sourceRel = sub.sourceRel,
+                            targetRel = sub.targetRel,
+                        )
+                        done++
+                        if (subErr == null) {
+                            moved++
+                            movedSubs += sub
+                        } else {
+                            failed++
+                            if (firstError == null) firstError = subErr
+                        }
+                        onProgress(done, total)
+                    }
+                    movedItems += item.copy(sidecarMoves = movedSubs)
+                } else {
+                    failed++
+                    done += item.sidecarMoves.size
+                    skipped += item.sidecarMoves.size
+                    if (firstError == null) firstError = videoErr
+                }
+                onProgress(done, total)
+            }
+            if (movedItems.isNotEmpty()) {
+                Platform.current.cleanupEmptyLocalDirs(plan.root, LocalOrganizer.sourceDirsDeepestFirst(movedItems))
+            }
+        }
+        scanLocalLibrary()
+        OrganizeResult(movedFiles = moved, skippedFiles = skipped, failedFiles = failed, firstError = firstError)
     }
 
     // ------------------------------------------------------------------------------------
@@ -676,6 +789,107 @@ class AppViewModel : ViewModel() {
     }
 
     // ------------------------------------------------------------------------------------
+    // Movie collection download: mirrors downloadSeason, saves to Movies/<Collection>/
+    // ------------------------------------------------------------------------------------
+
+    private val _collectionBusy = MutableStateFlow<Set<String>>(emptySet())
+    val collectionBusy: StateFlow<Set<String>> = _collectionBusy
+
+    private suspend fun withCollection(core: StreamCore, meta: MetaSnapshot): MetaSnapshot {
+        if (meta.kind != "movie" || (meta.season != null && meta.episode != null) || !meta.collection.isNullOrBlank()) {
+            return meta
+        }
+        val normTitle = MovieCollections.normalizeForMatch(meta.name)
+        val cacheKey = meta.metaId.takeIf { it.startsWith("tt") } ?: normTitle
+        if (localStore.hasCachedCollection(cacheKey)) {
+            val cached = localStore.getCachedCollection(cacheKey)
+            return if (cached != null) meta.copy(collection = cached) else meta
+        }
+        val detected = runCatching {
+            val urls = withContext(ioDispatcher) { core.addons().map { it.transportUrl } }
+            Platform.current.fetchMovieCollection(meta.metaId, meta.name, urls)?.name
+        }.getOrNull() ?: MovieCollections.detectSingle(meta.name)
+        if (meta.metaId.startsWith("tt")) {
+            localStore.putCachedCollection(cacheKey, detected)
+        }
+        return if (!detected.isNullOrBlank()) meta.copy(collection = detected) else meta
+    }
+
+    fun downloadCollection(collectionName: String, movies: List<CollectionMovie>) {
+        val cleanName = collectionName.trim().ifBlank { return }
+        if (cleanName in _collectionBusy.value) return
+        if (!_online.value) {
+            say("You are offline")
+            return
+        }
+        val nowYear = 1970 + (Clock.System.now().epochSeconds / 31_556_952L).toInt()
+        val prefs = _smartPrefs.value
+        val existingOffline = _offlineFiles.value
+        val localLib = LocalLibraryRegistry.current
+        val queuedMetaIds = _downloads.value.map { it.metaId }.toSet()
+        val todo = movies.filter { m ->
+            m.isReleased(nowYear) &&
+                offlineKey(m.id, m.id) !in existingOffline &&
+                m.id !in queuedMetaIds &&
+                localLib.findMatch(metaId = m.id, title = m.name, isSeries = false, year = m.year) == null
+        }
+        if (todo.isEmpty()) {
+            say("$cleanName has no new movies to download")
+            return
+        }
+        _collectionBusy.update { it + cleanName }
+        viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                var queued = 0
+                var skipped = 0
+                say("Queuing ${todo.size} ${if (todo.size == 1) "movie" else "movies"} for $cleanName…")
+                for (m in todo) {
+                    val snap = MetaSnapshot(
+                        metaId = m.id,
+                        kind = "movie",
+                        name = m.name,
+                        year = m.year,
+                        poster = m.poster,
+                        background = null,
+                        description = null,
+                        videoId = m.id,
+                        season = null,
+                        episode = null,
+                        episodeTitle = null,
+                        episodeOverview = null,
+                        episodeThumbnail = null,
+                        collection = cleanName,
+                    )
+                    val wish = prefs.wishFor(snap, null)
+                    val streams = withContext(Dispatchers.Default) {
+                        gatherStreams(core, snap) { isAcceptable(it, wish) }
+                    }
+                    val ranked = withContext(Dispatchers.Default) { pickStreams(streams, wish) }
+                    val best = ranked.firstOrNull()
+                    if (best == null) {
+                        skipped++
+                        continue
+                    }
+                    if (!Torrents.gate.before(best, watching = false)) break
+                    val id = queue(core) { startBestDownload(ranked, snap) }
+                    queued++
+                    saveSubtitles(core, id, best, snap)
+                }
+                say(
+                    if (skipped == 0) "Queued $queued ${if (queued == 1) "movie" else "movies"} → Movies/${MovieCollections.sanitizeSegment(cleanName)}/"
+                    else "Queued $queued for $cleanName ($skipped had no matching stream)",
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say("$cleanName download stopped: ${t.userMessage()}")
+            } finally {
+                _collectionBusy.update { it - cleanName }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
     // Smart download: the best stream within the user's limits, picked by the app
     // ------------------------------------------------------------------------------------
 
@@ -714,13 +928,14 @@ class AppViewModel : ViewModel() {
             val name = episodeCode(video.season, video.episode) ?: video.name
             try {
                 val core = CoreProvider.await()
-                val worked = withContext(ioDispatcher) { core.downloadedGroup(video.metaId) }
-                val wish = _smartPrefs.value.wishFor(video, runtime).copy(worked = worked)
+                val enriched = withCollection(core, video)
+                val worked = withContext(ioDispatcher) { core.downloadedGroup(enriched.metaId) }
+                val wish = _smartPrefs.value.wishFor(enriched, runtime).copy(worked = worked)
                 val (streams, picked) = pickingSlots.withPermit {
                     val streams = withContext(Dispatchers.Default) {
                         gatherStreams(
                             // The release the others of this series are from: nothing better comes.
-                            core, video, enough = { found -> worked != null && found.any { it.bingeGroup == worked && isAcceptable(it, wish) } },
+                            core, enriched, enough = { found -> worked != null && found.any { it.bingeGroup == worked && isAcceptable(it, wish) } },
                         ) { isAcceptable(it, wish) }
                     }
                     streams to withContext(Dispatchers.Default) { pickStreams(streams, wish) }
@@ -731,11 +946,11 @@ class AppViewModel : ViewModel() {
                     return@launch
                 }
                 if (!Torrents.gate.before(stream, watching = false)) return@launch
-                val id = queue(core) { startBestDownload(picked, video) }
+                val id = queue(core) { startBestDownload(picked, enriched) }
                 _picking.update { it - key }
                 val what = if (Torrents.gate.waitsForWifi(stream)) "$name waits for Wi-Fi" else "Downloading $name"
-                say(listOf(what, describePick(stream, video.name)).filter { it.isNotEmpty() }.joinToString(": "))
-                saveSubtitles(core, id, stream, video)
+                say(listOf(what, describePick(stream, enriched.name)).filter { it.isNotEmpty() }.joinToString(": "))
+                saveSubtitles(core, id, stream, enriched)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 say("$name was not downloaded: ${t.userMessage()}")

@@ -399,7 +399,7 @@ fn local_download_pause_cancel_and_restart() {
     d.resume(id.clone());
     assert!(d.has_active());
     wait_for("the resumed download to finish", 60, || d.list().is_empty());
-    let file = ctx.downloads_dir.join("Movies").join("Local Movie (2020)").join("Local Movie (2020).mkv");
+    let file = ctx.downloads_dir.join("Movies").join("Local Movie (2020)").join("Some.Movie.2020.1080p.mkv");
     assert_eq!(std::fs::read(&file).unwrap(), *content, "the file's bytes");
     let served_after = server.live_bytes.load(SeqCst) - served_before;
     println!("resume after restart: {served_before} bytes before, {served_after} after, file {}", content.len());
@@ -444,7 +444,7 @@ fn local_download_pause_cancel_and_restart() {
     ctx.set_online(true);
     d.online_changed();
     wait_for("the download to finish once online", 60, || d.list().is_empty());
-    let file = ctx.downloads_dir.join("Shows").join("Local Show").join("Season 02").join("S02E06.mp4");
+    let file = ctx.downloads_dir.join("Shows").join("Local Show").join("Season 02").join("show.s02e06.mp4");
     assert!(server.with_header.load(SeqCst) >= 1, "the stream's request headers must be sent");
     assert_eq!(std::fs::metadata(&file).unwrap().len(), content.len() as u64);
     assert_eq!(d.badges("tt10".into()).iter().map(|b| (b.download_id.as_str(), b.state)).collect::<Vec<_>>(), vec![(id3.as_str(), DownloadState::Completed)]);
@@ -509,7 +509,7 @@ fn expired_link_is_asked_for_again() {
     assert_eq!(start(&d, url_stream(&server.url("/live/other-release.mkv")), movie).unwrap(), id);
     assert_eq!(d.list().len(), 1);
     wait_for("the other stream to be downloaded", 60, || d.list().is_empty());
-    let file = ctx.downloads_dir.join("Movies").join("Gone").join("Gone.mkv");
+    let file = ctx.downloads_dir.join("Movies").join("Gone").join("other-release.mkv");
     assert_eq!(std::fs::read(&file).unwrap(), *content);
     assert!(offline.db().queue().unwrap().is_empty());
     wait_for("the staging folder to be removed", 30, || !paths::staging_dir(&ctx.downloads_dir, &id).exists());
@@ -992,7 +992,7 @@ fn the_supervisor_sleeps_while_nothing_can_change() {
 
     d.resume(id.clone());
     wait_for("the download to finish", 60, || d.list().is_empty());
-    assert_eq!(std::fs::metadata(ctx.downloads_dir.join("Movies").join("Sleeper").join("Sleeper.mkv")).unwrap().len(), content.len() as u64);
+    assert_eq!(std::fs::metadata(ctx.downloads_dir.join("Movies").join("Sleeper").join("sleeper.mkv")).unwrap().len(), content.len() as u64);
     asleep("everything is downloaded");
     d.shutdown();
 }
@@ -1111,7 +1111,7 @@ fn an_offline_start_waits_for_the_network() {
 
     set_online(&ctx, &d, true);
     wait_for("the download to finish once online", 60, || d.list().is_empty());
-    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Offline Start").join("Offline Start.mkv")).unwrap(), *content);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Offline Start").join("offline.mkv")).unwrap(), *content);
     assert_eq!(refetch.calls.load(SeqCst), 0);
     d.shutdown();
 }
@@ -1243,7 +1243,7 @@ fn a_network_drop_waits_instead_of_failing() {
         d.list().is_empty()
     });
     assert_eq!(refetch.calls.load(SeqCst), 2);
-    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Dropped One").join("Dropped One.mkv")).unwrap(), *content);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Dropped One").join("one.mkv")).unwrap(), *content);
 
     // The addon is not reached while the app still thinks it is online: failed for now...
     refetch.set(Reply::Unreachable);
@@ -1261,7 +1261,7 @@ fn a_network_drop_waits_instead_of_failing() {
     set_online(&ctx, &d, true);
     wait_for("the fresh link to be downloaded", 60, || d.list().is_empty());
     assert_eq!(refetch.calls.load(SeqCst), 4);
-    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Dropped Two").join("Dropped Two.mkv")).unwrap(), *content);
+    assert_eq!(std::fs::read(ctx.downloads_dir.join("Movies").join("Dropped Two").join("two.mkv")).unwrap(), *content);
     d.shutdown();
 }
 
@@ -1466,7 +1466,7 @@ fn external_transfer_end_to_end() {
     fetch_to_staging(&ctx, &t);
     d.transfer_finished(id.clone(), t.staging_path.clone()).unwrap();
     wait_for("the download to finish", 30, || d.list().is_empty());
-    let file = ctx.downloads_dir.join("Movies").join("Handed Over (2021)").join("Handed Over (2021).mkv");
+    let file = ctx.downloads_dir.join("Movies").join("Handed Over (2021)").join("Handed.Over.2021.1080p.mkv");
     assert_eq!(std::fs::read(&file).unwrap(), *content);
     assert!(d.active_transfers().is_empty());
     assert!(matches!(d.transfer_finished(id, t.staging_path), Err(CoreError::NotFound { .. })));

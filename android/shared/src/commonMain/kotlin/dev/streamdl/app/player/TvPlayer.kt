@@ -402,7 +402,7 @@ private fun SubtitlePanel(all: List<MenuChoice>, style: SubtitleStyle, onStyle: 
             PanelRow(name, { if (list.size > 1) inside = name else onChoose(list[0].id) }, value = if (list.size > 1) "${list.size} versions" else null, chosen = chosen, sign = if (list.size > 1) House.right else null)
         }
         SmallHeading("On the screen")
-        SizeRow(style.size) { onStyle(style.copy(size = it)) }
+        SizeRow(style.size) { onStyle(style.copy(size = it, fontSizeSp = it.defaultSp)) }
         PanelRow("Dark box behind", { onStyle(style.copy(background = !style.background)) }, value = if (style.background) "On" else "Off")
     }
 }

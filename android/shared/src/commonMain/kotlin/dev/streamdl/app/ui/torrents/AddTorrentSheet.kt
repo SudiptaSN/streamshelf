@@ -35,6 +35,7 @@ import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.local.LocalMediaParser
+import dev.streamdl.app.local.MovieCollections
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
@@ -108,6 +109,8 @@ fun AddTorrentSheet(app: AppViewModel) {
     var meta by remember(request) { mutableStateOf<TorrentMeta?>(null) }
     var magnet by remember(request) { mutableStateOf<MagnetPreview?>(null) }
     var nameInput by remember(request) { mutableStateOf("") }
+    var collectionInput by remember(request) { mutableStateOf("") }
+    var parsedYear by remember(request) { mutableStateOf<Int?>(null) }
     var isSeries by remember(request) { mutableStateOf(false) }
     val selectedIdx = remember(request) { mutableStateListOf<Int>() }
     val scope = rememberCoroutineScope()
@@ -124,8 +127,11 @@ fun AddTorrentSheet(app: AppViewModel) {
                 } else {
                     magnet = parsed
                     val media = LocalMediaParser.parse(parsed.displayName)
-                    nameInput = media.title.ifBlank { parsed.displayName }
+                    val cleanTitle = media.title.ifBlank { parsed.displayName }
+                    nameInput = cleanTitle
+                    parsedYear = media.year
                     isSeries = media.isSeries
+                    collectionInput = if (!media.isSeries) MovieCollections.detectSingle(cleanTitle).orEmpty() else ""
                 }
                 loading = false
             }
@@ -135,11 +141,18 @@ fun AddTorrentSheet(app: AppViewModel) {
                     val parsed = withContext(ioDispatcher) { core.inspectAndCacheTorrent(request.bytes) }
                     meta = parsed
                     val media = LocalMediaParser.parse(parsed.name)
-                    nameInput = media.title.ifBlank { parsed.name }
+                    val cleanTitle = media.title.ifBlank { parsed.name }
+                    nameInput = cleanTitle
+                    parsedYear = media.year
                     val videoFiles = parsed.files.filter { it.isVideo }
                     isSeries = media.isSeries || videoFiles.count { LocalMediaParser.parse(it.path, it.path).isSeries } >= 2
                     val defaults = if (videoFiles.isNotEmpty()) videoFiles else parsed.files.take(1)
                     selectedIdx.addAll(defaults.map { it.index })
+                    collectionInput = when {
+                        isSeries -> ""
+                        defaults.size > 1 -> cleanTitle
+                        else -> MovieCollections.detectSingle(cleanTitle).orEmpty()
+                    }
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     error = t.userMessage()
@@ -151,7 +164,19 @@ fun AddTorrentSheet(app: AppViewModel) {
 
     val boostCount = torrentPrefs.mergedTrackers().size
     val displayTitle = nameInput.trim().ifBlank { meta?.name ?: magnet?.displayName ?: "Torrent" }
-    val categoryHint = if (isSeries) "Shows/$displayTitle/Season XX/" else "Movies/$displayTitle/"
+    val cleanCollection = collectionInput.trim().takeIf { !isSeries && it.isNotEmpty() }
+    val isPackTorrent = meta != null && selectedIdx.size > 1 &&
+        meta!!.files.any { it.index in selectedIdx && it.path.contains('/') }
+    val packRoot = meta?.files
+        ?.firstOrNull { it.index in selectedIdx && it.path.contains('/') }
+        ?.path?.substringBefore('/')
+    val categoryHint = when {
+        isPackTorrent && !packRoot.isNullOrBlank() -> "$packRoot/ (pack structure kept)"
+        isSeries -> "Shows/${MovieCollections.titleFolderName(displayTitle, parsedYear)}/Season XX/"
+        cleanCollection != null && meta != null && selectedIdx.size > 1 -> "Movies/${MovieCollections.sanitizeSegment(cleanCollection)}/"
+        cleanCollection != null -> "Movies/${MovieCollections.sanitizeSegment(cleanCollection)}/"
+        else -> "Movies/${MovieCollections.titleFolderName(displayTitle, parsedYear)}/"
+    }
 
     AlertDialog(
         onDismissRequest = { AppLinks.clearTorrent() },
@@ -184,6 +209,16 @@ fun AddTorrentSheet(app: AppViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(selected = !isSeries, onClick = { isSeries = false }, label = { Text("Movie") })
                             FilterChip(selected = isSeries, onClick = { isSeries = true }, label = { Text("Show") })
+                        }
+                        if (!isSeries && !isPackTorrent) {
+                            OutlinedTextField(
+                                value = collectionInput,
+                                onValueChange = { collectionInput = it },
+                                label = { Text("Collection (optional)") },
+                                placeholder = { Text("e.g. Dune Collection") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                         Text("Save to: $categoryHint", style = MaterialTheme.typography.bodySmall, color = Palette.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
@@ -278,30 +313,36 @@ fun AddTorrentSheet(app: AppViewModel) {
                     if (pickedFiles.isNotEmpty()) {
                         var queuedCount = 0
                         pickedFiles.forEachIndexed { pos, f ->
-                            val media = LocalMediaParser.parse(f.path.substringAfterLast('/'), f.path)
+                            val fileName = f.path.substringAfterLast('/')
+                            val media = LocalMediaParser.parse(fileName, f.path)
                             val epSeason = if (isSeries) (media.season ?: 1) else null
                             val epNum = if (isSeries) (media.episode ?: (pos + 1)) else null
+                            val moviePackItem = !isSeries && pickedFiles.size > 1
+                            val itemTitle = if (moviePackItem) media.title.ifBlank { displayTitle } else displayTitle
+                            val itemYear = media.year ?: if (!moviePackItem) parsedYear else null
+                            val itemCollection = if (isSeries) null else cleanCollection ?: if (moviePackItem) displayTitle else null
                             val snap = MetaSnapshot(
-                                metaId = "torrent:$hash",
+                                metaId = if (moviePackItem) "torrent:$hash:${f.index}" else "torrent:$hash",
                                 kind = if (isSeries) "series" else "movie",
-                                name = displayTitle,
-                                year = media.year,
+                                name = itemTitle,
+                                year = itemYear,
                                 poster = null,
                                 background = null,
                                 description = null,
                                 videoId = if (isSeries) "torrent:$hash:${epSeason}:${epNum}" else "torrent:$hash:${f.index}",
                                 season = epSeason,
                                 episode = epNum,
-                                episodeTitle = if (isSeries) media.title.takeIf { !it.equals(displayTitle, ignoreCase = true) } else null,
+                                episodeTitle = if (isSeries) extractEpisodeTitle(fileName, displayTitle) else null,
                                 episodeOverview = null,
                                 episodeThumbnail = null,
+                                collection = itemCollection,
                             )
                             val stream = StreamItem(
                                 id = "ext:$hash:${f.index}",
-                                name = displayTitle,
+                                name = itemTitle,
                                 description = f.path,
                                 source = StreamSource.Torrent(hash, f.index, trackers),
-                                filename = f.path.substringAfterLast('/'),
+                                filename = fileName,
                                 sizeBytes = f.sizeBytes,
                                 headers = emptyMap(),
                                 bingeGroup = null,
@@ -327,16 +368,17 @@ fun AddTorrentSheet(app: AppViewModel) {
                             metaId = "torrent:$hash",
                             kind = if (isSeries) "series" else "movie",
                             name = displayTitle,
-                            year = media.year,
+                            year = media.year ?: parsedYear,
                             poster = null,
                             background = null,
                             description = null,
                             videoId = "torrent:$hash:${m.fileIdx ?: 0}",
                             season = if (isSeries) (media.season ?: 1) else null,
                             episode = if (isSeries) (media.episode ?: 1) else null,
-                            episodeTitle = null,
+                            episodeTitle = if (isSeries) extractEpisodeTitle(m.displayName, displayTitle) else null,
                             episodeOverview = null,
                             episodeThumbnail = null,
+                            collection = cleanCollection,
                         )
                         val stream = StreamItem(
                             id = "ext:$hash:${m.fileIdx ?: 0}",
@@ -365,4 +407,22 @@ fun AddTorrentSheet(app: AppViewModel) {
             }
         },
     )
+}
+
+private val EP_TITLE_AFTER_SE = Regex("""(?i)\bS\d{1,2}[\s._-]*E\d{1,3}\b[\s._\-–]+(.+)""")
+private val EP_TITLE_CUT = Regex(
+    """(?i)\b(?:2160p|1440p|1080p|720p|480p|4k|web[\s._-]*dl|webrip|bluray|blu[\s._-]*ray|bdrip|brrip|hdtv|x264|x265|hevc|av1|aac|ac3|eac3|ddp?5\.?1|dts|10bit|repack|proper|multi|dual[\s._-]*audio)\b""",
+)
+
+private fun extractEpisodeTitle(fileName: String, showTitle: String): String? {
+    val noExt = fileName.substringBeforeLast('.')
+    val tail = EP_TITLE_AFTER_SE.find(noExt)?.groupValues?.get(1) ?: return null
+    val cut = EP_TITLE_CUT.find(tail)?.range?.first
+    val raw = (if (cut != null && cut > 0) tail.substring(0, cut) else tail)
+        .replace('.', ' ')
+        .replace('_', ' ')
+        .replace(Regex("""\[.*?]"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim(' ', '-', '_', '–')
+    return raw.takeIf { it.length >= 2 && !it.equals(showTitle, ignoreCase = true) }
 }

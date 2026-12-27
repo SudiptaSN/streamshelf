@@ -141,7 +141,7 @@ fn staged_name(file: &pick::TorrentFile) -> String {
 fn staged_file(dir: &Path) -> Option<(String, u64)> {
     let e = std::fs::read_dir(dir).ok()?.flatten().find(|e| {
         let name = e.file_name().to_string_lossy().to_lowercase();
-        e.path().is_file() && ![".part", ".meta", ".tmp"].iter().any(|x| name.ends_with(x))
+        e.path().is_file() && ![".part", ".meta", ".tmp", ".packpath"].iter().any(|x| name.ends_with(x))
     })?;
     Some((e.file_name().to_string_lossy().into_owned(), e.metadata().ok()?.len()))
 }
@@ -296,6 +296,11 @@ impl TorrentEngine {
         tokio::task::spawn_blocking(move || store.sync(file)).await.map_err(|_| "Saving the video failed")?.map_err(failed)?;
         // (No `await` between these two.)
         let name = staged_name(&ready.files[file]);
+        // Multi-video torrent pack (season/series/collection pack): record the torrent's own
+        // relative path so `downloads::queue` preserves its folder structure and filename as-is.
+        if ready.files.iter().filter(|f| f.is_video()).count() >= 2 && ready.files[file].path.contains('/') {
+            let _ = std::fs::write(job.out_dir.join(".packpath"), ready.files[file].path.as_bytes());
+        }
         if self.torrents.seed_after_finish() {
             let store = ready.store.clone();
             let dest = job.out_dir.join(&name);

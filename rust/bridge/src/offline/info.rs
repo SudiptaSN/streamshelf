@@ -111,6 +111,8 @@ struct Video {
     episode_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     episode_overview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collection: Option<String>,
 }
 
 impl Video {
@@ -131,6 +133,7 @@ impl Video {
             episode: m.episode,
             episode_title: short(&m.episode_title),
             episode_overview: short(&m.episode_overview),
+            collection: short(&m.collection),
         }
     }
 
@@ -156,6 +159,7 @@ impl Video {
             episode_title: self.episode_title,
             episode_overview: self.episode_overview,
             episode_thumbnail: None,
+            collection: self.collection,
         }
     }
 }
@@ -382,5 +386,29 @@ mod tests {
         // Downloaded again, under another name: one entry.
         let again = with_video(Some(&bytes), "a (2).mkv", 9, 2, &e(1)).unwrap();
         assert_eq!(parse(&again).unwrap().videos.len(), 2);
+    }
+
+    #[test]
+    fn collection_movies_share_folder_and_delete_independently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut m1 = snapshot("tt10", "movie", "Dune", Some(2021), None, None);
+        m1.collection = Some("Dune Collection".into());
+        let mut m2 = snapshot("tt11", "movie", "Dune Part Two", Some(2024), None, None);
+        m2.collection = Some("Dune Collection".into());
+        let bytes = with_video(None, "Dune (2021).mkv", 4, 10, &m1).unwrap();
+        let bytes = with_video(Some(&bytes), "Dune Part Two (2024).mkv", 5, 11, &m2).unwrap();
+        put(root, "Movies/Dune Collection/.streamdl.json", &bytes);
+        put(root, "Movies/Dune Collection/Dune (2021).mkv", b"dune");
+        put(root, "Movies/Dune Collection/Dune Part Two (2024).mkv", b"dune2");
+
+        let scanned = scan(&PlainFiles(root));
+        assert_eq!(scanned.len(), 2);
+        assert!(scanned.iter().all(|f| f.meta.collection.as_deref() == Some("Dune Collection")));
+
+        let after = without_video(&bytes, "tt10", Some("tt10")).unwrap();
+        let kept = parse(&after).unwrap();
+        assert_eq!(kept.videos.len(), 1);
+        assert_eq!(kept.videos[0].meta_id, "tt11");
     }
 }

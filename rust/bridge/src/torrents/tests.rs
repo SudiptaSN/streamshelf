@@ -564,7 +564,7 @@ fn downloads_end_in_the_library() {
     assert_eq!(app.item(&id).unwrap().stream_key, stream_key(&two));
     wait_for("episode 2", || app.finished("tt1:1:2").is_some());
     let file = app.finished("tt1:1:2").unwrap();
-    assert!(file.ends_with("Shows/The Show (2019)/Season 01/S01E02.mkv"), "{file:?}");
+    assert!(file.ends_with("Shows/The Show (2019)/Season 01/Show.S01E02.mkv"), "{file:?}");
     assert!(std::fs::read(&file).unwrap() == content(1, 5_000_003));
     // Only that file was fetched, nothing of the torrent is left, nobody is connected.
     assert!(seeder.sent() < 5_600_000, "{}", seeder.sent());

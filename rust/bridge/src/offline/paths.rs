@@ -1,5 +1,6 @@
 //! Where finished downloads live under `downloads_dir`, and how names are made safe:
 //!   Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>   (+ poster.jpg in the show folder)
+//!   Movies/<Collection Name>/<Movie (Year)>.<ext>                   (when `meta.collection` is set)
 //!   Movies/<Movie (Year)>/<Movie (Year)>.<ext>                      (+ poster.jpg)
 
 use std::path::{Path, PathBuf};
@@ -64,10 +65,18 @@ pub fn title_folder_name(name: &str, year: Option<i32>) -> String {
     }
 }
 
-/// The title's folder: `Shows/<Show (Year)>` or `Movies/<Movie (Year)>`.
+/// The title's folder:
+/// - Episode: `Shows/<Show (Year)>`
+/// - Movie in a collection: `Movies/<Collection Name>`
+/// - Standalone movie: `Movies/<Movie (Year)>`
 pub fn title_dir(downloads_dir: &Path, meta: &MetaSnapshot) -> PathBuf {
-    let top = if is_episode(meta) { "Shows" } else { "Movies" };
-    downloads_dir.join(top).join(title_folder_name(&meta.name, meta.year))
+    if is_episode(meta) {
+        downloads_dir.join("Shows").join(title_folder_name(&meta.name, meta.year))
+    } else if let Some(col) = meta.collection.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        downloads_dir.join("Movies").join(sanitize(col))
+    } else {
+        downloads_dir.join("Movies").join(title_folder_name(&meta.name, meta.year))
+    }
 }
 
 pub fn poster_path(downloads_dir: &Path, meta: &MetaSnapshot) -> PathBuf {
@@ -108,7 +117,8 @@ pub fn pick_extension(downloaded_name: &str, hint: Option<&str>) -> String {
 }
 
 /// The final file of a download (not created, not checked for collisions):
-/// `Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>` or
+/// `Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>`,
+/// `Movies/<Collection Name>/<Movie (Year)>.<ext>`, or
 /// `Movies/<Movie (Year)>/<Movie (Year)>.<ext>`.
 pub fn target_path(downloads_dir: &Path, meta: &MetaSnapshot, ext: &str) -> PathBuf {
     let dir = title_dir(downloads_dir, meta);
@@ -119,6 +129,105 @@ pub fn target_path(downloads_dir: &Path, meta: &MetaSnapshot, ext: &str) -> Path
     } else {
         dir.join(format!("{}.{ext}", title_folder_name(&meta.name, meta.year)))
     }
+}
+
+/// Returns a sanitized source filename (`<stem>.<ext>`) if `hint` or `downloaded_name` carries
+/// a meaningful filename, or `None` for generic/junk download names (`video`, `download`,
+/// `stream`, hex hashes, short stems) so callers fall back to the generated title/episode name.
+pub fn pick_source_filename(hint: Option<&str>, downloaded_name: &str, ext: &str) -> Option<String> {
+    let ext = if ext.is_empty() { DEFAULT_EXT } else { ext };
+    for raw in hint.into_iter().chain(std::iter::once(downloaded_name)) {
+        let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+        if base.is_empty() {
+            continue;
+        }
+        let stem = match base.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()) => s,
+            _ => base,
+        };
+        let lower = stem.trim().to_ascii_lowercase();
+        if lower.len() < 3 || is_generic_stem(&lower) || is_hex_hash(&lower) {
+            continue;
+        }
+        return Some(format!("{}.{ext}", sanitize(stem)));
+    }
+    None
+}
+
+fn is_generic_stem(lower: &str) -> bool {
+    matches!(
+        lower,
+        "download" | "file" | "video" | "stream" | "index" | "play" | "playback" | "watch"
+            | "media" | "output" | "master" | "playlist" | "unknown" | "untitled" | "movie" | "episode"
+    )
+}
+
+fn is_hex_hash(lower: &str) -> bool {
+    lower.len() >= 24 && lower.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// If `pack_path` is a multi-segment relative path from a torrent pack (e.g.
+/// `Show.S01.1080p/Show.S01E01.mkv`), sanitizes each segment while preserving the pack's own
+/// folder structure and original source filename untouched.
+pub fn pack_rel_target(pack_path: Option<&str>) -> Option<String> {
+    let raw = pack_path?.trim();
+    if !raw.contains('/') && !raw.contains('\\') {
+        return None;
+    }
+    let parts: Vec<&str> = raw
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.len() < 2 || parts.iter().any(|p| *p == "." || *p == "..") {
+        return None;
+    }
+    let mut out = Vec::with_capacity(parts.len());
+    for (idx, part) in parts.iter().enumerate() {
+        if idx == parts.len() - 1 {
+            let (stem, ext) = match part.rsplit_once('.') {
+                Some((s, e)) if !s.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                    (s, Some(e.to_ascii_lowercase()))
+                }
+                _ => (*part, None),
+            };
+            let clean_stem = sanitize(stem);
+            out.push(match ext {
+                Some(e) => format!("{clean_stem}.{e}"),
+                None => clean_stem,
+            });
+        } else {
+            out.push(sanitize(part));
+        }
+    }
+    Some(out.join("/"))
+}
+
+/// `target_path` / `rel_target` variant that:
+/// 1. Preserves pack folder structure and filenames untouched when `pack_path` has subdirectories.
+/// 2. Otherwise places the file in `Shows/<Show (Year)>/Season XX/`, `Movies/<Collection>/`, or
+///    `Movies/<Movie (Year)>/`, keeping the sanitized original source filename when usable.
+pub fn rel_target_with_source(
+    meta: &MetaSnapshot,
+    ext: &str,
+    pack_path: Option<&str>,
+    source_hint: Option<&str>,
+    downloaded_name: &str,
+) -> String {
+    if let Some(pack) = pack_rel_target(pack_path) {
+        return pack;
+    }
+    let ext = if ext.is_empty() { DEFAULT_EXT } else { ext };
+    let Some(source_name) = pick_source_filename(source_hint, downloaded_name, ext) else {
+        return rel_target(meta, ext);
+    };
+    let dir = title_dir(Path::new(""), meta);
+    let full_dir = if is_episode(meta) {
+        dir.join(format!("Season {:02}", meta.season.unwrap_or(1).max(0)))
+    } else {
+        dir
+    };
+    slashes(&full_dir.join(source_name))
 }
 
 /// `target_path` and `title_dir` seen from the library folder, with `/` between the names.
@@ -208,6 +317,7 @@ mod tests {
             episode_title: None,
             episode_overview: None,
             episode_thumbnail: None,
+            collection: None,
         }
     }
 
@@ -276,6 +386,66 @@ mod tests {
         m.episode = Some(1);
         assert!(is_episode(&m));
         assert_eq!(rel(target_path(Path::new("/dl"), &m, "mkv")), "Shows/Lectures (2020)/Season 02/S02E01.mkv");
+    }
+
+    #[test]
+    fn collection_movie_layout() {
+        let mut m1 = meta("movie", "Dune", Some(2021));
+        m1.collection = Some("Dune Collection".into());
+        let mut m2 = meta("movie", "Dune: Part Two", Some(2024));
+        m2.collection = Some("Dune Collection".into());
+        assert_eq!(rel(target_path(Path::new("/dl"), &m1, "mkv")), "Movies/Dune Collection/Dune (2021).mkv");
+        assert_eq!(rel(target_path(Path::new("/dl"), &m2, "mkv")), "Movies/Dune Collection/Dune Part Two (2024).mkv");
+        assert_eq!(rel(title_dir(Path::new("/dl"), &m1)), "Movies/Dune Collection");
+        assert_eq!(rel(title_dir(Path::new("/dl"), &m2)), "Movies/Dune Collection");
+
+        // Blank collection falls back to standalone movie folder.
+        let mut blank = meta("movie", "Inception", Some(2010));
+        blank.collection = Some("   ".into());
+        assert_eq!(rel(target_path(Path::new("/dl"), &blank, "mp4")), "Movies/Inception (2010)/Inception (2010).mp4");
+        // Episodes ignore collection if accidentally set.
+        let mut ep = meta("series", "Andor", Some(2022));
+        ep.season = Some(1);
+        ep.episode = Some(2);
+        ep.collection = Some("Star Wars Collection".into());
+        assert_eq!(rel(target_path(Path::new("/dl"), &ep, "mkv")), "Shows/Andor (2022)/Season 01/S01E02.mkv");
+    }
+
+    #[test]
+    fn keeps_source_filename_and_preserves_packs() {
+        let mut m = meta("movie", "Dune: Part Two", Some(2024));
+        m.collection = Some("Dune Collection".into());
+        assert_eq!(
+            rel_target_with_source(&m, "mkv", None, Some("Dune.Part.Two.2024.1080p.BluRay.x265-QxR.mkv"), "tmp.mkv"),
+            "Movies/Dune Collection/Dune.Part.Two.2024.1080p.BluRay.x265-QxR.mkv"
+        );
+        // Junk source name falls back to generated title name.
+        assert_eq!(
+            rel_target_with_source(&m, "mp4", None, Some("download.mp4"), "video.mp4"),
+            "Movies/Dune Collection/Dune Part Two (2024).mp4"
+        );
+        // Hex hash falls back too.
+        assert_eq!(
+            rel_target_with_source(&m, "mkv", None, Some("0123456789abcdef0123456789abcdef.mkv"), "stream.mkv"),
+            "Movies/Dune Collection/Dune Part Two (2024).mkv"
+        );
+        // Single episode keeps source filename inside Show/Season folder.
+        let mut ep = meta("series", "Andor", Some(2022));
+        ep.season = Some(1);
+        ep.episode = Some(2);
+        assert_eq!(
+            rel_target_with_source(&ep, "mkv", None, Some("Andor.S01E02.1080p.WEB.x265-EZTVx.mkv"), "Andor.S01E02.mkv"),
+            "Shows/Andor (2022)/Season 01/Andor.S01E02.1080p.WEB.x265-EZTVx.mkv"
+        );
+        // Pack preserves its own folder structure and filename untouched.
+        assert_eq!(
+            rel_target_with_source(&ep, "mkv", Some("Andor.S01.1080p.WEB-DL/Andor.S01E02.1080p.mkv"), Some("Andor.S01E02.1080p.mkv"), "x.mkv"),
+            "Andor.S01.1080p.WEB-DL/Andor.S01E02.1080p.mkv"
+        );
+        assert_eq!(
+            pack_rel_target(Some(".. /bad/../x.mkv")),
+            None
+        );
     }
 
     #[test]

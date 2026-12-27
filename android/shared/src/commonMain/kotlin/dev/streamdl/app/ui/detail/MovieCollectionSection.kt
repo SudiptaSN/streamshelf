@@ -1,0 +1,266 @@
+package dev.streamdl.app.ui.detail
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.streamdl.app.local.LocalLibraryState
+import dev.streamdl.app.platform.CollectionMovie
+import dev.streamdl.app.platform.MovieCollectionInfo
+import dev.streamdl.app.ui.OfflineFile
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.Artwork
+import dev.streamdl.app.ui.common.Button
+import dev.streamdl.app.ui.common.FilterChip
+import dev.streamdl.app.ui.common.PageSide
+import dev.streamdl.app.ui.common.TextButton
+import dev.streamdl.app.ui.common.posterThumbUrl
+import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.offlineKey
+import dev.streamdl.app.ui.theme.Palette
+import kotlin.time.Clock
+
+/** Checks whether a collection movie appears unreleased relative to [nowYear]. */
+internal fun CollectionMovie.isReleased(nowYear: Int): Boolean {
+    val relYear = released?.take(4)?.toIntOrNull() ?: year ?: return true
+    return relYear <= nowYear
+}
+
+/**
+ * Movie collection shelf shown on movie detail pages with a one-tap **Download collection** button
+ * (mirrors whole-season downloads, saving every movie into `Movies/<Collection Name>/<Movie (Year)>.<ext>`).
+ */
+@Composable
+fun MovieCollectionSection(
+    collection: MovieCollectionInfo,
+    currentMetaId: String,
+    offlineFiles: Map<String, OfflineFile>,
+    localLibrary: LocalLibraryState,
+    queuedMetaIds: Set<String>,
+    busy: Boolean,
+    onOpenMovie: (kind: String, metaId: String) -> Unit,
+    onDownloadCollection: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (collection.movies.isEmpty()) return
+    var showConfirm by remember(collection.name) { mutableStateOf(false) }
+
+    val nowYear = remember {
+        val secs = Clock.System.now().epochSeconds
+        // Approximate UTC calendar year without platform java.time (good enough for release-year guard).
+        1970 + (secs / 31_556_952L).toInt()
+    }
+    val downloadedCount = remember(collection.movies, offlineFiles, localLibrary) {
+        collection.movies.count { m ->
+            offlineKey(m.id, m.id) in offlineFiles ||
+                localLibrary.findMatch(metaId = m.id, title = m.name, isSeries = false, year = m.year) != null
+        }
+    }
+    val queuedCount = remember(collection.movies, queuedMetaIds) {
+        collection.movies.count { it.id in queuedMetaIds }
+    }
+    val pendingMovies = remember(collection.movies, offlineFiles, localLibrary, queuedMetaIds, nowYear) {
+        collection.movies.filter { m ->
+            m.isReleased(nowYear) &&
+                offlineKey(m.id, m.id) !in offlineFiles &&
+                m.id !in queuedMetaIds &&
+                localLibrary.findMatch(metaId = m.id, title = m.name, isSeries = false, year = m.year) == null
+        }
+    }
+    val unreleasedCount = remember(collection.movies, nowYear) {
+        collection.movies.count { !it.isReleased(nowYear) }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth().padding(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = PageSide),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    collection.name,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Palette.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    buildString {
+                        append("${collection.movies.size} ${if (collection.movies.size == 1) "movie" else "movies"}")
+                        if (downloadedCount > 0) append(" · $downloadedCount local")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.TextDim,
+                    maxLines = 1,
+                )
+            }
+            if (pendingMovies.isNotEmpty() || busy) {
+                FilterChip(
+                    selected = false,
+                    enabled = !busy,
+                    onClick = { showConfirm = true },
+                    label = {
+                        Text(
+                            if (busy) "Queuing…" else "↓ Download collection",
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = PageSide),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(collection.movies, key = { it.id }) { movie ->
+                val isCurrent = movie.id == currentMetaId
+                val isLocal = offlineKey(movie.id, movie.id) in offlineFiles ||
+                    localLibrary.findMatch(metaId = movie.id, title = movie.name, isSeries = false, year = movie.year) != null
+                val isQueued = movie.id in queuedMetaIds
+                val isUnreleased = !movie.isReleased(nowYear)
+                Column(
+                    modifier = Modifier.width(106.dp).clickable(enabled = !isCurrent) { onOpenMovie(movie.kind, movie.id) },
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate)))
+                            .border(
+                                width = if (isCurrent) 1.5.dp else 0.65.dp,
+                                color = if (isCurrent) Palette.Amber else Palette.CardRimTop,
+                                shape = RoundedCornerShape(12.dp),
+                            ),
+                    ) {
+                        if (!movie.poster.isNullOrBlank()) {
+                            Artwork(
+                                source = posterThumbUrl(movie.poster),
+                                title = movie.name,
+                                modifier = Modifier.fillMaxSize(),
+                                showTitle = false,
+                                fallbackSource = movie.poster,
+                            )
+                        }
+                        val badge = when {
+                            isLocal -> "LOCAL"
+                            isQueued -> "QUEUED"
+                            isUnreleased -> "SOON"
+                            isCurrent -> "HERE"
+                            else -> null
+                        }
+                        if (badge != null) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isLocal || isCurrent) Palette.Amber else Palette.Text,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Palette.BadgeBg)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            movie.name,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = if (isCurrent) Palette.Amber else Palette.Text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        movie.year?.let { yr ->
+                            Text(
+                                "$yr",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Palette.TextDim,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            containerColor = Palette.DialogSurface,
+            title = { Text("Download collection?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Queues ${pendingMovies.size} ${if (pendingMovies.size == 1) "movie" else "movies"} using your Smart Download settings and saves them to:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.TextDim,
+                    )
+                    Text(
+                        "Movies/${collection.name}/",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Palette.Amber,
+                    )
+                    val skippedNotes = buildList {
+                        if (downloadedCount > 0) add("$downloadedCount already downloaded")
+                        if (queuedCount > 0) add("$queuedCount already queued")
+                        if (unreleasedCount > 0) add("$unreleasedCount unreleased")
+                    }
+                    if (skippedNotes.isNotEmpty()) {
+                        Text(
+                            "Skipping: ${skippedNotes.joinToString(", ")}.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Palette.TextFaint,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) {
+                    Text("Cancel", color = shade(Palette.TextDim))
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showConfirm = false
+                    onDownloadCollection()
+                }) {
+                    Text("Download ${pendingMovies.size}")
+                }
+            },
+        )
+    }
+}

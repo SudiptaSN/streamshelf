@@ -1939,9 +1939,15 @@ class PlayerActivity : ComponentActivity() {
                 if (style.bold) android.graphics.Typeface.DEFAULT_BOLD else null,
             ),
         )
-        // The size chosen here counts, not the one a subtitle file asks for.
+        // The exact sp font size chosen here counts, not the one a subtitle file asks for.
         subtitles.setApplyEmbeddedFontSizes(false)
-        subtitles.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.size.scale)
+        subtitles.setFixedTextSize(
+            android.util.TypedValue.COMPLEX_UNIT_SP,
+            style.fontSizeSp.coerceIn(
+                dev.streamdl.app.player.SubtitleStyle.MIN_FONT_SP,
+                dev.streamdl.app.player.SubtitleStyle.MAX_FONT_SP,
+            ).toFloat(),
+        )
         subtitles.setBottomPaddingFraction(style.bottomOffsetPct / 100f)
     }
 
