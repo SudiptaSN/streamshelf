@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,7 +25,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
 import dev.streamdl.app.platform.SimilarItem
 import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.imageModel
@@ -41,6 +45,14 @@ fun MoreLikeThisSection(
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
+    val context = LocalPlatformContext.current
+    LaunchedEffect(items) {
+        val loader = SingletonImageLoader.get(context)
+        items.forEach { item ->
+            val model = imageModel(item.poster, thumb = true) ?: return@forEach
+            loader.enqueue(ImageRequest.Builder(context).data(model).size(360, 540).build())
+        }
+    }
     BoxWithConstraints(modifier = modifier.fillMaxWidth().padding(horizontal = PageSide, vertical = 18.dp)) {
         val cols = when {
             maxWidth >= 900.dp -> 6
@@ -107,7 +119,7 @@ private fun SimilarPosterCard(
         ) {
             if (!item.poster.isNullOrBlank()) {
                 AsyncImage(
-                    model = imageModel(item.poster),
+                    model = imageModel(item.poster, thumb = true),
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

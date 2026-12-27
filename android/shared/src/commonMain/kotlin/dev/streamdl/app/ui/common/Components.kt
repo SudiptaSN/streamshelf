@@ -71,10 +71,25 @@ import dev.streamdl.app.ui.tv.PrintedGround
 import dev.streamdl.app.ui.tv.TvTile
 import dev.streamdl.app.ui.tv.front
 
+/**
+ * Optimizes oversized CDN poster URLs for card thumbnails (e.g. TMDB `/original/` -> `/w500/`,
+ * Metahub `/poster/large/` -> `/poster/medium/`), cutting payload sizes up to 10x without
+ * losing sharpness on mobile cards. Backdrops are left untouched.
+ */
+fun posterThumbUrl(source: String?): String? {
+    if (source.isNullOrBlank() || source.startsWith("/")) return source
+    return when {
+        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", "/t/p/w500/")
+        source.contains("metahub.space/poster/large/") -> source.replace("/poster/large/", "/poster/medium/")
+        else -> source
+    }
+}
+
 /** A remote URL or an absolute local path, as Coil wants it. */
-fun imageModel(source: String?): Any? = when {
+fun imageModel(source: String?, thumb: Boolean = false): Any? = when {
     source.isNullOrBlank() -> null
     source.startsWith("/") -> localImageModel(source)
+    thumb -> posterThumbUrl(source)
     else -> source
 }
 
@@ -247,7 +262,7 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
             .then(if (onTv) Modifier else Modifier.border(0.6.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)),
     ) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
-        else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
+        else TitlePicture(kind, posterThumbUrl(source), name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
         if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
     }
     TileCaption(name.takeIf { !asText && !failed }, year, room = failed)

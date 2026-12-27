@@ -31,13 +31,13 @@ private object NoFadeFromDisk : Interceptor {
  */
 fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
-        .crossfade(true)
-        // A quarter of what the app may use: Home's posters are still there after a few titles were looked at.
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+        .crossfade(100)
+        // A third of app heap: keeps Home + Detail + More Like This posters warm in RAM.
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.30).build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(Platform.current.imageCacheDir.toPath().resolve("posters"))
-                .maxSizeBytes(256L * 1024 * 1024)
+                .maxSizeBytes(512L * 1024 * 1024)
                 .build()
         }
         .components {

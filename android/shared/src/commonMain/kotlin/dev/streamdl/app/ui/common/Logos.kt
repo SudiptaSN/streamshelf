@@ -71,7 +71,7 @@ private const val COVERED_MS = 400L
 private fun SoftPicture(source: String, modifier: Modifier = Modifier, keep: Alignment = Alignment.Center) {
     val context = LocalPlatformContext.current
     val request = remember(source) {
-        ImageRequest.Builder(context).data(imageModel(source)).size(16, 24).precision(Precision.EXACT).crossfade(false)
+        ImageRequest.Builder(context).data(imageModel(source, thumb = true)).size(16, 24).precision(Precision.EXACT).crossfade(false)
             // Under a name of its own: it must not take the place of the full poster in memory.
             .memoryCacheKey("soft|$source").build()
     }
