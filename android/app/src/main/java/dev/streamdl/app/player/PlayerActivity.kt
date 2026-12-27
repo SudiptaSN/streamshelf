@@ -208,6 +208,14 @@ internal class PlayerUiState {
     /** Prefer FFmpeg software decoders (reloads at current position when toggled). */
     var preferSoftware by mutableStateOf(false)
 
+    /** Live playback snapshot backing the custom Stremio Android mobile controls. */
+    var isPlaying by mutableStateOf(false)
+    var positionMs by mutableStateOf(0L)
+    var bufferedMs by mutableStateOf(0L)
+    var durationMs by mutableStateOf(0L)
+    var playbackSpeed by mutableFloatStateOf(1f)
+    var seekable by mutableStateOf(false)
+
     /** It is live ([LiveKeeper]); [behindLive]: far enough from the broadcast for "Go live". */
     var live by mutableStateOf(false)
     var behindLive by mutableStateOf(false)
@@ -386,7 +394,12 @@ class PlayerActivity : ComponentActivity() {
                 onCloseMenu = ::closeMenu,
                 nextUp = nextUp,
                 skipIntro = skipIntro,
-                onSeekTo = { player?.seekTo(it) },
+                onSeekTo = { pos ->
+                    player?.seekTo(pos)
+                    ui.positionMs = pos.coerceAtLeast(0L)
+                    syncPlaybackSnapshot()
+                    bumpPhoneControlsTimeout()
+                },
                 onGoLive = { live?.goLive() },
                 otherPlayer = ui.otherPlayer,
                 onOtherPlayer = ::openElsewhere,
@@ -397,6 +410,12 @@ class PlayerActivity : ComponentActivity() {
                 onCycleResize = ::cycleResizeWithToast,
                 onSubtitleDelay = ::setSubtitleDelay,
                 onToggleSoftware = ::toggleSoftwareDecoder,
+                onTogglePlay = ::togglePlayPause,
+                onSeekBack = { player?.seekBack(); syncPlaybackSnapshot(); bumpPhoneControlsTimeout() },
+                onSeekForward = { player?.seekForward(); syncPlaybackSnapshot(); bumpPhoneControlsTimeout() },
+                onScrubbingChanged = ::onScrubbingChanged,
+                onBumpTimeout = ::bumpPhoneControlsTimeout,
+                onOpenMenu = ::openMenu,
             )
         }
 
@@ -516,48 +535,39 @@ class PlayerActivity : ComponentActivity() {
         // controller; after that the view's spinner shows a longer buffering ([updateSpinner]).
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
         view.useController = false
-        view.setShowSubtitleButton(true)
-        view.setShowPreviousButton(false)
-        view.setShowNextButton(false)
-        view.controllerShowTimeoutMs = if (tv) TV_CONTROLS_HIDE_MS else CONTROLS_HIDE_MS
-        view.setControllerVisibilityListener(
-            PlayerView.ControllerVisibilityListener { visibility ->
-                // (They also come by themselves, when the film is paused by something else.)
-                if (tv && visibility == View.VISIBLE && !ui.controlsVisible) ui.film.goTo(TvKey.Play)
-                ui.controlsVisible = visibility == View.VISIBLE
-                placeSubtitles()
-            },
-        )
-        // The title bar follows the controller's fade frame by frame. The controller reports
-        // "hidden" only at the end of its fade-out; its scrim's alpha is what it shows meanwhile.
-        val controller = view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)
-        val scrim = view.findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)
-        val subtitleButton = view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)
-        view.viewTreeObserver.addOnPreDrawListener {
-            // The controller turns its subtitle button off, at every change of tracks, when the
-            // video has no subtitles. The menu behind it lists [lateSubtitles] too.
-            if (lateSubtitles.isNotEmpty() && subtitleButton?.isEnabled == false) {
-                subtitleButton.isEnabled = true
-                subtitleButton.alpha = 1f
+        if (tv) {
+            view.setShowSubtitleButton(true)
+            view.setShowPreviousButton(false)
+            view.setShowNextButton(false)
+            view.controllerShowTimeoutMs = TV_CONTROLS_HIDE_MS
+            view.setControllerVisibilityListener(
+                PlayerView.ControllerVisibilityListener { visibility ->
+                    if (visibility == View.VISIBLE && !ui.controlsVisible) ui.film.goTo(TvKey.Play)
+                    ui.controlsVisible = visibility == View.VISIBLE
+                    placeSubtitles()
+                },
+            )
+            val controller = view.findViewById<View>(androidx.media3.ui.R.id.exo_controller)
+            val scrim = view.findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)
+            val subtitleButton = view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)
+            view.viewTreeObserver.addOnPreDrawListener {
+                if (lateSubtitles.isNotEmpty() && subtitleButton?.isEnabled == false) {
+                    subtitleButton.isEnabled = true
+                    subtitleButton.alpha = 1f
+                }
+                val alpha = if (view.useController && controller?.visibility == View.VISIBLE) (scrim?.alpha ?: 1f).coerceIn(0f, 1f) else 0f
+                if (ui.controlsAlpha != alpha) ui.controlsAlpha = alpha
+                true
             }
-            val alpha = if (view.useController && controller?.visibility == View.VISIBLE) (scrim?.alpha ?: 1f).coerceIn(0f, 1f) else 0f
-            if (ui.controlsAlpha != alpha) ui.controlsAlpha = alpha
-            true
+            view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.setOnClickListener { openMenu(PlayerMenu.SUBTITLES) }
+            view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { openMenu(PlayerMenu.SETTINGS) }
+            val step = (SEEK_STEP_MS / 1000).toInt()
+            speakAs(view.findViewById(androidx.media3.ui.R.id.exo_rew_with_amount), "Rewind $step seconds")
+            speakAs(view.findViewById(androidx.media3.ui.R.id.exo_ffwd_with_amount), "Forward $step seconds")
+            speakAs(view.findViewById(androidx.media3.ui.R.id.exo_subtitle), "Subtitles")
+            speakAs(view.findViewById(androidx.media3.ui.R.id.exo_settings), "Audio and speed")
         }
         installTapGestures(view)
-        // The subtitle and settings buttons open the player's own menus ([PlayerMenuPanel]), not
-        // the controller's popups, which lie half-transparent over the controls and cut off
-        // their last line.
-        view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.setOnClickListener { openMenu(PlayerMenu.SUBTITLES) }
-        view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { openMenu(PlayerMenu.SETTINGS) }
-        // The 10 s buttons show only "10": a screen reader names them by what they do.
-        val step = (SEEK_STEP_MS / 1000).toInt()
-        speakAs(view.findViewById(androidx.media3.ui.R.id.exo_rew_with_amount), "Rewind $step seconds")
-        speakAs(view.findViewById(androidx.media3.ui.R.id.exo_ffwd_with_amount), "Forward $step seconds")
-        // Media3 names the CC button "Enable/Disable subtitles" (a toggle); here it opens the
-        // subtitle menu (tracks and style).
-        speakAs(view.findViewById(androidx.media3.ui.R.id.exo_subtitle), "Subtitles")
-        speakAs(view.findViewById(androidx.media3.ui.R.id.exo_settings), "Audio and speed")
         applySubtitleStyle(ui.subtitleStyle)
         return view
     }
@@ -611,8 +621,74 @@ class PlayerActivity : ComponentActivity() {
      */
     private val clearPillRunnable = Runnable { ui.statusPill = null }
     private val hideUnlockHintRunnable = Runnable { ui.unlockHintVisible = false }
+    private val hidePhoneControlsRunnable = Runnable {
+        if (!onTv && !isScrubbing && ui.menu == null && player?.playWhenReady == true) {
+            ui.controlsVisible = false
+            placeSubtitles()
+        }
+    }
+    private val snapshotTickerRunnable = object : Runnable {
+        override fun run() {
+            if (!onTv && ui.controlsVisible && !isFinishing) {
+                syncPlaybackSnapshot()
+                main.postDelayed(this, 250L)
+            }
+        }
+    }
+    private var isScrubbing = false
     private var preHoldSpeed: Float = 1f
     private var hold2xRunnable: Runnable? = null
+
+    private fun syncPlaybackSnapshot() {
+        val raw = player ?: return
+        val wrapped = playerView?.player ?: raw
+        ui.isPlaying = raw.playWhenReady
+        ui.positionMs = raw.currentPosition.coerceAtLeast(0L)
+        ui.durationMs = raw.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        ui.bufferedMs = wrapped.bufferedPosition.coerceAtLeast(0L)
+        ui.playbackSpeed = raw.playbackParameters.speed
+        ui.seekable = raw.isCurrentMediaItemSeekable
+    }
+
+    private fun startSnapshotTicker() {
+        main.removeCallbacks(snapshotTickerRunnable)
+        if (!onTv && ui.controlsVisible) {
+            syncPlaybackSnapshot()
+            main.postDelayed(snapshotTickerRunnable, 250L)
+        }
+    }
+
+    private fun bumpPhoneControlsTimeout() {
+        if (onTv) return
+        main.removeCallbacks(hidePhoneControlsRunnable)
+        if (ui.controlsVisible && !isScrubbing && ui.menu == null && player?.playWhenReady == true) {
+            main.postDelayed(hidePhoneControlsRunnable, CONTROLS_HIDE_MS.toLong())
+        }
+    }
+
+    private fun showPhoneControls() {
+        if (onTv || ui.locked || ui.inPip || failed || ended) return
+        ui.controlsVisible = true
+        placeSubtitles()
+        startSnapshotTicker()
+        bumpPhoneControlsTimeout()
+    }
+
+    private fun togglePhoneControls() {
+        if (ui.controlsVisible) hideControls() else showPhoneControls()
+    }
+
+    private fun onScrubbingChanged(active: Boolean) {
+        isScrubbing = active
+        if (active) main.removeCallbacks(hidePhoneControlsRunnable) else bumpPhoneControlsTimeout()
+    }
+
+    private fun togglePlayPause() {
+        val p = player ?: return
+        if (p.playWhenReady) p.pause() else p.play()
+        syncPlaybackSnapshot()
+        bumpPhoneControlsTimeout()
+    }
 
     private fun flashPill(text: String, ms: Long = 900L) {
         main.removeCallbacks(clearPillRunnable)
@@ -632,12 +708,12 @@ class PlayerActivity : ComponentActivity() {
         if (next) {
             endHold2x()
             closePanels()
-            playerView?.hideController()
+            hideControls()
             showUnlockHintTemporarily()
         } else {
             main.removeCallbacks(hideUnlockHintRunnable)
             ui.unlockHintVisible = false
-            playerView?.showController()
+            if (onTv) playerView?.showController() else showPhoneControls()
         }
     }
 
@@ -714,10 +790,10 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    if (ui.locked) {
-                        showUnlockHintTemporarily()
-                    } else {
-                        view.performClick()
+                    when {
+                        ui.locked -> showUnlockHintTemporarily()
+                        !onTv && !ui.waiting && loaded && !failed && !ui.inPip -> togglePhoneControls()
+                        else -> view.performClick()
                     }
                     return true
                 }
@@ -1411,7 +1487,9 @@ class PlayerActivity : ComponentActivity() {
 
     /** Said at once, not at the end of the fade-out: a second Back in that moment leaves. */
     private fun hideControls() {
-        playerView?.hideController()
+        main.removeCallbacks(hidePhoneControlsRunnable)
+        main.removeCallbacks(snapshotTickerRunnable)
+        if (onTv) playerView?.hideController()
         ui.controlsVisible = false
         placeSubtitles()
     }
@@ -1494,8 +1572,8 @@ class PlayerActivity : ComponentActivity() {
         }
         // The small window shows the video only; its play/pause button is the system's.
         playerView?.let { view ->
-            view.useController = !isInPictureInPictureMode && !failed && loaded && !ended
-            if (isInPictureInPictureMode) view.hideController()
+            if (onTv) view.useController = !isInPictureInPictureMode && !failed && loaded && !ended
+            if (isInPictureInPictureMode) hideControls()
         }
         placeSubtitles()
         if (!isInPictureInPictureMode) hideSystemBars()
@@ -1592,7 +1670,7 @@ class PlayerActivity : ComponentActivity() {
         if (failed || ui.inPip) return
         ui.menuContent = menuContent(player)
         ui.menu = menu
-        if (onTv) hideControls() else playerView?.hideController()
+        hideControls()
     }
 
     /** The tracks of [type] a menu can offer: supported, and not forced (those are always shown). */
@@ -1837,6 +1915,14 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             ui.film.playing = playWhenReady
+            ui.isPlaying = playWhenReady
+            if (!onTv) {
+                if (!playWhenReady && loaded && !failed && !ended && !ui.locked && !ui.inPip) {
+                    showPhoneControls()
+                } else {
+                    bumpPhoneControlsTimeout()
+                }
+            }
             val player = player ?: return
             if (playWhenReady && (failed || !foreground)) {
                 // A media button while nobody sees the player: nothing plays behind the scenes.
@@ -1848,6 +1934,11 @@ class PlayerActivity : ComponentActivity() {
             // At the end the player stops on the last frame: that is ENDED, not PAUSED.
             if (player.playbackState == Player.STATE_ENDED) return
             report(PlaybackEvent.PAUSED)
+        }
+
+        /** After a seek finishes or playback parameters change, mirror speed/position instantly. */
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            ui.playbackSpeed = playbackParameters.speed
         }
 
         override fun onPlayerError(error: PlaybackException) = onError(error)
@@ -1906,19 +1997,21 @@ class PlayerActivity : ComponentActivity() {
         if (ended) {
             // Played again after its end (a headset's play button) while a question was on screen.
             ended = false
-            playerView?.useController = !ui.inPip
+            if (onTv) playerView?.useController = !ui.inPip
             nextUp.onReplay()
         }
         loaded = true
         if (ui.waiting) {
             // The first picture is there: the controls take over from the spinner.
             ui.waiting = false
-            playerView?.let { view ->
-                view.useController = !ui.inPip
-                // The controller may or may not be up now (it reports only changes): the subtitles
-                // and the title bar go by what it really shows.
-                ui.controlsVisible = view.isControllerFullyVisible
-                placeSubtitles()
+            if (onTv) {
+                playerView?.let { view ->
+                    view.useController = !ui.inPip
+                    ui.controlsVisible = view.isControllerFullyVisible
+                    placeSubtitles()
+                }
+            } else {
+                showPhoneControls()
             }
         }
         notePosition()
@@ -2340,8 +2433,8 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
         )
 
-        /** The controller's bottom bar and seek bar, which the subtitles must clear. */
-        private const val SUBTITLE_LIFT_DP = 84
+        /** The two-row Stremio bottom scrubber + action bar, which the subtitles must clear. */
+        private const val SUBTITLE_LIFT_DP = 112
 
         /** Above the name of the film. */
         private const val TV_SUBTITLE_LIFT_DP = 200

@@ -1,8 +1,6 @@
 package dev.streamdl.app.player
 
-import android.graphics.drawable.GradientDrawable
 import android.view.View
-import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -36,7 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -52,8 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -62,7 +56,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.streamdl.app.ui.common.Button
-import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.onTv
@@ -83,12 +76,9 @@ internal fun fitShortLabel(fit: PictureFit): String = when (fit) {
 }
 
 /**
- * Stremio Android-style overlay around the ExoPlayer [PlayerView]:
- * - Top title bar with Back, Aspect Ratio (`Fit`/`Fill`/`Stretch`), Lock toggle, Next Episode / Live badge
- * - Screen-lock unlock pill when locked
- * - Floating pills for hold-to-2× speed, resize toggle, and double-tap seek feedback
- * - Frosted obsidian right-edge `PlayerMenuPanel` with rich subtitle styling, sync delay, audio, speed, and decoder toggle
- * - TV controls (`TvControls`, `TvPlayerPanel`, `TvEpisodesPanel`) stay untouched
+ * Full-screen player UI wrapping ExoPlayer's [PlayerView] surface:
+ * - Phone/tablet uses the bespoke **Stremio Android** Compose overlay ([StremioPlayerControls]).
+ * - TV keeps its dedicated [TvControls], [TvPlayerPanel], and [TvEpisodesPanel].
  */
 @Composable
 internal fun PlayerScreen(
@@ -117,13 +107,18 @@ internal fun PlayerScreen(
     onCycleResize: () -> Unit = {},
     onSubtitleDelay: (Long) -> Unit = {},
     onToggleSoftware: () -> Unit = {},
+    onTogglePlay: () -> Unit = {},
+    onSeekBack: () -> Unit = {},
+    onSeekForward: () -> Unit = {},
+    onScrubbingChanged: (Boolean) -> Unit = {},
+    onBumpTimeout: () -> Unit = {},
+    onOpenMenu: (PlayerMenu) -> Unit = {},
 ) {
     val next by nextUp.state.collectAsState()
     StreamDlTheme {
         val cutout = WindowInsets.displayCutout.asPaddingValues()
         val direction = LocalLayoutDirection.current
         val side: Dp = maxOf(cutout.calculateStartPadding(direction), cutout.calculateEndPadding(direction), if (onTv) 56.dp else 0.dp)
-        val sidePx = with(LocalDensity.current) { side.roundToPx() }
 
         if (onTv && state.controlsVisible && state.menu == null && state.error == null && !state.waiting) MenuBackHandler(onHideControls)
 
@@ -131,16 +126,13 @@ internal fun PlayerScreen(
             if (videoView != null) {
                 AndroidView(
                     factory = { videoView },
-                    update = { view ->
-                        if (!onTv) keepControlsClear(view, sidePx)
-                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
 
             if (onTv && state.error == null && !state.inPip) TvWaiting(state, hasOthers, onOtherStreams)
 
-            if (!onTv && state.waiting && state.error == null && !state.inPip) {
+            if (!onTv && (state.waiting || state.buffering) && state.error == null && !state.inPip) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White)
             }
 
@@ -158,29 +150,40 @@ internal fun PlayerScreen(
                 }
             }
 
-            val waitingAlpha by animateFloatAsState(if (state.waiting) 1f else 0f, tween(250), label = "waiting")
             val barAlpha by remember {
                 derivedStateOf {
-                    if (state.inPip || state.error != null || state.locked) 0f
-                    else maxOf(if (onTv) 0f else waitingAlpha, state.controlsAlpha)
+                    if (state.inPip || state.error != null || state.locked) 0f else state.controlsAlpha
                 }
             }
             val barShown by remember { derivedStateOf { barAlpha > 0f } }
             if (barShown && tv != null) TvControls(
                 state.film, tv, alpha = { barAlpha }, live = state.live, seeks = !state.unseekable, hasNext = next.next != null && !state.live, hasEpisodes = next.episodes.isNotEmpty() && !state.live,
                 onNext = nextUp::next, onGoLive = if (state.behindLive) onGoLive else null, elsewhere = state.live && otherPlayer != null,
-            )
-            else if (barShown) {
-                TitleBar(
-                    state,
+            ) else if (!onTv && !state.inPip && state.error == null && !state.locked) {
+                StremioPlayerControls(
+                    visible = state.waiting || state.controlsVisible,
+                    waitingOnly = state.waiting,
+                    state = state,
                     side = side,
+                    hasNext = next.next != null,
+                    otherPlayer = otherPlayer,
                     onBack = onBack,
-                    onNext = if (next.next != null && !state.live) nextUp::next else null,
+                    onNext = nextUp::next,
                     onGoLive = if (state.behindLive) onGoLive else null,
-                    resizeLabel = if (!state.waiting) fitShortLabel(state.film.fit) else null,
-                    onCycleResize = if (!state.waiting) onCycleResize else null,
-                    onLock = if (!state.waiting) onToggleLock else null,
-                    modifier = Modifier.align(Alignment.TopStart).graphicsLayer { alpha = barAlpha },
+                    onTogglePlay = onTogglePlay,
+                    onSeekBack = onSeekBack,
+                    onSeekForward = onSeekForward,
+                    onSeekTo = onSeekTo,
+                    onScrubbingChanged = onScrubbingChanged,
+                    onBumpTimeout = onBumpTimeout,
+                    onLock = onToggleLock,
+                    onCycleResize = onCycleResize,
+                    onOpenSubtitles = { onOpenMenu(PlayerMenu.SUBTITLES) },
+                    onOpenAudio = { onOpenMenu(PlayerMenu.SETTINGS) },
+                    onOpenSpeed = { onOpenMenu(PlayerMenu.SETTINGS) },
+                    onOpenSettings = { onOpenMenu(PlayerMenu.SETTINGS) },
+                    onOtherPlayer = onOtherPlayer,
+                    onTapBackground = onHideControls,
                 )
             }
 
@@ -239,7 +242,7 @@ internal fun PlayerScreen(
             SwipeHint(state.swipe, Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
 
             if (state.error == null && !state.waiting && !state.inPip && !state.locked) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
-            if (state.error == null && !state.locked) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = barShown)
+            if (state.error == null && !state.locked) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = if (onTv) barShown else state.controlsVisible)
 
             val menu = state.menu
             if (tv != null && state.film.episodesOpen && !state.inPip && state.error == null) TvEpisodesPanel(
@@ -290,19 +293,6 @@ internal fun PlayerScreen(
     }
 }
 
-internal fun keepControlsClear(playerView: View, side: Int) {
-    val controller = playerView.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_controller) ?: return
-    if (controller.clipToPadding) {
-        controller.clipToPadding = false
-        controller.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background = null
-        controller.findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)?.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xAA04060C.toInt(), 0x4404060C.toInt(), 0xCC04060C.toInt()),
-        )
-    }
-    controller.setPadding(side, 0, side, 0)
-}
-
 @Composable
 private fun BoxScope.TvWaiting(state: PlayerUiState, hasOthers: Boolean, onOtherStreams: () -> Unit) {
     Curtain(state.waiting) {
@@ -323,63 +313,6 @@ private fun StartBar(progress: Float) {
         progress = { shown }, color = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber, trackColor = Color.White.copy(alpha = 0.2f), drawStopIndicator = {},
         modifier = if (onTv) Modifier.fillMaxSize() else Modifier.padding(bottom = 14.dp).width(220.dp).height(4.dp),
     )
-}
-
-@Composable
-private fun TitleBar(
-    state: PlayerUiState,
-    side: Dp,
-    onBack: () -> Unit,
-    onNext: (() -> Unit)?,
-    onGoLive: (() -> Unit)?,
-    resizeLabel: String?,
-    onCycleResize: (() -> Unit)?,
-    onLock: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = side).padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-        }
-        Column(Modifier.weight(1f).padding(end = 6.dp)) {
-            Text(state.title, color = Color.White, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            state.subtitle?.takeIf { it.isNotBlank() }?.let {
-                Text(it, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (resizeLabel != null && onCycleResize != null) {
-            Text(
-                resizeLabel,
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(OverlayGlassBg)
-                    .border(0.7.dp, OverlayGlassRim, CircleShape)
-                    .clickable(onClick = onCycleResize)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            )
-        }
-        if (onLock != null) {
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(OverlayGlassBg)
-                    .border(0.7.dp, OverlayGlassRim, CircleShape)
-                    .clickable(onClick = onLock),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Lock, contentDescription = "Lock controls", tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-        }
-        if (onNext != null) NextEpisodeButton(onNext)
-        if (state.live) LiveBadge(onGoLive)
-    }
 }
 
 @Composable

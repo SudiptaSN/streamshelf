@@ -16,8 +16,8 @@ A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader bui
   - Multiple downloading episodes from the same series automatically collapse into one show group card with combined size, progress, speed, ETA, and group Pause / Resume / Cancel controls (single movie downloads remain ungrouped).
   - Active download rows show the picked release filename and source label (`Torrent` / `HTTP` + addon) while downloading, keeping finished library items clean.
 - **Stremio-Style ExoPlayer (`Media3` + `nextlib` FFmpeg)**
-  - Frosted dark cinema overlay with quick **Fit / Fill / Stretch** aspect-ratio pill, screen **Lock**, double-tap seek feedback pills, hold-for-**2×** speed gesture, and brightness/volume/horizontal seek swipes.
-  - Enhanced subtitle picker (always accessible even with **Subtitles off by default**), text size/color/background/bold/vertical-offset styling, **±0.25s subtitle sync delay**, audio & speed picker, and live **HW / Software (FFmpeg)** decoder toggle (all mirrored in **Settings → Player & Subtitles**).
+  - Custom Compose player controls matching **Stremio Android**: minimal top bar, centered `−10s` / `Play` / `+10s` transport cluster, buffered timeline scrubber with toggleable remaining/total clock, and bottom action bar (**Lock · Fit/Fill/Stretch · Speed · Subtitles · Audio · External Player · Settings**).
+  - Double-tap seek feedback pills, hold-for-**2×** speed gesture, brightness/volume/horizontal seek swipes, frosted dark right-edge menu (even in Light mode), subtitle styling & **±0.25s sync delay**, and live **HW / Software (FFmpeg)** decoder toggle (all mirrored in **Settings → Player & Subtitles**).
 - **Motrix-style BitTorrent Tracker Management**
   - Master **`Inject curated trackers`** toggle (skipped automatically for private torrents).
   - Multi-select chip + dropdown source picker with **6 built-in curated lists** (`ngosang/trackerslist`, `XIU2/TrackersListCollection`, `DeSireFire/animeTrackerList` — Direct & CDN; 3 Direct lists ON by default) plus custom remote `.txt` list URLs and individual custom trackers.
