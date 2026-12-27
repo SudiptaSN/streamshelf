@@ -134,7 +134,76 @@ interface AppPlatform {
 
     /** Small key-value settings of the app (nothing secret): [name] is the group ("player"). */
     fun settings(name: String): KeyValueStore
+
+    /** Wall-clock Unix time in milliseconds (0 if unsupported). */
+    fun nowMillis(): Long = 0L
+
+    /** Plain HTTP GET returning UTF-8 response body, or null on failure. */
+    suspend fun fetchText(url: String, timeoutMs: Int = 12_000): String? = null
+
+    /** Quick reachability/latency probe for a tracker URL (returns ms, -1 on failure, null if unsupported). */
+    suspend fun probeTrackerLatencyMs(trackerUrl: String): Int? = null
+
+    /** Default local media preset path (e.g., `/storage/emulated/0/Download/movies trf`), or null. */
+    val defaultMoviesTrfPath: String? get() = null
+
+    /** Whether direct all-files access (`MANAGE_EXTERNAL_STORAGE`) is available and granted. */
+    fun hasAllFilesAccess(): Boolean = false
+
+    /** Opens Android's All Files Access settings screen for this app. */
+    fun openAllFilesAccessSettings(): String? = null
+
+    /** Opens Android's system settings to configure default handlers for `magnet:` and `.torrent`. */
+    fun openDefaultAppsSettings(): String? = null
+
+    /** Launches the SAF folder picker and returns a persisted tree URI string, or null if cancelled. */
+    suspend fun pickLocalFolder(): String? = null
+
+    /** Recursively scans a local path or SAF `content://` tree URI read-only for video files. */
+    suspend fun scanLocalFolder(root: String): List<ScannedVideo> = emptyList()
+
+    /** Matches a parsed movie or series title via Cinemeta (no API key). */
+    suspend fun matchCinemeta(query: String, isSeries: Boolean, year: Int?): CinemetaMatch? = null
+
+    /** Fetches "More Like This" titles (checks installed AIO Metadata first, falls back to Cinemeta). */
+    suspend fun fetchSimilarTitles(
+        metaId: String,
+        kind: String,
+        genres: List<String>,
+        year: Int?,
+        addonUrls: List<String>,
+    ): List<SimilarItem> = emptyList()
 }
+
+/** A plain video file discovered during read-only local library scanning. */
+data class ScannedVideo(
+    val uri: String,
+    val name: String,
+    val relativePath: String,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    val root: String,
+)
+
+/** Minimal metadata match returned from Cinemeta for pre-downloaded local files. */
+data class CinemetaMatch(
+    val id: String,
+    val kind: String,
+    val name: String,
+    val year: Int?,
+    val poster: String?,
+    val description: String?,
+)
+
+/** A recommendation card shown in the "More Like This" section of a title detail page. */
+data class SimilarItem(
+    val id: String,
+    val kind: String,
+    val name: String,
+    val poster: String?,
+    val year: String?,
+    val rating: String?,
+)
 
 /** Plain, non-secret preferences (Android SharedPreferences, iOS NSUserDefaults). */
 interface KeyValueStore {

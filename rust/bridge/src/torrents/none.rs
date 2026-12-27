@@ -31,6 +31,10 @@ impl Torrents {
         None
     }
     pub async fn discard(self: &Arc<Self>, _: &str) {}
+    pub fn refresh_limits(self: &Arc<Self>) {}
+    pub fn inspect_and_cache_torrent(&self, _: &[u8]) -> CoreResult<TorrentMeta> {
+        Err(CoreError::unsupported("Torrents do not work on this device"))
+    }
 }
 
 pub(crate) fn hash_of(info_hash: &str) -> Option<String> {

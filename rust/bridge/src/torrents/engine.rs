@@ -22,8 +22,7 @@ use crate::offline::paths;
 
 /// The ids of this engine's items start here: they tell which engine an item belongs to.
 pub(crate) const FIRST_ID: ItemId = 1 << 40;
-/// Files at once. One that waits for people does not count.
-const PARALLEL: usize = 3;
+/// Default fallback parallel count (overridden by live `TorrentOptions.max_parallel`).
 const LOOK: Duration = Duration::from_millis(500);
 
 const LOOKING: &str = "Looking for people who share this";
@@ -170,7 +169,8 @@ impl TorrentEngine {
             return;
         }
         let running = items.iter().filter(|i| i.status == Status::Running).count();
-        for i in items.iter_mut().filter(|i| i.status == Status::Queued).take(PARALLEL.saturating_sub(running)) {
+        let parallel = self.torrents.max_parallel();
+        for i in items.iter_mut().filter(|i| i.status == Status::Queued).take(parallel.saturating_sub(running)) {
             i.turn(Status::Running);
             i.progress.set_phase(Phase::Connecting);
             i.progress.set_resolving(true);
@@ -296,8 +296,15 @@ impl TorrentEngine {
         tokio::task::spawn_blocking(move || store.sync(file)).await.map_err(|_| "Saving the video failed")?.map_err(failed)?;
         // (No `await` between these two.)
         let name = staged_name(&ready.files[file]);
-        ready.store.move_out(file, &job.out_dir.join(&name)).map_err(failed)?;
-        let _ = ready.handle.forget_files(&HashSet::from([file]));
+        if self.torrents.seed_after_finish() {
+            let store = ready.store.clone();
+            let dest = job.out_dir.join(&name);
+            tokio::task::spawn_blocking(move || store.copy_out(file, &dest)).await.map_err(|_| "Saving the video failed")?.map_err(failed)?;
+            self.torrents.folders.mark_watched(&hash);
+        } else {
+            ready.store.move_out(file, &job.out_dir.join(&name)).map_err(failed)?;
+            let _ = ready.handle.forget_files(&HashSet::from([file]));
+        }
         drop(chosen);
         Ok(name)
     }

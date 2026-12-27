@@ -211,7 +211,7 @@ impl Item {
 }
 
 pub struct Manager {
-    settings: Settings,
+    settings: Mutex<Settings>,
     ctx: Arc<Ctx>,
     items: Mutex<Vec<Item>>,
     wake: Arc<Notify>,
@@ -241,7 +241,7 @@ impl Manager {
             plain,
         });
         Arc::new(Manager {
-            settings,
+            settings: Mutex::new(settings),
             ctx,
             items: Mutex::new(Vec::new()),
             wake,
@@ -259,7 +259,12 @@ impl Manager {
     }
 
     pub fn mode(&self) -> Mode {
-        self.settings.mode
+        lock(&self.settings).mode
+    }
+
+    pub fn set_settings(&self, settings: Settings) {
+        *lock(&self.settings) = settings;
+        self.wake.notify_one();
     }
 
 
@@ -710,7 +715,8 @@ impl Manager {
         }
         let mut active: Vec<usize> = (0..items.len()).filter(|&i| items[i].status == Status::Running).collect();
         active.sort_by_key(|&i| items[i].started_seq);
-        let (targets, mut new_files, initial) = match self.settings.mode {
+        let mode = lock(&self.settings).mode;
+        let (targets, mut new_files, initial) = match mode {
             Mode::Fixed { parallel, connections } => {
                 (vec![connections; active.len()], parallel.saturating_sub(active.len()), connections)
             }
@@ -913,7 +919,8 @@ impl Manager {
                     let early = it.fp.early();
                     let hopeless = msg == BLOCKED || (early && msg == NO_ANSWER);
                     let wait_for_server = busy && host_still_busy && !early;
-                    let retries = if early { self.settings.retries.min(1) } else { self.settings.retries };
+                    let max_retries = lock(&self.settings).retries;
+                    let retries = if early { max_retries.min(1) } else { max_retries };
                     let delay = if wait_for_server {
                         // The server is busy with our other downloads: wait for a free slot.
                         // This doesn't count as a failed attempt.

@@ -17,34 +17,61 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Settings > Smart download: what the download button of an episode or a movie may pick. */
+/** Settings > Smart & Season Downloads. Tuned for 1080p torrent-first free setup by default. */
 data class SmartPrefs(
-    /** The largest file for one episode and for a movie, in GB; 0: any size. */
-    val episodeGb: Int = 2,
-    val movieGb: Int = 3,
+    val episodeGb: Int = 5,
+    val movieGb: Int = 12,
     /** 720, 1080 or 2160. */
-    val maxHeight: Int = 2160,
+    val maxHeight: Int = 1080,
     /** The language of the subtitles saved with every download ("en"); empty: none are saved. */
     val subtitles: String = "en",
+    /** Prefer Torrents (P2P) over HTTP direct links. */
+    val preferTorrents: Boolean = true,
+    /** Allow HTTP fallback when no suitable torrent is available. */
+    val allowHttpFallback: Boolean = true,
+    /** Prefer season packs when downloading an entire season. */
+    val preferSeasonPack: Boolean = true,
+    /** Skip already-watched episodes when tapping "Download Season X". */
+    val skipWatchedInSeason: Boolean = true,
+    /** Minimum seeders required for full uploader priority ranking. */
+    val minPreferredSeeders: Int = 15,
+    /** Editable uploader preference order (EZTVx pinned #1 by default). */
+    val uploaderOrder: List<String> = DEFAULT_UPLOADER_ORDER,
 ) {
-    /** What to look for, for one video. [runtime]: as the title's details have it ("45 min"). */
-    fun wishFor(video: MetaSnapshot, runtime: String?, deviceLanguage: String = Locale.current.language): SmartWish {
+    fun wishFor(
+        video: MetaSnapshot,
+        runtime: String?,
+        deviceLanguage: String = Locale.current.language,
+        preferredUploader: String? = null,
+        preferPack: Boolean = false,
+        targetSeason: Int? = null,
+    ): SmartWish {
         val movie = video.season == null && video.episode == null
         val gb = if (movie) movieGb else episodeGb
         return SmartWish(
-            title = video.name, movie = movie,
+            title = video.name,
+            movie = movie,
             limitBytes = if (gb > 0) gb * GB else null,
-            maxHeight = maxHeight, minutes = runtimeMinutes(runtime),
-            languages = setOf("en", deviceLanguage.lowercase()), subtitles = subtitles.isNotEmpty(),
+            maxHeight = maxHeight,
+            minutes = runtimeMinutes(runtime),
+            languages = setOf("en", deviceLanguage.lowercase()),
+            subtitles = subtitles.isNotEmpty(),
+            preferTorrents = preferTorrents,
+            allowHttpFallback = allowHttpFallback,
+            minPreferredSeeders = minPreferredSeeders,
+            uploaderOrder = uploaderOrder,
+            preferredUploader = preferredUploader,
+            preferSeasonPack = preferPack,
+            targetSeason = targetSeason,
         )
     }
 
     companion object {
         val EPISODE_CHOICES = listOf(1, 2, 3, 5, 10, 0)
-        val MOVIE_CHOICES = listOf(2, 3, 5, 10, 20, 0)
+        val MOVIE_CHOICES = listOf(2, 3, 5, 10, 12, 20, 0)
         val HEIGHT_CHOICES = listOf(720, 1080, 2160)
+        val SEEDER_CHOICES = listOf(5, 10, 15, 25, 50)
 
-        /** The languages the core knows by every name addons give them (`offline/subs.rs`). */
         val SUBTITLE_CHOICES = listOf(
             "" to "Off", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian",
             "pt" to "Portuguese", "pl" to "Polish", "nl" to "Dutch", "he" to "Hebrew", "ar" to "Arabic", "ru" to "Russian", "tr" to "Turkish",
@@ -52,16 +79,28 @@ data class SmartPrefs(
     }
 }
 
-/** Keeps [SmartPrefs] in the app's preferences. A value that is not one of the choices counts as not set. */
 class SmartPrefsStore(private val store: KeyValueStore) {
     fun load(): SmartPrefs {
         val usual = SmartPrefs()
         fun number(key: String, choices: List<Int>, default: Int) = store.getString(key)?.toIntOrNull()?.takeIf { it in choices } ?: default
+        val savedOrder = store.getString(KEY_UPLOADERS)
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.distinct()
+            ?.takeIf { it.isNotEmpty() }
+            ?: usual.uploaderOrder
         return SmartPrefs(
             episodeGb = number(KEY_EPISODE, SmartPrefs.EPISODE_CHOICES, usual.episodeGb),
             movieGb = number(KEY_MOVIE, SmartPrefs.MOVIE_CHOICES, usual.movieGb),
             maxHeight = number(KEY_HEIGHT, SmartPrefs.HEIGHT_CHOICES, usual.maxHeight),
             subtitles = store.getString(KEY_SUBTITLES)?.takeIf { saved -> SmartPrefs.SUBTITLE_CHOICES.any { it.first == saved } } ?: usual.subtitles,
+            preferTorrents = store.getBoolean(KEY_PREFER_TORRENTS, usual.preferTorrents),
+            allowHttpFallback = store.getBoolean(KEY_HTTP_FALLBACK, usual.allowHttpFallback),
+            preferSeasonPack = store.getBoolean(KEY_SEASON_PACK, usual.preferSeasonPack),
+            skipWatchedInSeason = store.getBoolean(KEY_SKIP_WATCHED, usual.skipWatchedInSeason),
+            minPreferredSeeders = number(KEY_MIN_SEEDERS, SmartPrefs.SEEDER_CHOICES, usual.minPreferredSeeders),
+            uploaderOrder = savedOrder,
         )
     }
 
@@ -70,6 +109,12 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         store.putString(KEY_MOVIE, prefs.movieGb.toString())
         store.putString(KEY_HEIGHT, prefs.maxHeight.toString())
         store.putString(KEY_SUBTITLES, prefs.subtitles)
+        store.putBoolean(KEY_PREFER_TORRENTS, prefs.preferTorrents)
+        store.putBoolean(KEY_HTTP_FALLBACK, prefs.allowHttpFallback)
+        store.putBoolean(KEY_SEASON_PACK, prefs.preferSeasonPack)
+        store.putBoolean(KEY_SKIP_WATCHED, prefs.skipWatchedInSeason)
+        store.putString(KEY_MIN_SEEDERS, prefs.minPreferredSeeders.toString())
+        store.putString(KEY_UPLOADERS, prefs.uploaderOrder.joinToString(","))
     }
 
     private companion object {
@@ -77,14 +122,15 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         const val KEY_MOVIE = "smart_movie_gb"
         const val KEY_HEIGHT = "smart_max_height"
         const val KEY_SUBTITLES = "smart_subtitles"
+        const val KEY_PREFER_TORRENTS = "smart_prefer_torrents"
+        const val KEY_HTTP_FALLBACK = "smart_http_fallback"
+        const val KEY_SEASON_PACK = "smart_season_pack"
+        const val KEY_SKIP_WATCHED = "smart_skip_watched"
+        const val KEY_MIN_SEEDERS = "smart_min_seeders"
+        const val KEY_UPLOADERS = "smart_uploader_order"
     }
 }
 
-/**
- * Every stream the addons have for [video]. Waits until all have answered, but no longer than
- * [GRACE_MS] after the first stream that is [acceptable]: one slow addon does not hold up a
- * download that is found. Nor does it wait any longer once there are [enough].
- */
 internal suspend fun gatherStreams(
     core: StreamCore, video: MetaSnapshot, enough: (List<StreamItem>) -> Boolean = { false }, acceptable: (StreamItem) -> Boolean,
 ): List<StreamItem> {
@@ -122,17 +168,11 @@ internal suspend fun gatherStreams(
             listening.cancel()
         }
     } finally {
-        // Also when this was cancelled: the addons need not go on.
         if (!finished) CoroutineScope(ioDispatcher).launch { runCatching { core.cancelStreams(id) } }
     }
     return found
 }
 
-/** As addons count: a file they call "1.9 GB" is under 2. */
 internal const val GB = 1L shl 30
-
-/** How long the other addons may still take once an acceptable stream is there. */
 private const val GRACE_MS = 6_000L
-
-/** The core gives each addon less than this; it only guards against an event that got lost. */
 private const val LIMIT_MS = 60_000L

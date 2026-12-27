@@ -595,8 +595,19 @@ fun DetailScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val streamsState by streams.state.collectAsStateWithLifecycle()
     val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
+    val localLibrary by app.localLibrary.collectAsStateWithLifecycle()
+    val seasonBusy by app.seasonBusy.collectAsStateWithLifecycle()
     val picking by app.picking.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
+    var similar by remember(id) { mutableStateOf<List<dev.streamdl.app.platform.SimilarItem>>(emptyList()) }
+    LaunchedEffect(state.meta?.id, kind) {
+        val m = state.meta ?: return@LaunchedEffect
+        if (state.channel) return@LaunchedEffect
+        val addonUrls = runCatching { withContext(ioDispatcher) { CoreProvider.await().addons().map { it.transportUrl } } }.getOrDefault(emptyList())
+        similar = runCatching {
+            Platform.current.fetchSimilarTitles(m.id, m.kind, m.genres, m.year ?: m.releaseInfo?.take(4)?.toIntOrNull(), addonUrls)
+        }.getOrDefault(emptyList())
+    }
 
     // The details could not be loaded (no connection): when the connection is back they are
     // asked for again, without a tap on "Try again". The core hears of the connection on a path
@@ -685,7 +696,16 @@ fun DetailScreen(
             // What the big button plays: the movie, or the episode in progress (else the first one).
             val primaryEpisode = state.primaryEpisode
             val primaryId = state.primaryVideoId
-            val primaryOffline = primaryId?.let { offlineFiles[offlineKey(meta.id, it)] }
+            val primaryOffline = primaryId?.let { vid ->
+                offlineFiles[offlineKey(meta.id, vid)] ?: localLibrary.findMatch(
+                    metaId = meta.id,
+                    title = meta.name,
+                    isSeries = isSeries,
+                    season = primaryEpisode?.season,
+                    episode = primaryEpisode?.episode,
+                    year = meta.year ?: meta.releaseInfo?.take(4)?.toIntOrNull(),
+                )?.let { OfflineFile("local:${it.uri}", it.uri) }
+            }
             val primaryQueued = primaryId?.let(queueByVideo::get)
             val canPlay = ready && (!isSeries || primaryEpisode != null)
             val starting = primaryId != null && streamsState.directVideoId == primaryId
@@ -882,20 +902,52 @@ fun DetailScreen(
                 if (!ready && kind == "series") item(key = "blank", contentType = "blank") { BlankEpisodes(Modifier.pulse(light)) }
                 if (state.seasons.size > 1 || (state.seasons.size == 1 && state.episodes.isNotEmpty())) {
                     item(key = "seasons", contentType = "seasons") {
-                        LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                            items(state.seasons, key = { it }) { season ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LazyRow(
+                                contentPadding = PaddingValues(start = PageSide, end = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                items(state.seasons, key = { it }) { season ->
+                                    FilterChip(
+                                        selected = season == state.season,
+                                        onClick = { vm.selectSeason(season) },
+                                        label = { Text(if (season == 0) "Specials" else "Season $season") },
+                                        colors = amberChip(),
+                                    )
+                                }
+                            }
+                            val curSeason = state.season
+                            if (!fromDevice && curSeason != null && state.episodes.isNotEmpty()) {
+                                val busy = "${meta.id}|S$curSeason" in seasonBusy
                                 FilterChip(
-                                    selected = season == state.season,
-                                    onClick = { vm.selectSeason(season) },
-                                    label = { Text(if (season == 0) "Specials" else "Season $season") },
-                                    colors = amberChip(),
+                                    selected = false,
+                                    enabled = !busy,
+                                    onClick = { app.downloadSeason(meta, curSeason, state.episodes, notOut) },
+                                    label = {
+                                        Text(
+                                            if (busy) "Queuing…" else "↓ S${curSeason.toString().padStart(2, '0')}",
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    modifier = Modifier.padding(end = PageSide),
                                 )
                             }
                         }
                     }
                 }
                 items(state.episodes, key = { it.id }, contentType = { "episode" }) { video ->
-                    val file = offlineFiles[offlineKey(meta.id, video.id)]
+                    val file = offlineFiles[offlineKey(meta.id, video.id)] ?: localLibrary.findMatch(
+                        metaId = meta.id,
+                        title = meta.name,
+                        isSeries = true,
+                        season = video.season,
+                        episode = video.episode,
+                        year = meta.year ?: meta.releaseInfo?.take(4)?.toIntOrNull(),
+                    )?.let { OfflineFile("local:${it.uri}", it.uri) }
                     EpisodeRow(
                         video = video,
                         now = now,
@@ -908,6 +960,11 @@ fun DetailScreen(
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
                     )
+                }
+                if (similar.isNotEmpty()) {
+                    item(key = "more_like_this", contentType = "mlt") {
+                        MoreLikeThisSection(items = similar, onOpen = onOtherTitle)
+                    }
                 }
             }
             // The page does not run into the clock when it is scrolled.

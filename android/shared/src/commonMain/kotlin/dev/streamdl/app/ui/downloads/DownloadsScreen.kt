@@ -53,6 +53,9 @@ import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
 import dev.streamdl.app.player.PlayerLauncher
 import dev.streamdl.app.ui.AppViewModel
+import dev.streamdl.app.ui.addons.AppLinks
+import androidx.compose.material3.OutlinedTextField
+import dev.streamdl.app.ui.icons.Add
 import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.Artwork
 import dev.streamdl.app.ui.common.EpisodeArtwork
@@ -121,10 +124,13 @@ fun DownloadsScreen(
 ) {
     val downloads by app.downloads.collectAsStateWithLifecycle()
     val offline by app.offline.collectAsStateWithLifecycle()
+    val localLib by app.localLibrary.collectAsStateWithLifecycle()
     val storage by app.storage.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
+    var showMagnetDialog by remember { mutableStateOf(false) }
+    var magnetInput by remember { mutableStateOf("") }
 
     val library = offline
     val shows = library?.shows.orEmpty()
@@ -161,6 +167,10 @@ fun DownloadsScreen(
     }
     else Column(Modifier.fillMaxSize()) {
         ScreenHeader("Downloads") {
+            IconButton(onClick = { showMagnetDialog = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add magnet", tint = shade(Palette.Amber)) }
+            if (localLib.prefs.folders.isNotEmpty()) {
+                IconButton(onClick = { app.scanLocalLibrary() }) { Icon(Icons.Rounded.Refresh, contentDescription = "Rescan local library", tint = shade(Palette.TextDim)) }
+            }
             if (hasOffline && !editing && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = shade(Palette.TextDim)) }
             if (hasOffline) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
         }
@@ -229,7 +239,61 @@ fun DownloadsScreen(
                     )
                 }
             }
-            if (!hasOffline && downloads.isEmpty()) {
+            if (localLib.totalFiles > 0) {
+                item(key = "local_hdr", contentType = "label") {
+                    SectionLabel("Local Library (${localLib.totalFiles})") {
+                        TextButton(onClick = { app.scanLocalLibrary() }) { Text(if (localLib.scanning) "Scanning…" else "Rescan") }
+                    }
+                }
+                items(localLib.shows, key = { "locshow:${it.key}" }, contentType = { "title" }) { show ->
+                    TitleRow(
+                        poster = show.poster,
+                        name = show.name,
+                        line = "${show.episodes.size} ${if (show.episodes.size == 1) "file" else "files"}  ·  ${formatBytes(show.totalBytes)}",
+                        editing = false,
+                        progress = null,
+                        onClick = {
+                            if (show.metaId != null) onOpenTitle("series", show.metaId)
+                            else {
+                                val first = show.episodes.first()
+                                PlayerLauncher.play(PlayRequest(url = first.uri, title = show.name, subtitle = first.fileName, kind = "series", metaId = show.key, videoId = first.videoId, poster = show.poster))
+                            }
+                        },
+                        onDelete = {},
+                        chevron = show.metaId != null,
+                    )
+                }
+                items(localLib.movies, key = { "locmov:${it.uri}" }, contentType = { "title" }) { movie ->
+                    TitleRow(
+                        poster = movie.poster,
+                        name = movie.displayTitle,
+                        line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), "Local").joinToString("  ·  "),
+                        editing = false,
+                        progress = null,
+                        onClick = {
+                            PlayerLauncher.play(
+                                PlayRequest(
+                                    url = movie.uri,
+                                    title = movie.displayTitle,
+                                    subtitle = movie.year?.toString(),
+                                    kind = "movie",
+                                    metaId = movie.metaId ?: movie.uri,
+                                    videoId = movie.videoId,
+                                    poster = movie.poster,
+                                ),
+                            )
+                        },
+                        menu = rememberRowMenu(
+                            listOfNotNull(
+                                movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } },
+                            ),
+                        ),
+                        onDelete = {},
+                        chevron = false,
+                    )
+                }
+            }
+            if (!hasOffline && downloads.isEmpty() && localLib.totalFiles == 0) {
                 item(key = "empty") {
                     MessageBox(
                         Icons.Rounded.Download, "No downloads yet",
@@ -239,6 +303,36 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+    if (showMagnetDialog) {
+        AlertDialog(
+            onDismissRequest = { showMagnetDialog = false },
+            containerColor = Palette.Slate,
+            title = { Text("Add Magnet Link") },
+            text = {
+                OutlinedTextField(
+                    value = magnetInput,
+                    onValueChange = { magnetInput = it },
+                    placeholder = { Text("magnet:?xt=urn:btih:...") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            dismissButton = { TextButton(onClick = { showMagnetDialog = false }) { Text("Cancel", color = shade(Palette.TextDim)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    val trimmed = magnetInput.trim()
+                    if (trimmed.startsWith("magnet:", ignoreCase = true)) {
+                        AppLinks.openMagnet(trimmed)
+                        magnetInput = ""
+                        showMagnetDialog = false
+                    } else {
+                        app.say("Paste a valid magnet: link")
+                    }
+                }) { Text("Open") }
+            },
+        )
     }
     ConfirmDelete(pending) { pending = null }
     folder?.let { MoveQuestion(app, it, storage) }

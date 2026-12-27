@@ -31,13 +31,20 @@ const TICK: Duration = Duration::from_millis(250);
 const EMIT_EVERY: Duration = Duration::from_millis(500);
 /// The speed is the average over this long.
 const SPEED_WINDOW: Duration = Duration::from_secs(3);
-/// Files at once, connections per file. Fixed, not fastdl's automatic tuning (which goes up to
-/// 64 files and 128 connections, sized for a desktop): servers ask for few connections per file,
-/// and a phone should not open dozens.
-const PARALLEL: usize = 3;
-const CONNECTIONS: usize = 4;
 /// Times fastdl tries a failing link again (with growing pauses) before it gives up.
 const RETRIES: u32 = 5;
+
+pub(super) fn fastdl_settings(opts: &DownloadEngineOptions) -> Settings {
+    let mode = if opts.auto_tune {
+        Mode::Auto
+    } else {
+        Mode::Fixed {
+            parallel: opts.parallel_files.clamp(1, 16) as usize,
+            connections: opts.connections_per_file.clamp(1, 32) as usize,
+        }
+    };
+    Settings { mode, retries: RETRIES }
+}
 const POSTER_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) const TORRENTS_OFF: &str = "Torrents are off. Turn them on in Settings";
@@ -438,14 +445,15 @@ impl Downloads {
         // fastdl's activity log names the links (signed, some carry a key): read and dropped.
         let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let torrents = Torrents::new(ctx.clone(), torrent_rules);
-        let (manager, external): (Arc<dyn Engine>, _) = if ctx.config.external_transfers {
+        let (manager, external, links): (Arc<dyn Engine>, _, _) = if ctx.config.external_transfers {
             let e = ExternalEngine::new(ctx.clone())?;
-            (e.clone() as Arc<dyn Engine>, Some(e))
+            (e.clone() as Arc<dyn Engine>, Some(e), None)
         } else {
-            let m = Manager::new(Settings { mode: Mode::Fixed { parallel: PARALLEL, connections: CONNECTIONS }, retries: RETRIES }, client, log_tx);
+            let m = Manager::new(fastdl_settings(&ctx.download_engine_options()), client, log_tx);
+            let links = Some(m.clone());
             #[cfg(not(target_os = "ios"))]
             let m = Router::new(m, torrents::TorrentEngine::new(torrents.clone()));
-            (m as Arc<dyn Engine>, None)
+            (m as Arc<dyn Engine>, None, links)
         };
         let rows = offline.db().queue()?;
         let me = Arc::new_cyclic(|weak| Downloads {
@@ -455,6 +463,7 @@ impl Downloads {
             refetch,
             manager,
             external,
+            links,
             torrents,
             state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
             wake: tokio::sync::Notify::new(),

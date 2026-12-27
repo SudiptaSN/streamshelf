@@ -326,6 +326,11 @@ public interface BridgeInterface {
     suspend fun `hello`(`name`: kotlin.String): kotlin.String
     
     /**
+     * Parses a `.torrent` file offline, caches its metadata for immediate start, and returns its contents.
+     */
+    fun `inspectAndCacheTorrent`(`data`: kotlin.ByteArray): TorrentMeta
+    
+    /**
      * Installs the addon at `url` (a `.../manifest.json` URL or a `stremio://` link).
      * Errors: `InvalidInput` (not an addon / already installed), `Network`.
      */
@@ -530,6 +535,11 @@ public interface BridgeInterface {
      * account. Emits LibraryChanged if there were any. No network.
      */
     fun `seenNewEpisodes`(`metaId`: kotlin.String)
+    
+    /**
+     * Updates HTTP download engine tuning (speed profile) live.
+     */
+    fun `setDownloadEngineOptions`(`options`: DownloadEngineOptions)
     
     /**
      * Finished downloads go to `dir` from now on (as `BridgeConfig.library_dir`, which the app
@@ -947,6 +957,11 @@ data class BridgeConfig (
     var `torrents`: TorrentOptions? = null 
     , 
     /**
+     * What Settings say about HTTP downloads (parallel files, connections per file, auto-tuning).
+     */
+    var `downloadEngine`: DownloadEngineOptions? = null 
+    , 
+    /**
      * The network is a metered one (mobile data) when the bridge is created. `set_metered`
      * updates it later.
      */
@@ -1184,6 +1199,34 @@ data class DownloadBadge (
      * finishes). None only for a download an older version finished.
      */
     var `streamKey`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * HTTP download engine tuning (fastdl). Defaults to Ultra Fast adaptive mode.
+ */
+data class DownloadEngineOptions (
+    /**
+     * Parallel files when fixed mode is used, or soft target for UI profiles.
+     */
+    var `parallelFiles`: kotlin.Int = 6 
+    , 
+    /**
+     * Connections per file when fixed mode is used.
+     */
+    var `connectionsPerFile`: kotlin.Int = 16 
+    , 
+    /**
+     * True: fastdl auto-tunes connections across files (recommended for Ultra Fast).
+     */
+    var `autoTune`: kotlin.Boolean = true 
     
 ){
     
@@ -2005,6 +2048,50 @@ data class TitleState (
 }
 
 /**
+ * One file inside a `.torrent` file (`Bridge.inspect_and_cache_torrent`).
+ */
+data class TorrentFileEntry (
+    var `index`: kotlin.Int
+    , 
+    var `path`: kotlin.String
+    , 
+    var `sizeBytes`: kotlin.Long
+    , 
+    var `isVideo`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * Metadata parsed from a `.torrent` file (`Bridge.inspect_and_cache_torrent`).
+ */
+data class TorrentMeta (
+    var `infoHash`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `totalBytes`: kotlin.Long
+    , 
+    var `trackers`: List<kotlin.String>
+    , 
+    var `files`: List<TorrentFileEntry>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
  * How the app gets the streams that are plain torrents (`StreamSource::Torrent`). Android only.
  */
 data class TorrentOptions (
@@ -2023,6 +2110,51 @@ data class TorrentOptions (
      * Downloads also run on mobile data. False: they wait for Wi-Fi.
      */
     var `mobileData`: kotlin.Boolean
+    , 
+    /**
+     * Maximum peers connected per torrent (Ultra Fast maxed default: 250).
+     */
+    var `peerLimit`: kotlin.Int = 250 
+    , 
+    /**
+     * Maximum torrent files downloading in parallel (Ultra Fast maxed default: 6).
+     */
+    var `maxParallel`: kotlin.Int = 6 
+    , 
+    /**
+     * Peer connect timeout in seconds (Ultra Fast default: 3).
+     */
+    var `connectTimeoutSecs`: kotlin.Int = 3 
+    , 
+    /**
+     * Global upload speed cap in KB/s. 0 = unlimited (maxes BitTorrent reciprocity).
+     */
+    var `uploadLimitKbps`: kotlin.Int = 0 
+    , 
+    /**
+     * Global download speed cap in KB/s. 0 = unlimited.
+     */
+    var `downloadLimitKbps`: kotlin.Int = 0 
+    , 
+    /**
+     * Enable DHT peer discovery.
+     */
+    var `dhtEnabled`: kotlin.Boolean = true 
+    , 
+    /**
+     * Keep torrent data in cache after download finishes to continue seeding while the app runs.
+     */
+    var `seedAfterFinish`: kotlin.Boolean = false 
+    , 
+    /**
+     * Maximum trackers announced per torrent (from magnet + auto-synced/custom trackers).
+     */
+    var `maxTrackers`: kotlin.Int = 100 
+    , 
+    /**
+     * Extra trackers merged into every torrent (Motrix-style auto-synced + custom user trackers).
+     */
+    var `extraTrackers`: List<kotlin.String> = listOf() 
     
 ){
     

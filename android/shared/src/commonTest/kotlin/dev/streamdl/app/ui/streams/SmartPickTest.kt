@@ -75,7 +75,7 @@ class SmartPickTest {
         // Not one in a language nobody asked for, nor a torrent in the place of a link.
         val dub = link("d", 1080, "ITA")
         val torrent = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL", "3 GB").copy(source = StreamSource.Torrent("a".repeat(40), null, emptyList()))
-        assertEquals(listOf(best), pickStreams(listOf(best, dub, torrent.copy(name = "x\n720p")), wish))
+        assertEquals(listOf(best), pickStreams(listOf(best, dub, torrent.copy(name = "x\n720p")), wish.copy(preferTorrents = false)))
         assertTrue(pickStreams(emptyList(), wish).isEmpty())
     }
 
@@ -231,7 +231,7 @@ class SmartPickTest {
         prefs.save(mine)
         assertEquals(mine, prefs.load())
         store.values["smart_episode_gb"] = "77"
-        assertEquals(2, prefs.load().episodeGb)
+        assertEquals(5, prefs.load().episodeGb)
 
         val episode = MetaSnapshot("tt1", "series", "Some Show", null, null, null, null, "tt1:1:2", 1, 2, null, null, null)
         assertNull(mine.wishFor(episode, "45 min", "PL").limitBytes)
@@ -239,5 +239,46 @@ class SmartPickTest {
         assertEquals(10L shl 30, movie.limitBytes)
         assertTrue(movie.movie && !movie.subtitles)
         assertEquals(setOf("en", "pl"), movie.languages)
+    }
+
+    @Test
+    fun velodlUploaderPriorityAndSeasonPack() {
+        val hash = "0123456789abcdef0123456789abcdef01234567"
+        fun torrent(name: String, desc: String, file: String) =
+            stream(name, desc, filename = file).copy(source = StreamSource.Torrent(hash, 0, emptyList()))
+
+        val eztv = torrent("1080p", "Some.Show.S01E02.1080p.WEB.x264-EZTVx\n👤 60 💾 1.5 GB", "Some.Show.S01E02.1080p.WEB.x264-EZTVx.mkv")
+        val qxr = torrent("1080p", "Some.Show.S01E02.1080p.BluRay.x265-QxR\n👤 60 💾 1.5 GB", "Some.Show.S01E02.1080p.BluRay.x265-QxR.mkv")
+        val yts = torrent("1080p", "Some.Show.S01E02.1080p.BluRay.x264-YTS\n👤 60 💾 1.5 GB", "Some.Show.S01E02.1080p.BluRay.x264-YTS.mkv")
+        val pack = torrent("1080p", "Some.Show.S01.1080p.WEB-DL.Complete.Season-QxR\n👤 40 💾 14 GB", "Some.Show.S01E02.1080p.WEB-DL.mkv")
+        val http = examplio("1080p", "Some.Show.S01E02.1080p.WEB-DL", "1.5 GB")
+
+        assertEquals("EZTVx", uploaderOf(eztv))
+        assertEquals("QxR", uploaderOf(qxr))
+        assertEquals("YTS", uploaderOf(yts))
+        assertTrue(isSeasonPack(pack, 1))
+        assertFalse(isSeasonPack(eztv, 1))
+
+        val w = SmartWish("Some Show", movie = false, limitBytes = 5 * gb, maxHeight = 1080, minutes = 45)
+        // EZTVx wins over QxR and YTS at equal seeders, and torrents beat HTTP.
+        assertEquals(eztv, pickStream(listOf(http, yts, qxr, eztv), w))
+        // Season pack is accepted even when total pack size exceeds single-episode limit.
+        assertEquals(pack, pickStream(listOf(yts, pack), w.copy(preferSeasonPack = true, targetSeason = 1)))
+
+        val parsedEp = dev.streamdl.app.local.LocalMediaParser.parse("Friends.S06E01.1080p.BluRay.x265-QxR.mkv")
+        assertEquals("Friends", parsedEp.title)
+        assertTrue(parsedEp.isSeries)
+        assertEquals(6, parsedEp.season)
+        assertEquals(1, parsedEp.episode)
+
+        val parsedMovie = dev.streamdl.app.local.LocalMediaParser.parse("Dune.Part.Two.2024.1080p.WEB-DL.mkv")
+        assertEquals("Dune Part Two", parsedMovie.title)
+        assertFalse(parsedMovie.isSeries)
+        assertEquals(2024, parsedMovie.year)
+
+        val trackers = dev.streamdl.app.torrents.TrackerSync.parseTrackerText(
+            "udp://tracker.opentrackr.org:1337/announce\n\nhttps://tracker.gbitt.info:443/announce\nhttp://localhost/announce\ninvalid",
+        )
+        assertEquals(2, trackers.size)
     }
 }

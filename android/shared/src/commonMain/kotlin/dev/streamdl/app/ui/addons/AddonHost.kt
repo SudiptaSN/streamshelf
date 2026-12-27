@@ -17,6 +17,7 @@ import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.torrents.AddTorrentSheet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.withContext
@@ -48,6 +49,7 @@ fun AddonHost(app: AppViewModel, addons: AddonsViewModel, open: (String) -> Unit
     }
 
     AddonSheet(app, addons)
+    AddTorrentSheet(app)
     RemoveAddonDialog(app, addons)
 }
 

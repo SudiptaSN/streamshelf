@@ -696,6 +696,17 @@ impl Bridge {
         self.downloads.torrent_options_changed();
     }
 
+    /// Updates HTTP download engine tuning (speed profile) live.
+    pub fn set_download_engine_options(&self, options: DownloadEngineOptions) {
+        self.ctx.set_download_engine_options(options);
+        self.downloads.download_engine_options_changed();
+    }
+
+    /// Parses a `.torrent` file offline, caches its metadata for immediate start, and returns its contents.
+    pub fn inspect_and_cache_torrent(&self, data: Vec<u8>) -> Result<TorrentMeta, CoreError> {
+        self.downloads.inspect_and_cache_torrent(&data)
+    }
+
     /// Connectivity from Android's ConnectivityManager. Offline: network calls fail fast and
     /// downloads wait; back online: they continue.
     pub fn set_online(&self, online: bool) {

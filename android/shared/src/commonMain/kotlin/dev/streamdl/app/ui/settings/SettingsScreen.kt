@@ -1,45 +1,62 @@
 package dev.streamdl.app.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.platform.Platform
-import dev.streamdl.app.platform.Sample
 import dev.streamdl.app.player.PlayerPrefs
+import dev.streamdl.app.torrents.SpeedProfile
+import dev.streamdl.app.torrents.TorrentPrefs
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.account.AccountSheet
 import dev.streamdl.app.ui.account.Avatar
 import dev.streamdl.app.ui.addons.AddonsViewModel
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.common.AlertDialog
+import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.Tag
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.onTv
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.downloads.FolderSettings
 import dev.streamdl.app.ui.downloads.MoveQuestion
+import dev.streamdl.app.ui.icons.DeleteOutline
+import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.streams.SmartPrefs
 import dev.streamdl.app.ui.theme.Palette
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> Unit) {
@@ -47,8 +64,15 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     val storage by app.storage.collectAsStateWithLifecycle()
     val isFake by app.isFake.collectAsStateWithLifecycle()
     val smart by app.smartPrefs.collectAsStateWithLifecycle()
+    val torrentPrefs by app.torrentPrefs.collectAsStateWithLifecycle()
+    val localLib by app.localLibrary.collectAsStateWithLifecycle()
     val installed by addons.installed.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
     var account by remember { mutableStateOf(false) }
+    var showTrackers by remember { mutableStateOf(false) }
+    var showCustomTrackers by remember { mutableStateOf(false) }
+    var showUploaders by remember { mutableStateOf(false) }
 
     if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
     else Column(Modifier.fillMaxSize()) {
@@ -67,8 +91,142 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     PageRow("Addons", value = installed.size.takeIf { it > 0 }?.let { "$it installed" }) { AppLinks.browseAddons() }
                 }
             }
+
+            item(key = "speed") {
+                Card("Speed Profile & Engine") {
+                    ChoiceRow(
+                        "Speed profile",
+                        SpeedProfile.entries,
+                        torrentPrefs.speedProfile,
+                        { it.label },
+                    ) { profile -> app.setTorrentPrefs(torrentPrefs.withProfile(profile)) }
+                    SwitchRow("HTTP adaptive auto-tuning", torrentPrefs.httpAutoTune) {
+                        app.setTorrentPrefs(torrentPrefs.copy(httpAutoTune = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    if (!torrentPrefs.httpAutoTune) {
+                        ChoiceRow("HTTP parallel files", TorrentPrefs.HTTP_PARALLEL_CHOICES, torrentPrefs.httpParallelFiles, { "$it" }) {
+                            app.setTorrentPrefs(torrentPrefs.copy(httpParallelFiles = it, speedProfile = SpeedProfile.CUSTOM))
+                        }
+                        ChoiceRow("HTTP connections / file", TorrentPrefs.HTTP_CONNS_CHOICES, torrentPrefs.httpConnsPerFile, { "$it" }) {
+                            app.setTorrentPrefs(torrentPrefs.copy(httpConnsPerFile = it, speedProfile = SpeedProfile.CUSTOM))
+                        }
+                    }
+                }
+            }
+
+            item(key = "torrents") {
+                Card("Torrents & Trackers") {
+                    SwitchRow("Allow mobile data", torrentPrefs.mobileData) {
+                        app.setTorrentPrefs(torrentPrefs.copy(mobileData = it))
+                    }
+                    PageRow(
+                        "Trackers (Motrix-style)",
+                        value = if (torrentPrefs.injectCuratedTrackers) "${torrentPrefs.mergedTrackers().size} active" else "Off",
+                    ) { showTrackers = true }
+                    SwitchRow("Auto-sync trackers daily", torrentPrefs.autoSyncTrackers) {
+                        app.setTorrentPrefs(torrentPrefs.copy(autoSyncTrackers = it))
+                    }
+                    PageRow(
+                        "Custom extra trackers",
+                        value = torrentPrefs.customTrackers.lines().count { it.isNotBlank() }.takeIf { it > 0 }?.let { "$it added" } ?: "None",
+                    ) { showCustomTrackers = true }
+                    ChoiceRow("Max peers per torrent", TorrentPrefs.PEER_CHOICES, torrentPrefs.peerLimit, { "$it" }) {
+                        app.setTorrentPrefs(torrentPrefs.copy(peerLimit = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    ChoiceRow("Parallel torrent files", TorrentPrefs.PARALLEL_CHOICES, torrentPrefs.maxParallelTorrents, { "$it" }) {
+                        app.setTorrentPrefs(torrentPrefs.copy(maxParallelTorrents = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    ChoiceRow("Peer connect timeout", TorrentPrefs.TIMEOUT_CHOICES, torrentPrefs.connectTimeoutSecs, { "${it}s" }) {
+                        app.setTorrentPrefs(torrentPrefs.copy(connectTimeoutSecs = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    ChoiceRow("Upload speed limit", TorrentPrefs.UPLOAD_KBPS_CHOICES, torrentPrefs.uploadLimitKbps, { if (it == 0) "Unlimited" else "$it KB/s" }) {
+                        app.setTorrentPrefs(torrentPrefs.copy(uploadLimitKbps = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    ChoiceRow("Download speed limit", TorrentPrefs.DOWNLOAD_KBPS_CHOICES, torrentPrefs.downloadLimitKbps, { if (it == 0) "Unlimited" else "${it / 1024} MB/s" }) {
+                        app.setTorrentPrefs(torrentPrefs.copy(downloadLimitKbps = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    ChoiceRow("Max trackers / torrent", TorrentPrefs.TRACKER_CAP_CHOICES, torrentPrefs.maxTrackers, { "$it" }) {
+                        app.setTorrentPrefs(torrentPrefs.copy(maxTrackers = it, speedProfile = SpeedProfile.CUSTOM))
+                    }
+                    SwitchRow("Enable DHT", torrentPrefs.dhtEnabled) {
+                        app.setTorrentPrefs(torrentPrefs.copy(dhtEnabled = it))
+                    }
+                    SwitchRow("Seed after finish (keeps cache copy)", torrentPrefs.seedAfterFinish) {
+                        app.setTorrentPrefs(torrentPrefs.copy(seedAfterFinish = it))
+                    }
+                    PageRow("Default handler (magnet / .torrent)", value = "Open Settings") {
+                        Platform.current.openDefaultAppsSettings()?.let(app::say)
+                    }
+                }
+            }
+
+            item(key = "local") {
+                Card("Local & Pre-downloaded Library") {
+                    val hasAll = Platform.current.hasAllFilesAccess()
+                    PageRow("All files access", value = if (hasAll) "Granted" else "Tap to grant") {
+                        Platform.current.openAllFilesAccessSettings()?.let(app::say)
+                    }
+                    SwitchRow("Auto-scan on open", localLib.prefs.autoScan) {
+                        app.setLocalPrefs(localLib.prefs.copy(autoScan = it))
+                    }
+                    SwitchRow("Auto-match Cinemeta posters", localLib.prefs.matchMetadata) {
+                        app.setLocalPrefs(localLib.prefs.copy(matchMetadata = it))
+                    }
+                    localLib.prefs.folders.forEach { folder ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(Palette.Slate).padding(start = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                folder.substringAfter("primary:").ifBlank { folder },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Palette.Text,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            IconButton(onClick = { app.removeLocalFolder(folder) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove folder", tint = shade(Palette.Rose), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val picked = Platform.current.pickLocalFolder()
+                                    if (picked != null) app.addLocalFolder(picked)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Add folder", maxLines = 1) }
+                        OutlinedButton(
+                            onClick = { app.scanLocalLibrary() },
+                            enabled = !localLib.scanning,
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (localLib.scanning) "Scanning…" else "Scan (${localLib.totalFiles})", maxLines = 1) }
+                    }
+                    val trf = Platform.current.defaultMoviesTrfPath
+                    if (trf != null && trf !in localLib.prefs.folders) {
+                        TextButton(
+                            onClick = {
+                                if (!hasAll) {
+                                    app.say("Grant All files access first for direct Download/movies trf scanning")
+                                    Platform.current.openAllFilesAccessSettings()
+                                }
+                                app.addLocalFolder(trf)
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        ) { Text("+ Add Download/movies trf") }
+                    }
+                }
+            }
+
             item(key = "downloads") {
-                Card("Downloads") {
+                Card("Smart & Season Downloads") {
                     Platform.current.downloadFolder?.let { FolderSettings(app, it, storage) }
                     val gigabytes = { gb: Int -> if (gb == 0) "No limit" else "$gb\u00A0GB" }
                     ChoiceRow("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, gigabytes) { app.setSmartPrefs(smart.copy(episodeGb = it)) }
@@ -76,11 +234,17 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, { if (it == 2160) "4K" else "${it}p" }) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
                     val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
                     ChoiceRow("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) }
+                    SwitchRow("Prefer torrents over HTTP", smart.preferTorrents) { app.setSmartPrefs(smart.copy(preferTorrents = it)) }
+                    SwitchRow("Allow HTTP fallback", smart.allowHttpFallback) { app.setSmartPrefs(smart.copy(allowHttpFallback = it)) }
+                    SwitchRow("Prefer season packs", smart.preferSeasonPack) { app.setSmartPrefs(smart.copy(preferSeasonPack = it)) }
+                    SwitchRow("Skip watched in season download", smart.skipWatchedInSeason) { app.setSmartPrefs(smart.copy(skipWatchedInSeason = it)) }
+                    ChoiceRow("Min preferred seeders", SmartPrefs.SEEDER_CHOICES, smart.minPreferredSeeders, { "$it+" }) { app.setSmartPrefs(smart.copy(minPreferredSeeders = it)) }
+                    PageRow("Uploader priority order", value = smart.uploaderOrder.take(3).joinToString(" > ")) { showUploaders = true }
                 }
             }
+
             item(key = "player") {
                 Card {
-                    // The player reads the choice each time.
                     val prefs = remember { PlayerPrefs(Platform.current.settings("player")) }
                     var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
                     SwitchRow("Play next episode automatically", autoplay) {
@@ -89,31 +253,34 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     }
                 }
             }
+
             item(key = "about") {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("StreamDL ${Platform.current.appVersion}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    Text("VeloDL ${Platform.current.appVersion}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    Text("Based on AdamCelermajer/streamdl (GPL-3.0).", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
                     Platform.current.licenceNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint) }
                     if (isFake) Tag("Sample data build (no Rust core)", Palette.Amber)
                 }
             }
+
             if (Platform.current.isDebug) {
                 item(key = "developer") {
                     Card("Developer (debug build)") {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        var result by remember { mutableStateOf<String?>(null) }
-                        Text(
-                            "Queues a 1 MB Creative Commons clip (Big Buck Bunny) as a movie download, to check the download path without an addon.",
-                            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-                        )
-                        OutlinedButton(onClick = {
-                            result = "Adding the test clip..."
-                            app.startDownload(testClipStream(), testClipMeta()) { error ->
-                                // The iOS UI test waits for this exact text.
-                                result = error ?: "Queued: see the Downloads tab"
-                                app.say(if (error == null) "Test clip queued. It is in the Downloads tab." else "The test clip was not queued: $error")
-                            }
-                        }) { Text("Download test clip") }
-                        result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+                            var result by remember { mutableStateOf<String?>(null) }
+                            Text(
+                                "Queues a 1 MB Creative Commons clip (Big Buck Bunny) as a movie download.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Palette.TextDim,
+                            )
+                            OutlinedButton(onClick = {
+                                result = "Adding the test clip..."
+                                app.startDownload(testClipStream(), testClipMeta()) { error ->
+                                    result = error ?: "Queued: see the Downloads tab"
+                                    app.say(if (error == null) "Test clip queued." else "Failed: $error")
+                                }
+                            }) { Text("Download test clip") }
+                            result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
                         }
                     }
                 }
@@ -124,9 +291,65 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     Platform.current.downloadFolder?.let { MoveQuestion(app, it, storage) }
     val current = user
     if (account && current != null) AccountSheet(app, current, onDismiss = { account = false })
+    if (showTrackers) TrackersSheet(app) { showTrackers = false }
+    if (showCustomTrackers) {
+        var draft by remember(torrentPrefs.customTrackers) { mutableStateOf(torrentPrefs.customTrackers) }
+        AlertDialog(
+            onDismissRequest = { showCustomTrackers = false },
+            containerColor = Palette.Slate,
+            title = { Text("Custom Trackers") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("One tracker URL per line (udp://, http://, https://)") },
+                    minLines = 5,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            dismissButton = { TextButton(onClick = { showCustomTrackers = false }) { Text("Cancel", color = shade(Palette.TextDim)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    app.setTorrentPrefs(torrentPrefs.copy(customTrackers = draft))
+                    showCustomTrackers = false
+                }) { Text("Save") }
+            },
+        )
+    }
+    if (showUploaders) {
+        val list = smart.uploaderOrder
+        AlertDialog(
+            onDismissRequest = { showUploaders = false },
+            containerColor = Palette.Slate,
+            title = { Text("Uploader Priority Order") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Highest priority first (when seeders >= ${smart.minPreferredSeeders}).", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    list.forEachIndexed { idx, tag ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.Night).padding(start = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${idx + 1}. $tag", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Palette.Text, modifier = Modifier.weight(1f))
+                            TextButton(enabled = idx > 0, onClick = {
+                                val next = list.toMutableList().apply { val tmp = this[idx - 1]; this[idx - 1] = this[idx]; this[idx] = tmp }
+                                app.setSmartPrefs(smart.copy(uploaderOrder = next))
+                            }) { Text("↑") }
+                            TextButton(enabled = idx < list.lastIndex, onClick = {
+                                val next = list.toMutableList().apply { val tmp = this[idx + 1]; this[idx + 1] = this[idx]; this[idx] = tmp }
+                                app.setSmartPrefs(smart.copy(uploaderOrder = next))
+                            }) { Text("↓") }
+                        }
+                    }
+                    Spacer(Modifier.size(4.dp))
+                }
+            },
+            confirmButton = { TextButton(onClick = { showUploaders = false }) { Text("Done") } },
+        )
+    }
 }
 
-// Debug builds only: a small public test file, so the download path can be tried without an addon.
 private const val TEST_CLIP_URL = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4"
 private const val TEST_CLIP_ID = "streamdl-test-clip"
 

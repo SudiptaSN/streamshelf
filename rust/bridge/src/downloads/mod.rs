@@ -70,8 +70,10 @@ pub struct Downloads {
     offline: Arc<Offline>,
     refetch: Arc<dyn Refetch>,
     manager: Arc<dyn engine::Engine>,
-    /// The same engine when it is the external one (iOS): the app's transfer reports go here.
+    /// The external transfer engine (iOS): the app's transfer reports go here.
     external: Option<Arc<engine::ExternalEngine>>,
+    /// The in-process fastdl HTTP manager (Android), for live speed profile updates.
+    links: Option<Arc<fastdl::manager::Manager>>,
     /// The built-in torrent engine (its downloads are part of `manager`).
     torrents: Arc<Torrents>,
     state: Mutex<queue::State>,
@@ -183,7 +185,20 @@ impl Downloads {
         self.apply_torrent_options();
         if !self.ctx.torrents_on() {
             self.torrents.turn_off();
+        } else {
+            self.torrents.refresh_limits();
         }
+    }
+
+    /// `DownloadEngineOptions` changed (already stored in `ctx`).
+    pub fn download_engine_options_changed(&self) {
+        if let Some(links) = &self.links {
+            links.set_settings(queue::fastdl_settings(&self.ctx.download_engine_options()));
+        }
+    }
+
+    pub fn inspect_and_cache_torrent(&self, data: &[u8]) -> CoreResult<TorrentMeta> {
+        self.torrents.inspect_and_cache_torrent(data)
     }
 
     /// `resolve_stream` of this stream is the torrent engine's work.

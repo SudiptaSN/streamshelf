@@ -934,6 +934,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_hello(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_inspect_and_cache_torrent(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_install_addon(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_last_stream(
@@ -1005,6 +1007,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(
     ): Int
@@ -1145,6 +1149,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_stremio_bridge_fn_method_bridge_hello(`ptr`: Long,`name`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_inspect_and_cache_torrent(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_install_addon(`ptr`: Long,`url`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_last_stream(`ptr`: Long,`metaId`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1216,6 +1222,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(`ptr`: Long,`metaId`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(`ptr`: Long,`metaId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_stremio_bridge_fn_method_bridge_set_download_engine_options(`ptr`: Long,`options`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(`ptr`: Long,`dir`: RustBuffer.ByValue,
     ): Long
@@ -1481,6 +1489,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_hello() and 0xFFFF) != 22129) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_inspect_and_cache_torrent() and 0xFFFF) != 36419) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_install_addon() and 0xFFFF) != 39319) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1587,6 +1598,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes() and 0xFFFF) != 16819) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options() and 0xFFFF) != 28721) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir() and 0xFFFF) != 9902) {
@@ -2632,6 +2646,24 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * Parses a `.torrent` file offline, caches its metadata for immediate start, and returns its contents.
+     */
+    @Throws(CoreException::class)override fun `inspectAndCacheTorrent`(`data`: kotlin.ByteArray): TorrentMeta {
+            return FfiConverterTypeTorrentMeta.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreExceptionErrorHandler) { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_inspect_and_cache_torrent(
+        it,
+        
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Installs the addon at `url` (a `.../manifest.json` URL or a `stremio://` link).
      * Errors: `InvalidInput` (not an addon / already installed), `Network`.
      */
@@ -3398,6 +3430,22 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterString.lower(`metaId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Updates HTTP download engine tuning (speed profile) live.
+     */override fun `setDownloadEngineOptions`(`options`: DownloadEngineOptions)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_download_engine_options(
+        it,
+        
+        FfiConverterTypeDownloadEngineOptions.lower(`options`),_status)
 }
     }
     
@@ -4398,6 +4446,7 @@ public object FfiConverterTypeBridgeConfig: FfiConverterRustBuffer<BridgeConfig>
             FfiConverterOptionalByteArray.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeTorrentOptions.read(buf),
+            FfiConverterOptionalTypeDownloadEngineOptions.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceString.read(buf),
@@ -4414,6 +4463,7 @@ public object FfiConverterTypeBridgeConfig: FfiConverterRustBuffer<BridgeConfig>
             FfiConverterOptionalByteArray.allocationSize(value.`storageKey`) +
             FfiConverterBoolean.allocationSize(value.`externalTransfers`) +
             FfiConverterOptionalTypeTorrentOptions.allocationSize(value.`torrents`) +
+            FfiConverterOptionalTypeDownloadEngineOptions.allocationSize(value.`downloadEngine`) +
             FfiConverterBoolean.allocationSize(value.`metered`) +
             FfiConverterOptionalString.allocationSize(value.`libraryDir`) +
             FfiConverterSequenceString.allocationSize(value.`libraryRoots`)
@@ -4429,6 +4479,7 @@ public object FfiConverterTypeBridgeConfig: FfiConverterRustBuffer<BridgeConfig>
             FfiConverterOptionalByteArray.write(value.`storageKey`, buf)
             FfiConverterBoolean.write(value.`externalTransfers`, buf)
             FfiConverterOptionalTypeTorrentOptions.write(value.`torrents`, buf)
+            FfiConverterOptionalTypeDownloadEngineOptions.write(value.`downloadEngine`, buf)
             FfiConverterBoolean.write(value.`metered`, buf)
             FfiConverterOptionalString.write(value.`libraryDir`, buf)
             FfiConverterSequenceString.write(value.`libraryRoots`, buf)
@@ -4670,6 +4721,31 @@ public object FfiConverterTypeDownloadBadge: FfiConverterRustBuffer<DownloadBadg
             FfiConverterFloat.write(value.`progress`, buf)
             FfiConverterOptionalString.write(value.`filePath`, buf)
             FfiConverterOptionalString.write(value.`streamKey`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDownloadEngineOptions: FfiConverterRustBuffer<DownloadEngineOptions> {
+    override fun read(buf: ByteBuffer): DownloadEngineOptions {
+        return DownloadEngineOptions(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DownloadEngineOptions) = (
+            FfiConverterInt.allocationSize(value.`parallelFiles`) +
+            FfiConverterInt.allocationSize(value.`connectionsPerFile`) +
+            FfiConverterBoolean.allocationSize(value.`autoTune`)
+    )
+
+    override fun write(value: DownloadEngineOptions, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`parallelFiles`, buf)
+            FfiConverterInt.write(value.`connectionsPerFile`, buf)
+            FfiConverterBoolean.write(value.`autoTune`, buf)
     }
 }
 
@@ -5537,25 +5613,111 @@ public object FfiConverterTypeTitleState: FfiConverterRustBuffer<TitleState> {
 /**
  * @suppress
  */
+public object FfiConverterTypeTorrentFileEntry: FfiConverterRustBuffer<TorrentFileEntry> {
+    override fun read(buf: ByteBuffer): TorrentFileEntry {
+        return TorrentFileEntry(
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TorrentFileEntry) = (
+            FfiConverterInt.allocationSize(value.`index`) +
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterLong.allocationSize(value.`sizeBytes`) +
+            FfiConverterBoolean.allocationSize(value.`isVideo`)
+    )
+
+    override fun write(value: TorrentFileEntry, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`index`, buf)
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterLong.write(value.`sizeBytes`, buf)
+            FfiConverterBoolean.write(value.`isVideo`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTorrentMeta: FfiConverterRustBuffer<TorrentMeta> {
+    override fun read(buf: ByteBuffer): TorrentMeta {
+        return TorrentMeta(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeTorrentFileEntry.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TorrentMeta) = (
+            FfiConverterString.allocationSize(value.`infoHash`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterLong.allocationSize(value.`totalBytes`) +
+            FfiConverterSequenceString.allocationSize(value.`trackers`) +
+            FfiConverterSequenceTypeTorrentFileEntry.allocationSize(value.`files`)
+    )
+
+    override fun write(value: TorrentMeta, buf: ByteBuffer) {
+            FfiConverterString.write(value.`infoHash`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterLong.write(value.`totalBytes`, buf)
+            FfiConverterSequenceString.write(value.`trackers`, buf)
+            FfiConverterSequenceTypeTorrentFileEntry.write(value.`files`, buf)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterTypeTorrentOptions: FfiConverterRustBuffer<TorrentOptions> {
     override fun read(buf: ByteBuffer): TorrentOptions {
         return TorrentOptions(
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
     override fun allocationSize(value: TorrentOptions) = (
             FfiConverterBoolean.allocationSize(value.`enabled`) +
             FfiConverterBoolean.allocationSize(value.`accepted`) +
-            FfiConverterBoolean.allocationSize(value.`mobileData`)
+            FfiConverterBoolean.allocationSize(value.`mobileData`) +
+            FfiConverterInt.allocationSize(value.`peerLimit`) +
+            FfiConverterInt.allocationSize(value.`maxParallel`) +
+            FfiConverterInt.allocationSize(value.`connectTimeoutSecs`) +
+            FfiConverterInt.allocationSize(value.`uploadLimitKbps`) +
+            FfiConverterInt.allocationSize(value.`downloadLimitKbps`) +
+            FfiConverterBoolean.allocationSize(value.`dhtEnabled`) +
+            FfiConverterBoolean.allocationSize(value.`seedAfterFinish`) +
+            FfiConverterInt.allocationSize(value.`maxTrackers`) +
+            FfiConverterSequenceString.allocationSize(value.`extraTrackers`)
     )
 
     override fun write(value: TorrentOptions, buf: ByteBuffer) {
             FfiConverterBoolean.write(value.`enabled`, buf)
             FfiConverterBoolean.write(value.`accepted`, buf)
             FfiConverterBoolean.write(value.`mobileData`, buf)
+            FfiConverterInt.write(value.`peerLimit`, buf)
+            FfiConverterInt.write(value.`maxParallel`, buf)
+            FfiConverterInt.write(value.`connectTimeoutSecs`, buf)
+            FfiConverterInt.write(value.`uploadLimitKbps`, buf)
+            FfiConverterInt.write(value.`downloadLimitKbps`, buf)
+            FfiConverterBoolean.write(value.`dhtEnabled`, buf)
+            FfiConverterBoolean.write(value.`seedAfterFinish`, buf)
+            FfiConverterInt.write(value.`maxTrackers`, buf)
+            FfiConverterSequenceString.write(value.`extraTrackers`, buf)
     }
 }
 
@@ -6596,6 +6758,35 @@ public object FfiConverterOptionalTypeDiscoverQuery: FfiConverterRustBuffer<Disc
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeDownloadEngineOptions: FfiConverterRustBuffer<DownloadEngineOptions?> {
+    override fun read(buf: ByteBuffer): DownloadEngineOptions? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeDownloadEngineOptions.read(buf)
+    }
+
+    override fun allocationSize(value: DownloadEngineOptions?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeDownloadEngineOptions.allocationSize(value)
+        }
+    }
+
+    override fun write(value: DownloadEngineOptions?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeDownloadEngineOptions.write(value, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeLibraryItem: FfiConverterRustBuffer<LibraryItem?> {
     override fun read(buf: ByteBuffer): LibraryItem? {
         if (buf.get().toInt() == 0) {
@@ -7242,6 +7433,31 @@ public object FfiConverterSequenceTypeSubtitleTrack: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSubtitleTrack.write(it, buf)
+        }
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTorrentFileEntry: FfiConverterRustBuffer<List<TorrentFileEntry>> {
+    override fun read(buf: ByteBuffer): List<TorrentFileEntry> {
+        val len = buf.getInt()
+        return List<TorrentFileEntry>(len) {
+            FfiConverterTypeTorrentFileEntry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TorrentFileEntry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTorrentFileEntry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TorrentFileEntry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTorrentFileEntry.write(it, buf)
         }
     }
 }

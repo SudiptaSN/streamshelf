@@ -13,6 +13,7 @@ import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.DiscoverCatalog
 import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.DownloadBadge
+import dev.streamdl.app.bridge.DownloadEngineOptions
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.HomeRow
@@ -36,6 +37,7 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.bridge.SubtitleTrack
 import dev.streamdl.app.bridge.TitleState
+import dev.streamdl.app.bridge.TorrentMeta
 import dev.streamdl.app.bridge.TorrentOptions
 import dev.streamdl.app.bridge.TorrentStatus
 import dev.streamdl.app.bridge.Transfer
@@ -820,6 +822,11 @@ class FakeCore : StreamCore {
     override fun setTorrentOptions(options: TorrentOptions) {
         torrents = options
     }
+
+    override fun setDownloadEngineOptions(options: DownloadEngineOptions) {}
+
+    override fun inspectAndCacheTorrent(data: ByteArray): TorrentMeta =
+        throw CoreException.Unsupported("Torrent parsing requires the Rust core.")
 
     override fun torrentStatus(stream: StreamItem): TorrentStatus? {
         if (stream.source !is StreamSource.Torrent || torrents?.enabled != true || torrentSince == 0L) return null

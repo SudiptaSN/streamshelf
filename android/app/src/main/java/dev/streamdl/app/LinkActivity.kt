@@ -2,31 +2,81 @@ package dev.streamdl.app
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import dev.streamdl.app.ui.addons.AppLinks
 
 /**
- * A `stremio://` link tapped in the browser. It has no screen of its own: it hands the link to the
- * shared UI, brings the app forward and is gone. The UI shows what the link is; only the user's
- * tap on Install installs anything.
+ * Handles `stremio://` links, `magnet:` URIs, and `.torrent` files tapped in the browser or a file
+ * manager. It has no screen of its own: it reads/hands the request to the shared UI, brings
+ * [MainActivity] forward without creating duplicate tasks, and finishes immediately.
  *
- * An activity of its own and not a filter on [MainActivity], which a browser would start a second
- * time, in its own task. The app is opened as its icon and its notifications do it: the main
- * activity comes forward, never a second one (CLEAR_TOP: also when the player is on top of it).
- *
- * The link is never logged: an addon's address can hold the user's keys.
+ * Links and hashes are never logged.
  */
 class LinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
-        if (savedInstanceState == null && link?.scheme.equals("stremio", ignoreCase = true)) {
-            AppLinks.open(link.toString())
-            packageManager.getLaunchIntentForPackage(packageName)?.let { app ->
-                app.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                startActivity(app)
+        val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        var handled = false
+        if (savedInstanceState == null && uri != null) {
+            val scheme = uri.scheme?.lowercase()
+            val mime = intent?.type?.lowercase()
+            val path = uri.path?.lowercase().orEmpty()
+            when {
+                scheme == "stremio" -> {
+                    AppLinks.open(uri.toString())
+                    handled = true
+                }
+                scheme == "magnet" -> {
+                    AppLinks.openMagnet(uri.toString())
+                    handled = true
+                }
+                mime == "application/x-bittorrent" || path.endsWith(".torrent") || uri.toString().lowercase().contains(".torrent") -> {
+                    val bytes = readTorrentBytes(uri)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        AppLinks.openTorrentFile(displayNameOf(uri), bytes)
+                        handled = true
+                    }
+                }
+            }
+            if (handled) {
+                packageManager.getLaunchIntentForPackage(packageName)?.let { app ->
+                    app.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    startActivity(app)
+                }
             }
         }
         finish() // before onResume: Theme.NoDisplay asks for it
+    }
+
+    private fun readTorrentBytes(uri: Uri): ByteArray? = runCatching {
+        contentResolver.openInputStream(uri)?.use { input ->
+            // Guard against accidental huge files: .torrent files are well under 16 MB.
+            val maxBytes = 16 * 1024 * 1024
+            val buffer = ByteArray(8192)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val n = input.read(buffer)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) return null
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
+
+    private fun displayNameOf(uri: Uri): String {
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "download.torrent"
     }
 }

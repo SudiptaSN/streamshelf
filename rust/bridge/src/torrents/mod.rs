@@ -39,7 +39,7 @@ use futures::FutureExt;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::{DhtPersistenceConfig, Id20};
 use librqbit::limits::LimitsConfig;
-use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, ManagedTorrent, ManagedTorrentState, PeerConnectionOptions, Session, SessionOptions};
+use librqbit::{AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerMode, ListenerOptions, ManagedTorrent, ManagedTorrentState, PeerConnectionOptions, Session, SessionOptions};
 use tokio::sync::{watch as signal, Notify};
 use tokio::task::JoinHandle;
 use url::Url;
@@ -69,7 +69,15 @@ const TRACKERS: [&str; 6] = [
 /// A tracker on the web is asked again after this long (the usual time).
 const TRACKER_INTERVAL: Duration = Duration::from_secs(30 * 60);
 /// More are not asked: a list of thousands would make everybody's phone flood somebody's server.
-const MAX_TRACKERS: usize = 30;
+const DEFAULT_MAX_TRACKERS: usize = 100;
+
+const VIDEO_EXTS: [&str; 12] = ["mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "divx"];
+
+fn is_video_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .map(|(_, ext)| VIDEO_EXTS.contains(&ext.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
 
 const MB: u64 = 1024 * 1024;
 
@@ -395,10 +403,38 @@ impl Torrents {
 
     async fn open_now(&self, hash: &str, trackers: &[String]) -> anyhow::Result<Ready> {
         let session = self.session().await?;
-        let mut trackers: Vec<String> =
-            trackers.iter().filter(|t| tracker_allowed(t, self.rules.public)).take(MAX_TRACKERS).cloned().collect();
-        if trackers.is_empty() && self.rules.public {
-            trackers = TRACKERS.map(String::from).to_vec();
+        let opts = self.ctx.torrent_options();
+        let max_trackers = opts
+            .as_ref()
+            .map(|o| o.max_trackers.clamp(10, 200) as usize)
+            .unwrap_or(DEFAULT_MAX_TRACKERS);
+        let peer_limit = opts
+            .as_ref()
+            .map(|o| o.peer_limit.clamp(10, 500) as usize)
+            .unwrap_or(if self.ctx.is_metered() { 100 } else { 250 });
+        let cached_info = self.folders.info(hash);
+        let is_private = cached_info
+            .as_deref()
+            .and_then(|bytes| librqbit::torrent_from_bytes(bytes).ok())
+            .is_some_and(|p| p.info.data.private);
+        let mut seen = HashSet::new();
+        let mut merged: Vec<String> = Vec::new();
+        let extra = if is_private {
+            &[]
+        } else {
+            opts.as_ref().map(|o| o.extra_trackers.as_slice()).unwrap_or(&[])
+        };
+        for t in trackers.iter().chain(extra.iter()) {
+            let trimmed = t.trim();
+            if tracker_allowed(trimmed, self.rules.public) && seen.insert(trimmed.to_string()) {
+                merged.push(trimmed.to_string());
+                if merged.len() >= max_trackers {
+                    break;
+                }
+            }
+        }
+        if merged.is_empty() && self.rules.public && !is_private {
+            merged = TRACKERS.map(String::from).to_vec();
         }
         let store = Store::new(self.folders.of(hash));
         let options = || AddTorrentOptions {
@@ -407,15 +443,15 @@ impl Torrents {
             overwrite: true,
             output_folder: Some(self.folders.of(hash).to_string_lossy().into_owned()),
             storage_factory: Some(store.factory()),
-            trackers: Some(trackers.clone()),
-            peer_limit: Some(if self.ctx.is_metered() { 40 } else { 60 }),
+            trackers: Some(merged.clone()),
+            peer_limit: Some(peer_limit),
             // Not what a web tracker wants: with "0 seconds" it was asked hundreds of times a second.
             force_tracker_interval: Some(TRACKER_INTERVAL),
             ..Default::default()
         };
-        // The list of files is there from the last time: no need to look for it.
+        // The list of files is there from the last time (or pre-cached from a .torrent file): no need to look for it.
         let mut handle = None;
-        if let Some(info) = self.folders.info(hash) {
+        if let Some(info) = cached_info {
             let added = session.add_torrent(AddTorrent::from_bytes(info), Some(options())).await;
             handle = added.ok().and_then(|a| a.into_handle()).filter(|h| h.info_hash().as_string() == hash);
             if handle.is_none() {
@@ -426,7 +462,7 @@ impl Torrents {
             Some(h) => h,
             None => {
                 let mut magnet = format!("magnet:?xt=urn:btih:{hash}");
-                for t in &trackers {
+                for t in &merged {
                     magnet.extend(["&tr=", &percent_encoding::utf8_percent_encode(t, percent_encoding::NON_ALPHANUMERIC).to_string()]);
                 }
                 // (Waits until somebody has sent the list: `Lease::ready` has the limit.)
@@ -452,17 +488,29 @@ impl Torrents {
             return Ok(s.clone());
         }
         std::fs::create_dir_all(self.folders.root())?;
+        let opts = self.ctx.torrent_options();
+        let dht_enabled = self.rules.public && opts.as_ref().is_none_or(|o| o.dht_enabled);
+        let connect_timeout = Duration::from_secs(opts.as_ref().map(|o| o.connect_timeout_secs.clamp(1, 15) as u64).unwrap_or(3));
         let options = SessionOptions {
-            dht: self.rules.public.then(|| directory(&self.ctx.data_dir)),
-            // No door is opened: the app connects to others, nobody connects to it. (The directory
-            // has a UDP port of its own, for questions and answers about who has what.)
-            listen: None,
-            disable_local_service_discovery: true,
-            connect: Some(librqbit::ConnectionOptions {
-                peer_opts: Some(PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(4)), ..Default::default() }),
+            dht: dht_enabled.then(|| directory(&self.ctx.data_dir)),
+            // Enable TCP + uTP listener on an ephemeral port with UPnP for public torrents to maximize
+            // connectable peers and NAT traversal speed. Kept disabled in local-only test mode.
+            listen: self.rules.public.then(|| ListenerOptions {
+                mode: ListenerMode::TcpAndUtp,
+                enable_upnp_port_forwarding: true,
                 ..Default::default()
             }),
-            ratelimits: LimitsConfig { upload_bps: Some(self.upload_limit()), download_bps: None },
+            concurrent_init_limit: Some(8),
+            disable_local_service_discovery: true,
+            connect: Some(librqbit::ConnectionOptions {
+                peer_opts: Some(PeerConnectionOptions {
+                    connect_timeout: Some(connect_timeout),
+                    max_request_window: Some(256),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ratelimits: LimitsConfig { upload_bps: self.upload_limit(), download_bps: self.download_limit() },
             // For trackers. Its own name for the outside, like the library's towards other people.
             http_client: Some(
                 fastdl::net::client_builder()
@@ -485,10 +533,84 @@ impl Torrents {
         Ok(s)
     }
 
-    /// Something has to be given back, or nobody sends for long; but it must not fill the line,
-    /// and little on mobile data.
-    fn upload_limit(&self) -> NonZeroU32 {
-        NonZeroU32::new(if self.ctx.is_metered() { 30 } else { 200 } * 1024).expect("not zero")
+    /// Live upload speed limit in bytes/sec (None = unlimited, maxed reciprocity by default).
+    fn upload_limit(&self) -> Option<NonZeroU32> {
+        let kbps = self.ctx.torrent_options().map(|o| o.upload_limit_kbps).unwrap_or(0);
+        if kbps <= 0 {
+            return None;
+        }
+        NonZeroU32::new((kbps.max(1) as u32).saturating_mul(1024))
+    }
+
+    /// Live download speed limit in bytes/sec (None = unlimited).
+    fn download_limit(&self) -> Option<NonZeroU32> {
+        let kbps = self.ctx.torrent_options().map(|o| o.download_limit_kbps).unwrap_or(0);
+        if kbps <= 0 {
+            return None;
+        }
+        NonZeroU32::new((kbps as u32).saturating_mul(1024))
+    }
+
+    pub(crate) fn max_parallel(&self) -> usize {
+        self.ctx.torrent_options().map(|o| o.max_parallel.clamp(1, 12) as usize).unwrap_or(4)
+    }
+
+    pub(crate) fn seed_after_finish(&self) -> bool {
+        self.ctx.torrent_options().is_some_and(|o| o.seed_after_finish)
+    }
+
+    pub fn refresh_limits(self: &Arc<Self>) {
+        let me = self.clone();
+        runtime().spawn(async move {
+            if let Some(s) = me.session.lock().await.as_ref() {
+                s.ratelimits.set_upload_bps(me.upload_limit());
+                s.ratelimits.set_download_bps(me.download_limit());
+            }
+        });
+    }
+
+    /// Parses a `.torrent` file offline, caches its metadata so starting needs no peer lookup,
+    /// and returns its hash, display name, trackers, and file list.
+    pub fn inspect_and_cache_torrent(&self, data: &[u8]) -> CoreResult<TorrentMeta> {
+        let parsed = librqbit::torrent_from_bytes(data)
+            .map_err(|e| CoreError::invalid(format!("Invalid .torrent file: {e}")))?;
+        let hash = parsed.info_hash.as_string();
+        if let Err(e) = self.folders.save_info(&hash, data) {
+            return Err(CoreError::storage(format!("Could not cache torrent metadata: {e}")));
+        }
+        let info = parsed.info.data;
+        let name = info
+            .name
+            .as_ref()
+            .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| hash.clone());
+        let trackers: Vec<String> = parsed
+            .announce
+            .into_iter()
+            .chain(parsed.announce_list.into_iter().flatten())
+            .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
+            .filter(|t| tracker_allowed(t, self.rules.public))
+            .collect();
+        let mut files = Vec::new();
+        let mut total_bytes: i64 = 0;
+        if let Some(list) = info.files {
+            for (idx, f) in list.into_iter().enumerate() {
+                let path = f
+                    .path
+                    .into_iter()
+                    .map(|p| String::from_utf8_lossy(p.as_ref()).into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let size = f.length as i64;
+                total_bytes = total_bytes.saturating_add(size);
+                files.push(TorrentFileEntry { index: idx as i32, is_video: is_video_path(&path), path, size_bytes: size });
+            }
+        } else if let Some(len) = info.length {
+            total_bytes = len as i64;
+            files.push(TorrentFileEntry { index: 0, is_video: is_video_path(&name), path: name.clone(), size_bytes: total_bytes });
+        }
+        Ok(TorrentMeta { info_hash: hash, name, total_bytes, trackers, files })
     }
 
     /// The user does not want torrents any more: what is open ends now, also a video that is
@@ -577,7 +699,8 @@ impl Torrents {
             };
             let mut session = self.session.lock().await;
             if let Some(s) = &*session {
-                s.ratelimits.set_upload_bps(Some(self.upload_limit()));
+                s.ratelimits.set_upload_bps(self.upload_limit());
+                s.ratelimits.set_download_bps(self.download_limit());
             }
             if !idle {
                 continue;
@@ -642,7 +765,7 @@ impl Torrents {
     /// download needs it or it is being watched. Waits until it is gone.
     pub async fn discard(self: &Arc<Self>, info_hash: &str) {
         let Some(hash) = hash_of(info_hash) else { return };
-        if self.queue_needs(&hash) != Some(false) {
+        if self.queue_needs(&hash) != Some(false) || self.seed_after_finish() {
             return;
         }
         let gone = {

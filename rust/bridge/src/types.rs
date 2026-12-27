@@ -44,6 +44,9 @@ pub struct BridgeConfig {
     /// What Settings say about torrents. None (iOS): torrents are not supported.
     #[uniffi(default = None)]
     pub torrents: Option<TorrentOptions>,
+    /// What Settings say about HTTP downloads (parallel files, connections per file, auto-tuning).
+    #[uniffi(default = None)]
+    pub download_engine: Option<DownloadEngineOptions>,
     /// The network is a metered one (mobile data) when the bridge is created. `set_metered`
     /// updates it later.
     #[uniffi(default = false)]
@@ -67,6 +70,72 @@ pub struct TorrentOptions {
     pub accepted: bool,
     /// Downloads also run on mobile data. False: they wait for Wi-Fi.
     pub mobile_data: bool,
+    /// Maximum peers connected per torrent (Ultra Fast maxed default: 250).
+    #[uniffi(default = 250)]
+    pub peer_limit: i32,
+    /// Maximum torrent files downloading in parallel (Ultra Fast maxed default: 6).
+    #[uniffi(default = 6)]
+    pub max_parallel: i32,
+    /// Peer connect timeout in seconds (Ultra Fast default: 3).
+    #[uniffi(default = 3)]
+    pub connect_timeout_secs: i32,
+    /// Global upload speed cap in KB/s. 0 = unlimited (maxes BitTorrent reciprocity).
+    #[uniffi(default = 0)]
+    pub upload_limit_kbps: i32,
+    /// Global download speed cap in KB/s. 0 = unlimited.
+    #[uniffi(default = 0)]
+    pub download_limit_kbps: i32,
+    /// Enable DHT peer discovery.
+    #[uniffi(default = true)]
+    pub dht_enabled: bool,
+    /// Keep torrent data in cache after download finishes to continue seeding while the app runs.
+    #[uniffi(default = false)]
+    pub seed_after_finish: bool,
+    /// Maximum trackers announced per torrent (from magnet + auto-synced/custom trackers).
+    #[uniffi(default = 100)]
+    pub max_trackers: i32,
+    /// Extra trackers merged into every torrent (Motrix-style auto-synced + custom user trackers).
+    #[uniffi(default = [])]
+    pub extra_trackers: Vec<String>,
+}
+
+/// HTTP download engine tuning (fastdl). Defaults to Ultra Fast adaptive mode.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DownloadEngineOptions {
+    /// Parallel files when fixed mode is used, or soft target for UI profiles.
+    #[uniffi(default = 6)]
+    pub parallel_files: i32,
+    /// Connections per file when fixed mode is used.
+    #[uniffi(default = 16)]
+    pub connections_per_file: i32,
+    /// True: fastdl auto-tunes connections across files (recommended for Ultra Fast).
+    #[uniffi(default = true)]
+    pub auto_tune: bool,
+}
+
+impl Default for DownloadEngineOptions {
+    fn default() -> Self {
+        DownloadEngineOptions { parallel_files: 6, connections_per_file: 16, auto_tune: true }
+    }
+}
+
+/// One file inside a `.torrent` file (`Bridge.inspect_and_cache_torrent`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TorrentFileEntry {
+    pub index: i32,
+    pub path: String,
+    pub size_bytes: i64,
+    pub is_video: bool,
+}
+
+/// Metadata parsed from a `.torrent` file (`Bridge.inspect_and_cache_torrent`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TorrentMeta {
+    pub info_hash: String,
+    pub name: String,
+    pub total_bytes: i64,
+    pub trackers: Vec<String>,
+    pub files: Vec<TorrentFileEntry>,
 }
 
 /// How fetching a torrent goes, for the player

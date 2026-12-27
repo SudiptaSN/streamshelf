@@ -64,6 +64,12 @@ impl Folders {
         std::fs::read(self.of(hash).join(INFO)).ok()
     }
 
+    pub fn save_info(&self, hash: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let dir = self.of(hash);
+        std::fs::create_dir_all(&dir)?;
+        write_whole(&dir.join(INFO), bytes)
+    }
+
     pub fn remove(&self, hash: &str) {
         let dir = self.of(hash);
         if dir.exists() {
@@ -155,6 +161,16 @@ impl Store {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::rename(self.path(file), to)
+    }
+
+    /// Copies a complete file out of the store so the torrent can keep seeding.
+    pub fn copy_out(&self, file: usize, to: &Path) -> std::io::Result<()> {
+        let _ = self.sync(file);
+        if let Some(dir) = to.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::copy(self.path(file), to)?;
+        Ok(())
     }
 
     /// Deletes the data of a file that nobody needs any more.

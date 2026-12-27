@@ -9,11 +9,23 @@ import dev.streamdl.app.bridge.DiscoverQuery
 import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.LibraryItem
+import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.OfflineLibrary
 import dev.streamdl.app.bridge.StorageStats
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.User
+import dev.streamdl.app.bridge.Video
+import dev.streamdl.app.local.LocalLibraryPrefs
+import dev.streamdl.app.local.LocalLibraryScanner
+import dev.streamdl.app.local.LocalLibraryState
+import dev.streamdl.app.local.LocalLibraryStore
+import dev.streamdl.app.torrents.TorrentPrefs
+import dev.streamdl.app.torrents.TorrentPrefsStore
+import dev.streamdl.app.torrents.TrackerSync
+import dev.streamdl.app.ui.streams.isSeasonPack
+import dev.streamdl.app.ui.streams.torrentHashOf
+import dev.streamdl.app.ui.streams.uploaderOf
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
@@ -129,6 +141,17 @@ class AppViewModel : ViewModel() {
     @Volatile
     private var storageAt = 0L
 
+    private val torrentStore = TorrentPrefsStore(Platform.current.settings(TorrentPrefsStore.NAME))
+    private val _torrentPrefs = MutableStateFlow(torrentStore.load())
+    val torrentPrefs: StateFlow<TorrentPrefs> = _torrentPrefs
+
+    private val _syncingTrackers = MutableStateFlow(false)
+    val syncingTrackers: StateFlow<Boolean> = _syncingTrackers
+
+    private val localStore = LocalLibraryStore(Platform.current.settings(LocalLibraryStore.NAME))
+    private val _localLibrary = MutableStateFlow(LocalLibraryState(prefs = localStore.loadPrefs()))
+    val localLibrary: StateFlow<LocalLibraryState> = _localLibrary
+
     init {
         viewModelScope.launch {
             val core = try {
@@ -168,8 +191,15 @@ class AppViewModel : ViewModel() {
             Platform.current.observeOnline().catch { }.collect {
                 _online.value = it
                 // Started offline: the account is pulled when the connection is there.
-                if (it) syncAtStart()
+                if (it) {
+                    syncAtStart()
+                    maybeAutoSyncTrackers()
+                }
             }
+        }
+        maybeAutoSyncTrackers()
+        if (_localLibrary.value.prefs.autoScan && _localLibrary.value.prefs.folders.isNotEmpty()) {
+            scanLocalLibrary()
         }
     }
 
@@ -397,6 +427,249 @@ class AppViewModel : ViewModel() {
             }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Torrents, Speed Profile & Motrix-style Tracker Auto-Sync
+    // ------------------------------------------------------------------------------------
+
+    fun setTorrentPrefs(prefs: TorrentPrefs) {
+        _torrentPrefs.value = prefs
+        torrentStore.save(prefs)
+        viewModelScope.launch(ioDispatcher) {
+            runCatching {
+                val core = CoreProvider.await()
+                core.setTorrentOptions(prefs.options())
+                core.setDownloadEngineOptions(prefs.engineOptions())
+            }
+        }
+    }
+
+    private fun maybeAutoSyncTrackers() {
+        val p = _torrentPrefs.value
+        if (!p.autoSyncTrackers || !p.injectCuratedTrackers || !_online.value || _syncingTrackers.value) return
+        val age = Platform.current.nowMillis() - p.lastSyncedAtMs
+        if (p.effectiveTrackers.isNotEmpty() && age in 0 until TrackerSync.SYNC_INTERVAL_MS) return
+        syncTrackers(force = false)
+    }
+
+    fun syncTrackers(force: Boolean = true) {
+        if (_syncingTrackers.value) return
+        val p = _torrentPrefs.value
+        if (!_online.value) {
+            if (force) say("You are offline")
+            return
+        }
+        _syncingTrackers.value = true
+        viewModelScope.launch {
+            try {
+                val res = TrackerSync.sync(
+                    selectedIds = p.selectedTrackerSourceIds,
+                    customListUrls = p.customTrackerListUrls,
+                    blacklist = p.blacklistedTrackers.toSet(),
+                )
+                res.onSuccess { list ->
+                    val updated = _torrentPrefs.value.copy(
+                        effectiveTrackers = list,
+                        lastSyncedAtMs = Platform.current.nowMillis(),
+                    )
+                    setTorrentPrefs(updated)
+                    if (force) say("Synced ${list.size} trackers")
+                }.onFailure { err ->
+                    if (force) say("Tracker sync failed: ${err.message ?: "unreachable"}")
+                }
+            } finally {
+                _syncingTrackers.value = false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Pre-downloaded / Local Media Library (read-only scanner + Cinemeta matching)
+    // ------------------------------------------------------------------------------------
+
+    fun setLocalPrefs(prefs: LocalLibraryPrefs) {
+        localStore.savePrefs(prefs)
+        _localLibrary.update { it.copy(prefs = prefs) }
+    }
+
+    fun addLocalFolder(pathOrUri: String) {
+        val clean = pathOrUri.trim()
+        if (clean.isEmpty()) return
+        val cur = _localLibrary.value.prefs
+        if (clean in cur.folders) {
+            scanLocalLibrary()
+            return
+        }
+        val next = cur.copy(folders = cur.folders + clean)
+        setLocalPrefs(next)
+        scanLocalLibrary()
+    }
+
+    fun removeLocalFolder(pathOrUri: String) {
+        val cur = _localLibrary.value.prefs
+        setLocalPrefs(cur.copy(folders = cur.folders - pathOrUri))
+        scanLocalLibrary()
+    }
+
+    fun scanLocalLibrary() {
+        if (_localLibrary.value.scanning) return
+        val prefs = _localLibrary.value.prefs
+        _localLibrary.update { it.copy(scanning = true, lastError = null) }
+        viewModelScope.launch {
+            try {
+                val scanned = LocalLibraryScanner.scanAll(prefs, localStore)
+                _localLibrary.value = scanned
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                _localLibrary.update { it.copy(scanning = false, lastError = t.userMessage()) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Whole-season download: Season-pack first, then consistent highest-priority uploader
+    // ------------------------------------------------------------------------------------
+
+    private val _seasonBusy = MutableStateFlow<Set<String>>(emptySet())
+    val seasonBusy: StateFlow<Set<String>> = _seasonBusy
+
+    fun downloadSeason(meta: MetaDetail, season: Int, videos: List<Video>, notOutIds: Set<String> = emptySet()) {
+        val seasonKey = "${meta.id}|S$season"
+        if (seasonKey in _seasonBusy.value) return
+        if (!_online.value) {
+            say("You are offline")
+            return
+        }
+        val prefs = _smartPrefs.value
+        val existingOffline = _offlineFiles.value
+        val queuedIds = _downloads.value.map { it.videoId }.toSet()
+        val todo = videos.filter { video ->
+            video.id !in notOutIds &&
+                offlineKey(meta.id, video.id) !in existingOffline &&
+                video.id !in queuedIds &&
+                (!prefs.skipWatchedInSeason || !video.watched)
+        }
+        if (todo.isEmpty()) {
+            say("Season $season has no new episodes to download")
+            return
+        }
+        _seasonBusy.update { it + seasonKey }
+        viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                val year = meta.year ?: meta.releaseInfo?.take(4)?.toIntOrNull()
+                fun snapOf(v: Video) = MetaSnapshot(
+                    metaId = meta.id,
+                    kind = meta.kind,
+                    name = meta.name,
+                    year = year,
+                    poster = meta.poster,
+                    background = meta.background,
+                    description = meta.description,
+                    videoId = v.id,
+                    season = v.season ?: season,
+                    episode = v.episode,
+                    episodeTitle = v.title,
+                    episodeOverview = v.overview,
+                    episodeThumbnail = v.thumbnail,
+                )
+
+                // Phase 1: probe first up to 3 episodes to detect a season pack or best consistent uploader.
+                val probeList = todo.take(3)
+                val probeStreams = HashMap<String, List<StreamItem>>()
+                for (v in probeList) {
+                    val snap = snapOf(v)
+                    val wish = prefs.wishFor(snap, meta.runtime, preferPack = prefs.preferSeasonPack, targetSeason = season)
+                    val found = withContext(Dispatchers.Default) {
+                        gatherStreams(core, snap) { isAcceptable(it, wish) }
+                    }
+                    probeStreams[v.id] = found
+                }
+
+                // Check for a shared season-pack hash across probed episodes (or explicit season-pack tag).
+                var chosenPackHash: String? = null
+                if (prefs.preferSeasonPack) {
+                    val hashHits = HashMap<String, Int>()
+                    probeStreams.values.forEach { list ->
+                        list.mapNotNull(::torrentHashOf).distinct().forEach { h ->
+                            hashHits[h] = (hashHits[h] ?: 0) + 1
+                        }
+                    }
+                    val allProbed = probeStreams.values.flatten()
+                    chosenPackHash = allProbed
+                        .filter { isSeasonPack(it, season) || (torrentHashOf(it)?.let { h -> (hashHits[h] ?: 0) >= minOf(2, probeList.size) } == true) }
+                        .sortedByDescending { s ->
+                            val idx = prefs.uploaderOrder.indexOfFirst { u -> u.equals(uploaderOf(s, prefs.uploaderOrder), ignoreCase = true) }
+                            val uBonus = if (idx >= 0) (prefs.uploaderOrder.size - idx) * 100 else 0
+                            uBonus + (if (isSeasonPack(s, season)) 50 else 0)
+                        }
+                        .firstNotNullOfOrNull(::torrentHashOf)
+                }
+
+                // If no season pack, lock onto the highest-priority consistent uploader available.
+                val pinnedUploader: String? = if (chosenPackHash != null) {
+                    probeStreams.values.flatten()
+                        .firstOrNull { torrentHashOf(it) == chosenPackHash }
+                        ?.let { uploaderOf(it, prefs.uploaderOrder) }
+                } else {
+                    prefs.uploaderOrder.firstOrNull { cand ->
+                        probeStreams.values.any { list ->
+                            list.any { s -> uploaderOf(s, prefs.uploaderOrder).equals(cand, ignoreCase = true) }
+                        }
+                    }
+                }
+
+                var queued = 0
+                var skipped = 0
+                val label = when {
+                    chosenPackHash != null -> "Season $season pack${pinnedUploader?.let { " ($it)" }.orEmpty()}"
+                    pinnedUploader != null -> "Season $season ($pinnedUploader)"
+                    else -> "Season $season"
+                }
+                say("Queuing ${todo.size} episodes for $label…")
+
+                for (v in todo) {
+                    val snap = snapOf(v)
+                    val wish = prefs.wishFor(
+                        snap,
+                        meta.runtime,
+                        preferredUploader = pinnedUploader,
+                        preferPack = prefs.preferSeasonPack,
+                        targetSeason = season,
+                    )
+                    val streams = probeStreams[v.id] ?: withContext(Dispatchers.Default) {
+                        gatherStreams(core, snap) { isAcceptable(it, wish) }
+                    }
+                    val ranked = withContext(Dispatchers.Default) {
+                        val base = pickStreams(streams, wish)
+                        if (chosenPackHash != null) {
+                            val packMatches = base.filter { torrentHashOf(it) == chosenPackHash } +
+                                streams.filter { torrentHashOf(it) == chosenPackHash && it.downloadable }
+                            (packMatches + base).distinctBy { it.id }.take(5)
+                        } else base
+                    }
+                    val best = ranked.firstOrNull()
+                    if (best == null) {
+                        skipped++
+                        continue
+                    }
+                    if (!Torrents.gate.before(best, watching = false)) break
+                    val id = queue(core) { startBestDownload(ranked, snap) }
+                    queued++
+                    saveSubtitles(core, id, best, snap)
+                }
+                say(
+                    if (skipped == 0) "Queued $queued episodes for $label"
+                    else "Queued $queued episodes for $label ($skipped had no matching stream)",
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say("Season $season download stopped: ${t.userMessage()}")
+            } finally {
+                _seasonBusy.update { it - seasonKey }
+            }
         }
     }
 

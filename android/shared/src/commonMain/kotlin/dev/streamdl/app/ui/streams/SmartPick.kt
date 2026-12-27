@@ -4,58 +4,141 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.ui.common.formatBytes
 
-// The choice behind the download button of an episode or a movie: which of the addons' streams
-// is the best one within the user's limits. Plain Kotlin, tested on the host (SmartPickTest).
+// The choice behind single-video and whole-season smart downloads. Plain Kotlin (tested on host).
 //
 // Addons describe a stream in free text ("Examplio\n1080p", "Some.Show.S01E02.1080p.WEB-DL...",
 // "👤 120 💾 4.1 GB"): everything here is read from that, and what is not said counts as unknown.
 
-/** What is asked of the stream to download. */
-data class SmartWish(
-    /** The show's or movie's name: its own words ("The Italian Job", "Cam") say nothing about the file. */
-    val title: String,
-    val movie: Boolean,
-    /** Never a larger file, and none whose size is not known. Null: any size. */
-    val limitBytes: Long?,
-    /** 720, 1080 or 2160: never more lines than this. */
-    val maxHeight: Int,
-    /** The length of the video, if known: a file far too small for its resolution looks worse than a lower one. */
-    val minutes: Int? = null,
-    /** Languages (2-letter codes) the user understands: a dub in another one is the last choice. */
-    val languages: Set<String> = setOf("en"),
-    /** Prefer files that bring subtitles: inside, or sent by the addon. */
-    val subtitles: Boolean = true,
-    /** `StreamItem.bingeGroup` of what was downloaded of this show before: more of the same is preferred. */
-    val worked: String? = null,
+/** Default uploader ranking locked to user preference (EZTVx pinned #1). */
+val DEFAULT_UPLOADER_ORDER = listOf(
+    "EZTVx",
+    "QxR",
+    "NeoNoir",
+    "KONTRAST",
+    "ELiTE",
+    "TGx",
+    "YTS",
+    "DHT",
 )
 
-/** The best of [streams] for [wish], or null when none is acceptable. The first of equals wins (the addons' own order). */
+/** What is asked of the stream to download. */
+data class SmartWish(
+    val title: String,
+    val movie: Boolean,
+    val limitBytes: Long?,
+    val maxHeight: Int,
+    val minutes: Int? = null,
+    val languages: Set<String> = setOf("en"),
+    val subtitles: Boolean = true,
+    val worked: String? = null,
+    /** Prefer Torrents (P2P) over HTTP direct links. */
+    val preferTorrents: Boolean = true,
+    /** Fall back to HTTP streams when no acceptable torrent is available. */
+    val allowHttpFallback: Boolean = true,
+    /** Seeders needed for an uploader to earn full priority boost. */
+    val minPreferredSeeders: Int = 15,
+    /** Editable uploader ranking list (highest priority first). */
+    val uploaderOrder: List<String> = DEFAULT_UPLOADER_ORDER,
+    /** Optional uploader pinned for a whole-season consistent download pass. */
+    val preferredUploader: String? = null,
+    /** Prefer matching season packs for whole-season downloads. */
+    val preferSeasonPack: Boolean = false,
+    /** Target season number when evaluating season-pack matches. */
+    val targetSeason: Int? = null,
+)
+
+/** The best of [streams] for [wish], or null when none is acceptable. */
 fun pickStream(streams: List<StreamItem>, wish: SmartWish): StreamItem? = pickStreams(streams, wish).firstOrNull()
 
 /**
- * The best of [streams] for [wish], then what to try when it turns out to be of no use: the next
- * best ones, but none that is much worse. For a link only links: a torrent is asked about first.
+ * The best of [streams] for [wish], then backups if the first turns out unusable.
+ * Honors `preferTorrents`, `allowHttpFallback`, `uploaderOrder`, and `minPreferredSeeders`.
  */
 fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
     val ranked = streams.mapNotNull { stream ->
         val facts = factsOf(stream, wish.title)
         if (!isAcceptable(stream, facts, wish)) return@mapNotNull null
-        val people = if (needsPeople(stream)) peoplePoints(facts.seeders) else 0
+        val isTorrent = needsPeople(stream)
+        if (!isTorrent && wish.preferTorrents && !wish.allowHttpFallback) return@mapNotNull null
+        val people = if (isTorrent) peoplePoints(facts.seeders) else 0
+        val sourceBonus = when {
+            wish.preferTorrents && isTorrent -> TORRENT_PREF_POINTS
+            wish.preferTorrents && !isTorrent -> -HTTP_FALLBACK_PENALTY
+            !wish.preferTorrents && !isTorrent -> TORRENT_PREF_POINTS
+            else -> 0
+        }
+        val uploaderBonus = uploaderPoints(facts.uploader, facts.seeders, isTorrent, wish)
+        val packBonus = if (wish.preferSeasonPack && isSeasonPack(stream, wish.targetSeason)) SEASON_PACK_POINTS else 0
         val worked = if (wish.worked != null && stream.bingeGroup == wish.worked) WORKED_POINTS else 0
-        stream to score(facts, wish) + people + worked
+        stream to (score(facts, wish) + people + sourceBonus + uploaderBonus + packBonus + worked)
     }.sortedByDescending { it.second }
+
     val (best, bestScore) = ranked.firstOrNull() ?: return emptyList()
+    // Keep same transport type when possible (Core only falls back torrent->torrent or http->http unless mixed).
     return ranked
         .filter { (stream, score) -> score >= bestScore - MUCH_WORSE && (needsPeople(best) || !needsPeople(stream)) }
-        .take(1 + OTHERS).map { it.first }
+        .take(1 + OTHERS)
+        .map { it.first }
 }
 
 /** True if [stream] may be downloaded for [wish] at all. */
 fun isAcceptable(stream: StreamItem, wish: SmartWish): Boolean = isAcceptable(stream, factsOf(stream, wish.title), wish)
 
+/** Detects which preferred uploader matches a stream (e.g. "EZTVx", "QxR", "TGx", "YTS", "DHT"). */
+fun uploaderOf(stream: StreamItem, order: List<String> = DEFAULT_UPLOADER_ORDER): String? {
+    val combined = " ${words(listOfNotNull(stream.name, stream.description, stream.filename).joinToString(" "))} "
+    return order.firstOrNull { uploaderMatches(combined, it) }
+}
+
+private fun uploaderMatches(paddedWords: String, tag: String): Boolean {
+    val key = tag.trim().lowercase()
+    val aliases = when (key) {
+        "eztvx" -> listOf("eztvx", "eztv")
+        "tgx" -> listOf("tgx", "galaxyrg", "galaxy rg", "torrentgalaxy")
+        "yts" -> listOf("yts", "yify")
+        "dht" -> listOf("dht")
+        "qxr" -> listOf("qxr")
+        "neonoir" -> listOf("neonoir", "neo noir")
+        "kontrast" -> listOf("kontrast")
+        "elite" -> listOf("elite")
+        else -> listOf(words(key))
+    }
+    return aliases.any { it.isNotBlank() && " $it " in paddedWords }
+}
+
+private fun uploaderPoints(uploader: String?, seeders: Int?, isTorrent: Boolean, wish: SmartWish): Int {
+    if (uploader == null || wish.uploaderOrder.isEmpty()) return 0
+    val idx = wish.uploaderOrder.indexOfFirst { it.equals(uploader, ignoreCase = true) }
+    if (idx < 0) return 0
+    val base = ((wish.uploaderOrder.size - idx) * 28).coerceAtLeast(20)
+    val pinBonus = if (wish.preferredUploader != null && uploader.equals(wish.preferredUploader, ignoreCase = true)) 160 else 0
+    // Full uploader ranking bonus applies when seeders meet minimum healthy threshold (or HTTP / unknown seeders).
+    val healthy = !isTorrent || seeders == null || seeders >= wish.minPreferredSeeders
+    return if (healthy) base + pinBonus else (base / 4)
+}
+
+/** True when a stream looks like a whole-season pack (not a single episode). */
+fun isSeasonPack(stream: StreamItem, targetSeason: Int? = null): Boolean {
+    if (stream.source !is StreamSource.Torrent) return false
+    val raw = listOfNotNull(stream.filename, stream.description, stream.name).joinToString(" ")
+    val lower = raw.lowercase()
+    // Single-episode markers disqualify unless the line explicitly says pack/complete.
+    val hasSingleEp = SINGLE_EP.containsMatchIn(lower)
+    val hasPackWord = PACK_WORDS.containsMatchIn(lower)
+    if (hasSingleEp && !hasPackWord) return false
+    if (targetSeason != null) {
+        val seasonMatch = Regex("""(?i)\b(?:s0?$targetSeason|season[\s._-]*0?$targetSeason)\b""").containsMatchIn(lower)
+        if (!seasonMatch && !hasPackWord) return false
+    }
+    return hasPackWord || SEASON_ONLY.containsMatchIn(lower)
+}
+
+/** Info hash of a torrent stream (lowercase), or null for non-torrents. */
+fun torrentHashOf(stream: StreamItem): String? =
+    (stream.source as? StreamSource.Torrent)?.infoHash?.trim()?.lowercase()?.takeIf { it.length >= 32 }
+
 /**
- * Why [pickStream] found nothing, for the user. Null: there are no streams at all (the streams
- * sheet says that itself). [noTorrents]: why torrents cannot be used (`TorrentGate.whyNot`).
+ * Why [pickStream] found nothing, for the user.
  */
 fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: String? = null): String? {
     if (streams.isEmpty()) return null
@@ -63,6 +146,9 @@ fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: Strin
     if (usable.isEmpty()) {
         return if (noTorrents != null && streams.any { it.source is StreamSource.Torrent }) "$noTorrents."
         else "None of these streams can be downloaded."
+    }
+    if (wish.preferTorrents && !wish.allowHttpFallback && usable.none { it.source is StreamSource.Torrent }) {
+        return "No torrent streams found (HTTP fallback is off)."
     }
     val limit = wish.limitBytes
     if (limit != null && usable.none { s -> factsOf(s, wish.title).sizeBytes.let { it != null && it <= limit } }) {
@@ -74,11 +160,12 @@ fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: Strin
     return "No stream fits your settings. Pick one yourself."
 }
 
-/** "1080p · 3.2 GB": what was picked, for the message. Empty when nothing of it is known. */
+/** "1080p · QxR · 3.2 GB": what was picked, for the message. */
 fun describePick(stream: StreamItem, title: String): String {
     val facts = factsOf(stream, title)
     return listOfNotNull(
         facts.height?.let { if (it == 2160) "4K" else "${it}p" },
+        facts.uploader,
         facts.sizeBytes?.let(::formatBytes),
     ).joinToString(" · ")
 }
@@ -93,25 +180,24 @@ fun runtimeMinutes(runtime: String?): Int? {
 
 private val HOURS = Regex("(\\d+)\\s*h")
 private val MINUTES = Regex("(\\d+)\\s*m")
+private val SINGLE_EP = Regex("""\bs\d{1,2}[\s._-]*e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b""")
+private val SEASON_ONLY = Regex("""\b(?:s\d{1,2}|season[\s._-]*\d{1,2})\b""")
+private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season|complete[\s._-]*series|full[\s._-]*season|pack)\b|📦""")
 
 // ------------------------------------------------------------------------------------------
 // The choice
 // ------------------------------------------------------------------------------------------
 
-/** [evenAlone]: also a torrent that nobody shares. */
 private fun isAcceptable(stream: StreamItem, facts: StreamFacts, wish: SmartWish, evenAlone: Boolean = false): Boolean {
     if (!stream.downloadable || facts.filmedOffScreen || facts.threeD) return false
     if (facts.height != null && facts.height > wish.maxHeight) return false
     if (facts.seeders == 0 && !evenAlone && needsPeople(stream)) return false
     val limit = wish.limitBytes ?: return true
+    // Season packs often list the entire pack size, not a single episode's size.
+    if (wish.preferSeasonPack && isSeasonPack(stream, wish.targetSeason)) return true
     return facts.sizeBytes != null && facts.sizeBytes <= limit
 }
 
-/**
- * The resolution counts most, then where the file was made from, then the size (within the
- * limit more is better). What spoils a file (a dub, no source for it, burnt-in subtitles in
- * another language) costs more than one step of resolution.
- */
 private fun score(facts: StreamFacts, wish: SmartWish): Int {
     var points = when (facts.height) {
         null -> 150
@@ -140,9 +226,7 @@ private fun score(facts: StreamFacts, wish: SmartWish): Int {
         }
     }
     if (facts.hevc) points += 10
-    // Many phones have no decoder for it: it plays, but on the processor.
     if (facts.av1) points -= 40
-    // Without a basis every other screen can show, its colours are wrong there.
     if (facts.onlyDolbyVision) points -= 60
     if (wish.subtitles && facts.subtitles) points += 20
     when (facts.cached) {
@@ -150,7 +234,6 @@ private fun score(facts: StreamFacts, wish: SmartWish): Int {
         false -> points -= 150
         null -> Unit
     }
-    // Seeders say nothing about a file that is ready already.
     if (facts.cached != true && facts.seeders != null) {
         if (facts.seeders == 0) points -= 100 else if (facts.seeders < 4) points -= 40
     }
@@ -159,40 +242,30 @@ private fun score(facts: StreamFacts, wish: SmartWish): Int {
     return points
 }
 
-/** A torrent comes from the people who share it: without enough of them nothing arrives. */
 private fun needsPeople(stream: StreamItem) = stream.source is StreamSource.Torrent
 
-/**
- * A torrent hardly anybody shares takes hours or never ends: a lower resolution (100 points a
- * step) that many share is the better download. The numbers are what the addon last heard of,
- * often a day old, so a few people more or less say little.
- */
 private fun peoplePoints(seeders: Int?): Int = when {
     seeders == null -> -60
     seeders < 3 -> -260
     seeders < 6 -> -160
     seeders < 12 -> -60
-    seeders < 25 -> -20
-    else -> 0
+    seeders < 15 -> -25
+    seeders < 25 -> -5
+    else -> 10
 }
 
-/** Less than one step of resolution: an episode that had to be taken smaller does not make the next ones small. */
 private const val WORKED_POINTS = 60
-
-/** Two steps of resolution, or a dub in another language. */
+private const val TORRENT_PREF_POINTS = 140
+private const val HTTP_FALLBACK_PENALTY = 180
+private const val SEASON_PACK_POINTS = 180
 private const val MUCH_WORSE = 220
-
-/** Streams to try after the best one (the core takes no more). */
 private const val OTHERS = 4
-
-/** With no limit the points for size go up to this. */
 private const val NO_LIMIT_SCALE = 40_000_000_000L
 
 // ------------------------------------------------------------------------------------------
 // What a stream's texts say
 // ------------------------------------------------------------------------------------------
 
-/** What the file was made from. */
 internal enum class MadeFrom(val points: Int, vararg val names: String) {
     REMUX(60, "remux", "bdremux"),
     WEBRIP(35, "webrip", "web rip"),
@@ -207,27 +280,23 @@ internal class StreamFacts(
     val height: Int?,
     val sizeBytes: Long?,
     val made: MadeFrom,
-    /** CAM, telesync and the like, or a screener. */
     val filmedOffScreen: Boolean,
     val threeD: Boolean,
     val hevc: Boolean,
     val av1: Boolean,
     val onlyDolbyVision: Boolean,
-    /** The file is ready (true) or has to be fetched first (false); null: not said. */
     val cached: Boolean?,
     val seeders: Int?,
     val subtitles: Boolean,
     val burntInSubtitles: Boolean,
-    /** Audio languages it names (2-letter codes; "?" for one not known here). */
     val audio: Set<String>,
-    /** "Dual audio", "Multi": the original sound is most likely among them. */
     val severalLanguages: Boolean,
+    val uploader: String?,
 ) {
     fun isForeignDub(understood: Set<String>): Boolean =
         audio.isNotEmpty() && !severalLanguages && audio.none { it in understood || it in ORIGINAL_SOUND }
 
     private companion object {
-        /** Films are hardly ever dubbed into these: such a tag means the original sound. */
         val ORIGINAL_SOUND = setOf("ja", "ko", "zh")
     }
 }
@@ -236,7 +305,6 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
     val name = stream.name.orEmpty()
     val description = stream.description.orEmpty()
     val titleWords = words(title)
-    // The addon's label is about the file only; the other lines can start with the title's name.
     val label = words(name)
     val lines = (listOfNotNull(stream.filename) + description.lines()).map { aboutTheFile(it, titleWords) }
     val text = lines.joinToString(" ", prefix = " ", postfix = " ")
@@ -248,7 +316,6 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
         height = heightIn(" $label ") ?: heightIn(text),
         sizeBytes = stream.sizeBytes?.takeIf { it > 0 } ?: sizeIn(description) ?: sizeIn(name),
         made = MadeFrom.entries.firstOrNull { made -> made.names.any { " $it " in all } } ?: MadeFrom.UNKNOWN,
-        // The label can be the title ("Cam"): then only the rest counts.
         filmedOffScreen = OFF_SCREEN.any { " $it " in text || (" $it " in " $label " && " $it " !in " $titleWords ") },
         threeD = says("3d", "hsbs", "h sbs", "half sbs", "hou", "half ou"),
         hevc = says("hevc", "x265", "h265", "h 265", "x 265"),
@@ -260,10 +327,10 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
         burntInSubtitles = BURNT_IN.any { " $it " in text },
         audio = flagsIn(description) + flagsIn(name) + LANGUAGE_WORDS.filterKeys { " $it " in text }.values,
         severalLanguages = says("multi", "dual", "dual audio", "multi audio", "multi5", "multi6"),
+        uploader = uploaderOf(stream),
     )
 }
 
-/** Lower case words with single spaces: "Some.Show.S01E02.WEB-DL" -> "some show s01e02 web dl". */
 private fun words(text: String): String {
     val out = StringBuilder(text.length)
     for (c in text) {
@@ -272,7 +339,6 @@ private fun words(text: String): String {
     return out.trimEnd().toString()
 }
 
-/** The words of a line that are about the file, without the title before the year, the episode or the resolution. */
 private fun aboutTheFile(line: String, titleWords: String): String {
     val text = words(line.trim().replace(FILE_ENDING, ""))
     val marker = AFTER_THE_TITLE.find(text)
@@ -283,7 +349,6 @@ private fun aboutTheFile(line: String, titleWords: String): String {
 private val FILE_ENDING = Regex("\\.(?:mkv|mp4|m4v|avi|ts|m2ts|mts|webm|mov|wmv|mpg)$", RegexOption.IGNORE_CASE)
 private val AFTER_THE_TITLE = Regex("\\b(?:(?:19|20)\\d\\d|s\\d{1,2} ?e\\d{1,3}|s\\d{1,2}|\\d{1,2}x\\d{2,3}|season \\d{1,2}|2160p|1080p|720p|480p)\\b")
 
-/** The lines of the picture. "1080p" before "4K": "4K remastered 1080p" is a 1080p file. */
 private fun heightIn(text: String): Int? {
     for ((height, names) in HEIGHTS) if (names.any { it in text }) return height
     return null
@@ -323,10 +388,6 @@ private const val SIZE = "(\\d+(?:[.,]\\d+)?)\\s?([KMGT])i?B\\b"
 private val MARKED_SIZE = Regex("💾\\s*$SIZE", RegexOption.IGNORE_CASE)
 private val ANY_SIZE = Regex("\\b$SIZE", RegexOption.IGNORE_CASE)
 
-/**
- * The file's size in an addon's text: the one behind the disk sign (a season pack can name the
- * whole pack's too), else the first. Addons count 1024 MB to the GB, whatever they call it.
- */
 internal fun sizeIn(text: String): Long? {
     val match = MARKED_SIZE.find(text) ?: ANY_SIZE.find(text) ?: return null
     val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
@@ -348,7 +409,6 @@ private fun cachedIn(text: String): Boolean? = when {
     else -> null
 }
 
-/** The languages of the flags in a text ("🇬🇧 / 🇮🇹"): a flag is two "regional indicator" letters. */
 private fun flagsIn(text: String): Set<String> {
     var out: MutableSet<String>? = null
     var i = 0

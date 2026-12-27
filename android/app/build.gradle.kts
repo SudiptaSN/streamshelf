@@ -40,12 +40,12 @@ android {
     defaultConfig {
         applicationId = "io.github.adamcelermajer.streamdl"
         // -PtvBuild: a build for TV boxes beside the official app, never in its place (other key).
-        if (providers.gradleProperty("tvBuild").isPresent) applicationIdSuffix = ".tv"
+        applicationIdSuffix = if (providers.gradleProperty("tvBuild").isPresent) ".tv" else ".plus"
         minSdk = 26
         targetSdk = 37
         versionCode = 26
         versionName = "0.7.5"
-        if (providers.gradleProperty("tvBuild").isPresent) versionNameSuffix = "-tv"
+        versionNameSuffix = if (providers.gradleProperty("tvBuild").isPresent) "-tv" else "-plus"
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.

@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use tokio::runtime::Runtime;
 
-use crate::types::{BridgeConfig, CoreError, CoreEvent, CoreResult, TorrentOptions};
+use crate::types::{BridgeConfig, CoreError, CoreEvent, CoreResult, DownloadEngineOptions, TorrentOptions};
 use crate::EventListener;
 
 /// The one tokio runtime of the app (multi-thread). Everything async runs on it: exported async
@@ -92,6 +92,7 @@ pub struct Ctx {
     listener: Box<dyn EventListener>,
     online: AtomicBool,
     torrents: RwLock<Option<TorrentOptions>>,
+    download_engine: RwLock<DownloadEngineOptions>,
     metered: AtomicBool,
 }
 
@@ -121,6 +122,7 @@ impl Ctx {
             listener,
             online: AtomicBool::new(config.online),
             torrents: RwLock::new(config.torrents.clone()),
+            download_engine: RwLock::new(config.download_engine.clone().unwrap_or_default()),
             metered: AtomicBool::new(config.metered),
             config,
         });
@@ -205,6 +207,14 @@ impl Ctx {
 
     pub fn set_torrent_options(&self, options: TorrentOptions) {
         *self.torrents.write().unwrap_or_else(|e| e.into_inner()) = Some(options);
+    }
+
+    pub fn download_engine_options(&self) -> DownloadEngineOptions {
+        self.download_engine.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_download_engine_options(&self, options: DownloadEngineOptions) {
+        *self.download_engine.write().unwrap_or_else(|e| e.into_inner()) = options;
     }
 
     /// Torrents are fetched: turned on, and the notice was accepted.
