@@ -164,18 +164,22 @@ fun NewEpisodesState.hasCards(): Boolean = episodeCards(episodes, Clock.System.n
 @Composable
 private fun Card(card: EpisodeCard, onClick: () -> Unit) {
     val e = card.episode
-    Column(Modifier.width(176.dp).clip(MaterialTheme.shapes.small).clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.small), onClick = onClick)) {
+    // Clip only the artwork, never the text column: a rounded corner clip on the outer Column
+    // cuts into the bottom-left of labels like "S01E01" and shaves curved fonts on the left edge.
+    Column(Modifier.width(176.dp).clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.small), onClick = onClick)) {
         EpisodeArtwork(e.thumbnail, e.poster, e.name, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small), showTitle = false)
-        Text(
-            card.day, style = MaterialTheme.typography.labelSmall, color = if (card.out) Palette.Amber else Palette.TextDim,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
-        )
-        Text(e.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val more = if (card.more > 0) "+${card.more} more" else null
-        Text(
-            listOfNotNull(episodeCode(e.season, e.episode) ?: e.title.ifBlank { null }, more).joinToString(" · "),
-            style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.padding(start = 2.dp, end = 2.dp, top = 6.dp, bottom = 2.dp)) {
+            Text(
+                card.day, style = MaterialTheme.typography.labelSmall, color = if (card.out) Palette.Amber else Palette.TextDim,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(e.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val more = if (card.more > 0) "+${card.more} more" else null
+            Text(
+                listOfNotNull(episodeCode(e.season, e.episode) ?: e.title.ifBlank { null }, more).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

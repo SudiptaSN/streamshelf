@@ -106,7 +106,7 @@ private fun SimilarPosterCard(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        modifier = modifier.clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(

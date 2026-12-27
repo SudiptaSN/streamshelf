@@ -244,6 +244,12 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     PageRow("Default handler (magnet / .torrent)", value = "Open Settings") {
                         Platform.current.openDefaultAppsSettings()?.let(app::say)
                     }
+                    Text(
+                        "Android 12+ shows \"0 verified links\" there because it only lists web domains. Tap any magnet: link or .torrent file and pick VeloDL → Always.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
                 }
             }
 

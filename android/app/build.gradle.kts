@@ -43,8 +43,8 @@ android {
         applicationIdSuffix = if (providers.gradleProperty("tvBuild").isPresent) ".tv" else ".plus"
         minSdk = 26
         targetSdk = 37
-        versionCode = 26
-        versionName = "0.7.5"
+        versionCode = 27
+        versionName = "0.7.5.1"
         versionNameSuffix = if (providers.gradleProperty("tvBuild").isPresent) "-tv" else "-plus"
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
