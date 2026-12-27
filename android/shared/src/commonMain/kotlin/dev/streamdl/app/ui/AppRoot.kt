@@ -20,12 +20,16 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -62,6 +66,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -124,6 +129,8 @@ import dev.streamdl.app.ui.search.SearchScreen
 import dev.streamdl.app.ui.settings.SettingsScreen
 import dev.streamdl.app.ui.streams.TorrentQuestions
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.royalBackdrop
+import dev.streamdl.app.ui.theme.royalGlass
 import dev.streamdl.app.ui.theme.StreamDlTheme
 import dev.streamdl.app.ui.tv.BarPlace
 import dev.streamdl.app.ui.tv.LocalInFront
@@ -212,14 +219,14 @@ fun StreamDlRoot(startRoute: String? = null) {
         // A link or a notification that started the app is taken up afterwards.
         val firstStart by app.firstStart.collectAsStateWithLifecycle()
         if (startRoute == null && firstStart != false) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { if (firstStart == true) FirstStart(app) }
+            Surface(Modifier.fillMaxSize().then(if (onTv) Modifier else Modifier.royalBackdrop()), color = if (onTv) MaterialTheme.colorScheme.background else Color.Transparent) { if (firstStart == true) FirstStart(app) }
             if (onTv) StartScene()
             LaunchedEffect(firstStart) { if (firstStart == true) Start.ready = true }
             return@StreamDlTheme
         }
         TorrentQuestions()
 
-        BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.background(MaterialTheme.colorScheme.background))) {
+        BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.royalBackdrop())) {
             // Everything on a television stands before one picture.
             if (onTv) SceneLayer()
             val sizeClass = WindowSizeClass.calculateFromSize(DpSize(maxWidth, maxHeight))
@@ -248,7 +255,15 @@ fun StreamDlRoot(startRoute: String? = null) {
                 if (showRail) {
                     val shown = remember { FocusRequester() }
                     // From the page, the remote comes to the tab that is open, not to the one beside it.
-                    NavigationRail(if (onTv) Modifier.focusProperties { onEnter = { shown.requestFocus() } }.focusGroup() else Modifier, containerColor = Palette.Night) {
+                    NavigationRail(
+                        if (onTv) Modifier.focusProperties { onEnter = { shown.requestFocus() } }.focusGroup()
+                        else Modifier.drawWithContent {
+                            drawContent()
+                            val px = 0.8.dp.toPx()
+                            drawRect(Palette.CardRimBottom, topLeft = Offset(size.width - px, 0f), size = Size(px, size.height))
+                        },
+                        containerColor = if (onTv) Palette.Night else Color(0xD40C111E),
+                    ) {
                         Spacer(Modifier.size(8.dp))
                         Tab.entries.forEach { tab ->
                             NavigationRailItem(
@@ -259,7 +274,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                 modifier = if ((if (topLevel) route else parentTab) == tab.route) Modifier.focusRequester(shown) else Modifier,
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
-                                    indicatorColor = Palette.AmberDeep,
+                                    indicatorColor = if (onTv) Palette.AmberDeep else Palette.Amber.copy(alpha = 0.16f),
                                     unselectedIconColor = Palette.TextFaint, unselectedTextColor = Palette.TextFaint,
                                 ),
                             )
@@ -269,32 +284,49 @@ fun StreamDlRoot(startRoute: String? = null) {
                 Scaffold(
                     // Without the rail nothing keeps the page clear of a camera cut-out at the side.
                     modifier = Modifier.weight(1f).then(if (showRail) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))),
-                    containerColor = if (onTv) Color.Transparent else MaterialTheme.colorScheme.background,
+                    containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets.navigationBars,
-                    snackbarHost = { SnackbarHost(snackbar) { if (onTv) TvNote(it.visuals.message) else Snackbar(it) } },
+                    snackbarHost = {
+                        SnackbarHost(snackbar) {
+                            if (onTv) TvNote(it.visuals.message)
+                            else Snackbar(
+                                it,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).royalGlass(RoundedCornerShape(18.dp), strong = true),
+                                containerColor = Color.Transparent,
+                                contentColor = Palette.Text,
+                                actionColor = Palette.Amber,
+                            )
+                        }
+                    },
                     bottomBar = belowListenBar(atTheEdge = wide || !topLevel) {
                         if (!wide && topLevel) {
                             val tabTextScale = barTextScale(barWidth)
-                            NavigationBar(
-                                // A hairline between the page and the bar.
-                                Modifier.drawWithContent {
-                                    drawContent()
-                                    drawRect(Palette.Line, size = Size(size.width, 1.dp.toPx()))
-                                },
-                                containerColor = Palette.Night, tonalElevation = 0.dp,
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .royalGlass(RoundedCornerShape(28.dp), strong = true),
                             ) {
-                                Tab.entries.forEach { tab ->
-                                    NavigationBarItem(
-                                        selected = route == tab.route,
-                                        onClick = { tabTap(tab) },
-                                        icon = { TabIcon(tab, activeCount) },
-                                        label = { TabLabel(tab, tabTextScale) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
-                                            indicatorColor = Palette.AmberDeep,
-                                            unselectedIconColor = Palette.TextFaint, unselectedTextColor = Palette.TextFaint,
-                                        ),
-                                    )
+                                NavigationBar(
+                                    modifier = Modifier.height(66.dp),
+                                    containerColor = Color.Transparent,
+                                    tonalElevation = 0.dp,
+                                    windowInsets = WindowInsets(0, 0, 0, 0),
+                                ) {
+                                    Tab.entries.forEach { tab ->
+                                        NavigationBarItem(
+                                            selected = route == tab.route,
+                                            onClick = { tabTap(tab) },
+                                            icon = { TabIcon(tab, activeCount) },
+                                            label = { TabLabel(tab, tabTextScale) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
+                                                indicatorColor = Palette.Amber.copy(alpha = 0.16f),
+                                                unselectedIconColor = Palette.TextFaint, unselectedTextColor = Palette.TextFaint,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -7,8 +7,12 @@ A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader bui
 ## Key Features
 
 - **Pre-downloaded Local Media Library (read-only)**
-  - Recursively scans existing plain video folders (SAF picker or optional **All files access** for direct `Download/movies trf` scanning) without requiring `.streamdl.json` or writing anything into your folders.
+  - Recursively scans existing plain video folders you pick via the system folder picker (or optional **All files access** for direct scanning of folders such as `Download/Movies`) without requiring `.streamdl.json` or writing anything into your folders.
   - Parses movie and episode filenames (`S01E01`, `1x02`, `Season X`, `YYYY`), matches IMDb IDs/posters via Cinemeta (cached in app-private storage), shows items under **Downloads → Local Library**, and plays matching local files directly from title detail pages.
+- **Royal Obsidian & Champagne Gold Design**
+  - Velvet midnight-obsidian canvas with subtle imperial sapphire and antique gold ambient glows, lightweight frosted glass floating bottom dock, top-lit specular glass card rims, and a custom brushed-gold adaptive icon.
+- **Grouped Show Downloads**
+  - Multiple downloading episodes from the same series automatically collapse into one show group card with combined size, progress, speed, ETA, and group Pause / Resume / Cancel controls (single movie downloads remain ungrouped).
 - **Motrix-style BitTorrent Tracker Management**
   - Master **`Inject curated trackers`** toggle (skipped automatically for private torrents).
   - Multi-select chip + dropdown source picker with **6 built-in curated lists** (`ngosang/trackerslist`, `XIU2/TrackersListCollection`, `DeSireFire/animeTrackerList` — Direct & CDN; 3 Direct lists ON by default) plus custom remote `.txt` list URLs and individual custom trackers.

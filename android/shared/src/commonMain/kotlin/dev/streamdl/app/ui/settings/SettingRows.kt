@@ -38,15 +38,16 @@ import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.KeyboardArrowRight
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.royalCard
 
 // Settings are rows: a name, and what is chosen. The choices are in a menu, not on the page.
 
-/** Rows that belong together. */
+/** Frosted luxury panel grouping related settings rows. */
 @Composable
 internal fun Card(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(Palette.Night).padding(vertical = 6.dp)) {
+    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().royalCard(MaterialTheme.shapes.large).padding(vertical = 8.dp)) {
         if (title != null) {
-            Text(title.uppercase(), style = Overline, color = Palette.Amber, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp))
+            Text(title.uppercase(), style = Overline, color = Palette.Amber, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 4.dp))
         }
         content()
     }

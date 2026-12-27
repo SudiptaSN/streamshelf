@@ -84,7 +84,7 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.SQUARE -> 1f
 }
 
-private val PlaceholderBrush by lazy { Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate)) }
+private val PlaceholderBrush by lazy { Brush.linearGradient(listOf(Color(0xFF1A243A), Color(0xFF0E1422))) }
 
 /**
  * An image over a tinted placeholder that shows the title while (or if) there is no picture.
@@ -187,7 +187,7 @@ fun EpisodeArtwork(
 @Composable
 fun TextTile(name: String, modifier: Modifier = Modifier, backdrop: String? = null, icon: ImageVector? = null) {
     val model = imageModel(backdrop)
-    Box(modifier.background(PlaceholderBrush).border(1.dp, Palette.Line, MaterialTheme.shapes.small)) {
+    Box(modifier.background(PlaceholderBrush).border(0.75.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)) {
         if (model != null) {
             AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.18f, modifier = Modifier.fillMaxSize())
         }
@@ -241,7 +241,10 @@ private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
 @Composable
 private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null, remote: Boolean = false) {
     var failed by remember(source) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).remoteFrame(remote, MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)) {
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).remoteFrame(remote, MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)
+            .then(if (onTv) Modifier else Modifier.border(0.6.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)),
+    ) {
         if (asText || failed) TextTile(name, Modifier.fillMaxSize(), backdrop = source.takeIf { !failed }, icon = kindIcon(kind).takeIf { it != Icons.Rounded.Movie })
         else TitlePicture(kind, source, name, shape, Modifier.fillMaxSize(), showTitle = false, onFailed = { failed = true })
         if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
@@ -292,7 +295,7 @@ fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = 
 
 @Composable
 fun RoundProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 5.dp) {
-    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(Palette.Line)) {
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(if (onTv) Palette.Line else Color(0x28FFFFFF))) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(color))
     }
 }
@@ -406,7 +409,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: @Composa
 @Composable
 fun Tag(text: String, color: Color, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     Row(
-        modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f)).border(0.6.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

@@ -1,6 +1,7 @@
 package dev.streamdl.app.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,7 +103,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Palette.Slate,
+        containerColor = Color(0xF212192A),
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Trackers")
@@ -113,7 +114,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 // Master toggle
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Palette.Night).clickable {
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x9E0B101C)).border(0.6.dp, Palette.CardRimBottom, RoundedCornerShape(12.dp)).clickable {
                         app.setTorrentPrefs(prefs.copy(injectCuratedTrackers = !prefs.injectCuratedTrackers))
                     }.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -264,7 +265,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
                 }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 230.dp).clip(RoundedCornerShape(8.dp)).background(Palette.Night),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 230.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x9E0B101C)).border(0.6.dp, Palette.CardRimBottom, RoundedCornerShape(12.dp)),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     if (tab == 0) {
@@ -280,7 +281,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
                         } else {
                             items(effectiveFiltered, key = { it.url }) { entry ->
                                 val dotColor = when (entry.healthy) {
-                                    true -> Color(0xFF4CAF50)
+                                    true -> Palette.Mint
                                     false -> Palette.Rose
                                     null -> Palette.TextFaint
                                 }
@@ -361,13 +362,13 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun SourceBadge(text: String) {
     val bg = when (text) {
-        "Direct" -> Palette.Amber.copy(alpha = 0.2f)
-        "CDN" -> Color(0xFF42A5F5).copy(alpha = 0.22f)
+        "Direct" -> Palette.Amber.copy(alpha = 0.16f)
+        "CDN" -> Palette.Sapphire.copy(alpha = 0.18f)
         else -> Palette.Slate
     }
     val fg = when (text) {
         "Direct" -> Palette.Amber
-        "CDN" -> Color(0xFF90CAF9)
+        "CDN" -> Palette.Sapphire
         else -> Palette.TextDim
     }
     Text(

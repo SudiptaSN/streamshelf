@@ -3,6 +3,7 @@ package dev.streamdl.app.ui.home
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -121,6 +122,7 @@ import dev.streamdl.app.ui.icons.Search
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
 import dev.streamdl.app.ui.theme.poster
+import dev.streamdl.app.ui.theme.royalGlass
 import dev.streamdl.app.ui.tv.MessagePage
 import dev.streamdl.app.ui.tv.Plan
 import dev.streamdl.app.ui.tv.PosterWidth
@@ -484,16 +486,16 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = PageSide, end = PageSide - 8.dp, top = PageTop, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppPicture("mark", Modifier.size(40.dp).clip(CircleShape))
+        AppPicture("mark", Modifier.size(40.dp).clip(CircleShape).border(0.75.dp, Palette.CardRimTop, CircleShape))
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
             Row(
-                Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Palette.Slate)
+                Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp).royalGlass(CircleShape)
                     .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = Palette.Amber.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
                 TextScale { Text("Search", style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
@@ -512,6 +514,7 @@ private fun Featured(item: MetaPreview, modifier: Modifier = Modifier, onClick: 
             .heightIn(min = featuredHeight())
             .remoteFrame(touches.hasRemote(), MaterialTheme.shapes.large, grows = 1f)
             .clip(MaterialTheme.shapes.large)
+            .then(if (onTv) Modifier else Modifier.border(0.8.dp, Brush.verticalGradient(listOf(Palette.GlassRimTop, Palette.GlassRimBottom)), MaterialTheme.shapes.large))
             .posterClick(touches, onClick),
     ) {
         if (onTv) {
@@ -522,7 +525,7 @@ private fun Featured(item: MetaPreview, modifier: Modifier = Modifier, onClick: 
             }
         } else {
             WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Ink.copy(alpha = 0.9f)))))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x55080B14), Palette.Ink.copy(alpha = 0.94f)))))
         }
         // (The largest text sizes make the picture higher, not the title shorter.)
         Column(Modifier.align(Alignment.BottomStart).then(if (onTv) Modifier.fillMaxWidth(0.6f) else Modifier).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
@@ -581,6 +584,7 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
     Column(Modifier.width(132.dp)) {
         Box(
             modifier.fillMaxWidth().aspectRatio(2f / 3f).remoteFrame(touches.hasRemote(), MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)
+                .border(0.6.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)
                 .combinedClickable(
                     interactionSource = touches,
                     indication = if (onTv) null else LocalIndication.current,
@@ -593,10 +597,11 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
             Artwork(item.poster, item.name, Modifier.fillMaxSize(), showTitle = false)
             // A play badge: the tap continues the title.
             Box(
-                Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Palette.Ink.copy(alpha = 0.6f)),
+                Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color(0xB80B101D))
+                    .border(0.8.dp, Palette.GlassRimTop, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.Text, modifier = Modifier.size(24.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(24.dp))
             }
             ThinProgress(item.progress, Modifier.align(Alignment.BottomCenter), height = 4.dp)
             NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd))

@@ -1,5 +1,7 @@
 package dev.streamdl.app.ui.downloads
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -92,6 +96,7 @@ import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.Refresh
 import dev.streamdl.app.ui.theme.Overline
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.royalCard
 import dev.streamdl.app.ui.tv.episodeWords
 import kotlin.coroutines.resume
 import kotlinx.coroutines.cancel
@@ -131,6 +136,8 @@ fun DownloadsScreen(
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     var showMagnetDialog by remember { mutableStateOf(false) }
     var magnetInput by remember { mutableStateOf("") }
+    val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
+    val queueEntries = remember(downloads) { groupActiveDownloads(downloads) }
 
     val library = offline
     val shows = library?.shows.orEmpty()
@@ -202,12 +209,51 @@ fun DownloadsScreen(
                         }
                     }
                 }
-                items(downloads, key = { "q:${it.id}" }, contentType = { "download" }) { item ->
-                    DownloadRow(
-                        item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
-                        onOtherStream = { otherStream(item) },
-                        onCancel = { cancel(item) },
-                    )
+                items(queueEntries, key = { it.key }, contentType = { if (it is QueueEntry.Group) "downloadGroup" else "download" }) { entry ->
+                    when (entry) {
+                        is QueueEntry.Single -> {
+                            val item = entry.item
+                            DownloadRow(
+                                item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
+                                onOtherStream = { otherStream(item) },
+                                onCancel = { cancel(item) },
+                            )
+                        }
+                        is QueueEntry.Group -> {
+                            val expanded = expandedGroups[entry.metaId] == true
+                            ShowDownloadGroupCard(
+                                group = entry,
+                                expanded = expanded,
+                                onToggleExpand = { expandedGroups[entry.metaId] = !expanded },
+                                onOpenShow = { onOpenTitle(entry.kind, entry.metaId) },
+                                onPauseAll = {
+                                    entry.items.filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
+                                        .forEach { app.pause(it.id) }
+                                },
+                                onResumeAll = {
+                                    entry.items.forEach {
+                                        when (it.state) {
+                                            DownloadState.PAUSED -> app.resume(it.id)
+                                            DownloadState.FAILED -> app.retry(it.id)
+                                            else -> Unit
+                                        }
+                                    }
+                                },
+                                onCancelAll = {
+                                    pending = PendingDelete(
+                                        "Cancel ${entry.title} downloads?",
+                                        "${entry.items.size} items in queue",
+                                        confirm = "Cancel all",
+                                    ) { entry.items.forEach { app.cancel(it.id) } }
+                                },
+                                onPauseItem = { app.pause(it.id) },
+                                onResumeItem = { app.resume(it.id) },
+                                onRetryItem = { app.retry(it.id) },
+                                onOtherStreamItem = otherStream,
+                                onCancelItem = cancel,
+                            )
+                        }
+                    }
                 }
             }
             if (hasOffline) {
@@ -307,7 +353,7 @@ fun DownloadsScreen(
     if (showMagnetDialog) {
         AlertDialog(
             onDismissRequest = { showMagnetDialog = false },
-            containerColor = Palette.Slate,
+            containerColor = Color(0xF212192A),
             title = { Text("Add Magnet Link") },
             text = {
                 OutlinedTextField(
@@ -346,7 +392,14 @@ internal fun OfflineMovie.playRequest() = PlayRequest(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorageBar(stats: StorageStats, online: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = PageSide, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PageSide, vertical = 6.dp)
+            .royalCard(RoundedCornerShape(20.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         // The volume's size is not always known (0): then there are two figures and no bar.
         val known = stats.totalBytes > 0
         val otherBytes = (stats.totalBytes - stats.freeBytes - stats.downloadsBytes).coerceAtLeast(0)
@@ -355,11 +408,11 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
             // A small download still gets a visible sliver.
             val app = (stats.downloadsBytes.toFloat() / total).coerceIn(0f, 1f).let { if (it > 0f) it.coerceAtLeast(0.01f) else 0f }
             val other = (otherBytes.toFloat() / total).coerceIn(0f, 1f - app)
-            Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(FreeColor)) {
-                if (app > 0f) Box(Modifier.weight(app).height(8.dp).background(Palette.Amber))
-                if (other > 0f) Box(Modifier.weight(other).height(8.dp).background(OtherColor))
+            Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)).background(FreeColor)) {
+                if (app > 0f) Box(Modifier.weight(app).height(7.dp).background(Palette.Amber))
+                if (other > 0f) Box(Modifier.weight(other).height(7.dp).background(OtherColor))
                 val free = 1f - app - other
-                if (free > 0f) Box(Modifier.weight(free).height(8.dp))
+                if (free > 0f) Box(Modifier.weight(free).height(7.dp))
             }
         }
         // Wraps with large text: each figure stays whole on its line.
@@ -368,7 +421,7 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Legend(Palette.Amber, "StreamDL ${formatBytes(stats.downloadsBytes)}")
+            Legend(Palette.Amber, "VeloDL ${formatBytes(stats.downloadsBytes)}")
             if (known) Legend(OtherColor, "Other ${formatBytes(otherBytes)}")
             Legend(FreeColor, "Free ${formatBytes(stats.freeBytes)}", outlined = true)
             if (!online) Text("OFFLINE", style = Overline, color = Palette.Rose)
@@ -376,8 +429,8 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
     }
 }
 
-/** The storage bar's other apps and free space: grey tones that still read on the dark page. */
-private val OtherColor = Color(0xFF8A8176)
+/** The storage bar's other apps and free space: refined slate tones matching Royal Obsidian. */
+private val OtherColor = Color(0xFF5A6B8C)
 private val FreeColor = Palette.Line
 
 @Composable
@@ -389,18 +442,220 @@ private fun Legend(color: Color, text: String, outlined: Boolean = false) {
     }
 }
 
+internal sealed class QueueEntry(val key: String) {
+    data class Single(val item: DownloadItem) : QueueEntry("q:${item.id}")
+    data class Group(
+        val metaId: String,
+        val title: String,
+        val kind: String,
+        val poster: String?,
+        val items: List<DownloadItem>,
+    ) : QueueEntry("qg:$metaId")
+}
+
+/**
+ * Groups multiple queued/active items sharing the same [DownloadItem.metaId] into a single
+ * collapsible show card, keeping single movie/standalone downloads ungrouped.
+ */
+internal fun groupActiveDownloads(downloads: List<DownloadItem>): List<QueueEntry> {
+    val counts = downloads.filter { it.metaId.isNotBlank() }.groupingBy { it.metaId }.eachCount()
+    val byMeta = downloads.filter { it.metaId.isNotBlank() }.groupBy { it.metaId }
+    val emitted = mutableSetOf<String>()
+    return buildList {
+        for (item in downloads) {
+            val count = if (item.metaId.isBlank()) 1 else (counts[item.metaId] ?: 1)
+            if (count <= 1) {
+                add(QueueEntry.Single(item))
+            } else if (emitted.add(item.metaId)) {
+                val groupItems = byMeta[item.metaId].orEmpty()
+                add(
+                    QueueEntry.Group(
+                        metaId = item.metaId,
+                        title = groupItems.firstOrNull { it.title.isNotBlank() }?.title ?: item.metaId,
+                        kind = item.kind,
+                        poster = groupItems.firstOrNull { !it.poster.isNullOrBlank() }?.poster,
+                        items = groupItems,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+internal data class GroupSummary(
+    val downloadedBytes: Long,
+    val totalBytes: Long?,
+    val progress: Float,
+    val speedBps: Long,
+    val etaSecs: Long?,
+    val activeCount: Int,
+    val failedCount: Int,
+    val pausedCount: Int,
+    val anyRunning: Boolean,
+    val allFailed: Boolean,
+)
+
+internal fun summarizeGroup(items: List<DownloadItem>): GroupSummary {
+    val downloaded = items.sumOf { it.downloadedBytes }
+    val allHaveTotals = items.all { (it.totalBytes ?: 0L) > 0L }
+    val knownTotal = items.sumOf { it.totalBytes?.takeIf { b -> b > 0 } ?: 0L }
+    val totalBytes = knownTotal.takeIf { allHaveTotals && it > 0L }
+    val progress = when {
+        totalBytes != null -> (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f)
+        items.isNotEmpty() -> (items.sumOf { it.progress.toDouble() } / items.size).toFloat().coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val activeCount = items.count { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
+    val failedCount = items.count { it.state == DownloadState.FAILED }
+    val pausedCount = items.count { it.state == DownloadState.PAUSED }
+    val speed = items.filter { it.state == DownloadState.DOWNLOADING }.sumOf { it.speedBps }
+    val remaining = if (totalBytes != null) (totalBytes - downloaded).coerceAtLeast(0L) else 0L
+    val eta = if (speed > 0L && remaining > 0L) remaining / speed else null
+    val anyRunning = activeCount > 0
+    val allFailed = !anyRunning && failedCount == items.size
+    return GroupSummary(downloaded, totalBytes, progress, speed, eta, activeCount, failedCount, pausedCount, anyRunning, allFailed)
+}
+
+@Composable
+private fun ShowDownloadGroupCard(
+    group: QueueEntry.Group,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onOpenShow: () -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onCancelAll: () -> Unit,
+    onPauseItem: (DownloadItem) -> Unit,
+    onResumeItem: (DownloadItem) -> Unit,
+    onRetryItem: (DownloadItem) -> Unit,
+    onOtherStreamItem: (DownloadItem) -> Unit,
+    onCancelItem: (DownloadItem) -> Unit,
+) {
+    val summary = remember(group.items) { summarizeGroup(group.items) }
+    val chevronAngle by animateFloatAsState(if (expanded) 90f else 0f, label = "groupChevron")
+    val barColor = when {
+        summary.allFailed -> Palette.Rose
+        summary.anyRunning -> Palette.Amber
+        else -> Palette.TextFaint
+    }
+    val epLabel = if (group.kind == "series") {
+        "${group.items.size} episodes"
+    } else {
+        "${group.items.size} files"
+    }
+    val stateParts = buildList {
+        add(epLabel)
+        if (summary.activeCount > 0) add("${summary.activeCount} active")
+        if (summary.pausedCount > 0 && summary.activeCount == 0 && !summary.allFailed) add("${summary.pausedCount} paused")
+        if (summary.failedCount > 0) add("${summary.failedCount} failed")
+    }
+    val sizeParts = buildList {
+        if (summary.totalBytes != null) {
+            add("${formatBytes(summary.downloadedBytes)}\u00A0of\u00A0${formatBytes(summary.totalBytes)}")
+            add("${(summary.progress * 100).toInt()}%")
+        } else if (summary.downloadedBytes > 0) {
+            add(formatBytes(summary.downloadedBytes))
+        }
+    }
+    val speedParts = buildList {
+        if (summary.speedBps > 0) add(formatSpeed(summary.speedBps))
+        summary.etaSecs?.let { add(formatEta(it)) }
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PageSide, vertical = 6.dp)
+            .royalCard(RoundedCornerShape(20.dp)),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = if (expanded) "Collapse ${group.title}" else "Expand ${group.title}", onClick = onToggleExpand)
+                .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Artwork(
+                group.poster,
+                group.title,
+                Modifier
+                    .width(50.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = "Open ${group.title}", onClick = onOpenShow),
+                showTitle = false,
+            )
+            Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(group.title, style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stateParts.joinToString(SEP), style = MaterialTheme.typography.labelSmall, color = if (summary.failedCount > 0 && summary.activeCount == 0) Palette.Rose else Palette.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RoundProgress(summary.progress, color = barColor)
+                if (sizeParts.isNotEmpty()) StatusLine(sizeParts)
+                if (speedParts.isNotEmpty()) StatusLine(speedParts)
+            }
+            if (summary.anyRunning) {
+                IconButton(onClick = onPauseAll) { Icon(Icons.Rounded.Pause, contentDescription = "Pause group", tint = Palette.Text) }
+            } else if (summary.allFailed) {
+                IconButton(onClick = onResumeAll) { Icon(Icons.Rounded.Refresh, contentDescription = "Retry group", tint = Palette.Amber) }
+            } else {
+                IconButton(onClick = onResumeAll) { Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume group", tint = Palette.Amber) }
+            }
+            IconButton(onClick = onCancelAll) { Icon(Icons.Rounded.Close, contentDescription = "Cancel group", tint = shade(Palette.TextDim)) }
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = if (expanded) "Collapse" else "Expand",
+                tint = Palette.TextDim,
+                modifier = Modifier.padding(end = 6.dp).size(20.dp).graphicsLayer { rotationZ = chevronAngle },
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                group.items.forEach { item ->
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(0.6.dp).background(Palette.Line))
+                    DownloadRow(
+                        item = item,
+                        onOpen = { onOpenShow() },
+                        onPause = { onPauseItem(item) },
+                        onResume = { onResumeItem(item) },
+                        onRetry = { onRetryItem(item) },
+                        onCancel = { onCancelItem(item) },
+                        onOtherStream = { onOtherStreamItem(item) },
+                        inGroup = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun DownloadRow(
     item: DownloadItem, onOpen: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onCancel: () -> Unit,
-    onOtherStream: () -> Unit,
+    onOtherStream: () -> Unit, inGroup: Boolean = false,
 ) {
     val failed = item.state == DownloadState.FAILED
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.title}", onClick = onOpen).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(item.poster, item.title, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
-        Column(Modifier.weight(1f).padding(start = 14.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (item.subtitle.isNotBlank()) {
-                Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val startPad = if (inGroup) 18.dp else PageSide
+    val endPad = if (inGroup) 4.dp else PageSide - 12.dp
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.title}", onClick = onOpen).padding(start = startPad, end = endPad, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!inGroup) {
+            Artwork(item.poster, item.title, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall), showTitle = false)
+        }
+        Column(Modifier.weight(1f).padding(start = if (inGroup) 0.dp else 14.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (inGroup) {
+                Text(
+                    item.subtitle.ifBlank { item.title },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (item.subtitle.isNotBlank()) {
+                    Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             // A download that failed before anything was saved has no bar: a full red one
             // would read as "100 %".

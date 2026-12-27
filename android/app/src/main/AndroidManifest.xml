@@ -21,7 +21,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Optional All Files Access (user grants in Settings) for direct scanning of pre-downloaded folders
-         such as Download/movies trf without SAF overhead. -->
+         such as Download/Movies without SAF overhead. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <!-- TVs: no touch screen, a remote, and a launcher that only lists LEANBACK_LAUNCHER. -->

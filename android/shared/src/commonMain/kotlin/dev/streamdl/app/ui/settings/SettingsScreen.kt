@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -172,9 +173,17 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     SwitchRow("Auto-match Cinemeta posters", localLib.prefs.matchMetadata) {
                         app.setLocalPrefs(localLib.prefs.copy(matchMetadata = it))
                     }
+                    if (localLib.prefs.folders.isEmpty()) {
+                        Text(
+                            "Pick any existing folder (for example Download/Movies) to play local files directly. Read-only — nothing is modified.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Palette.TextFaint,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
                     localLib.prefs.folders.forEach { folder ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(Palette.Slate).padding(start = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x9E0B101C)).padding(start = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -208,19 +217,6 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                             enabled = !localLib.scanning,
                             modifier = Modifier.weight(1f),
                         ) { Text(if (localLib.scanning) "Scanning…" else "Scan (${localLib.totalFiles})", maxLines = 1) }
-                    }
-                    val trf = Platform.current.defaultMoviesTrfPath
-                    if (trf != null && trf !in localLib.prefs.folders) {
-                        TextButton(
-                            onClick = {
-                                if (!hasAll) {
-                                    app.say("Grant All files access first for direct Download/movies trf scanning")
-                                    Platform.current.openAllFilesAccessSettings()
-                                }
-                                app.addLocalFolder(trf)
-                            },
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        ) { Text("+ Add Download/movies trf") }
                     }
                 }
             }
@@ -296,7 +292,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
         var draft by remember(torrentPrefs.customTrackers) { mutableStateOf(torrentPrefs.customTrackers) }
         AlertDialog(
             onDismissRequest = { showCustomTrackers = false },
-            containerColor = Palette.Slate,
+            containerColor = Color(0xF212192A),
             title = { Text("Custom Trackers") },
             text = {
                 OutlinedTextField(
@@ -321,7 +317,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
         val list = smart.uploaderOrder
         AlertDialog(
             onDismissRequest = { showUploaders = false },
-            containerColor = Palette.Slate,
+            containerColor = Color(0xF212192A),
             title = { Text("Uploader Priority Order") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

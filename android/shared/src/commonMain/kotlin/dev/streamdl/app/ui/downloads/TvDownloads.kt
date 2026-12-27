@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,8 +76,18 @@ internal fun TvDownloads(
 ) {
     val remote = rememberRemotePlace()
     val list = rememberLazyListState()
-    val first = downloads.firstOrNull()?.let { "q:${it.id}" } ?: shows.firstOrNull()?.let { "show:${it.metaId}" } ?: movies.firstOrNull()?.let { "movie:${it.downloadId}" }
-    RemoteStays(remote, remember(downloads, shows, movies) { downloads.map { "q:${it.id}" } + shows.map { "show:${it.metaId}" } + movies.map { "movie:${it.downloadId}" } })
+    val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
+    val queueEntries = remember(downloads) { groupActiveDownloads(downloads) }
+    val queueKeys = remember(queueEntries, expandedGroups.toMap()) {
+        queueEntries.flatMap { entry ->
+            when (entry) {
+                is QueueEntry.Single -> listOf("q:${entry.item.id}")
+                is QueueEntry.Group -> listOf(entry.key) + if (expandedGroups[entry.metaId] == true) entry.items.map { "q:${it.id}" } else emptyList()
+            }
+        }
+    }
+    val first = queueKeys.firstOrNull() ?: shows.firstOrNull()?.let { "show:${it.metaId}" } ?: movies.firstOrNull()?.let { "movie:${it.downloadId}" }
+    RemoteStays(remote, remember(queueKeys, shows, movies) { queueKeys + shows.map { "show:${it.metaId}" } + movies.map { "movie:${it.downloadId}" } })
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = TvSide, top = 79.dp).width(204.dp)) {
             Text("Downloads", style = MaterialTheme.typography.displayMedium, maxLines = 1, softWrap = false)
@@ -103,40 +114,118 @@ internal fun TvDownloads(
                 Modifier.padding(start = RowsFrom, top = MenuFoot).width(RowsWide).fillMaxHeight().focusRestorer(), list, contentPadding = PaddingValues(top = 12.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (downloads.isNotEmpty()) item(key = "downloading") { RowsHeading("Downloading", first = true) }
-                items(downloads, key = { "q:${it.id}" }, contentType = { "film" }) { item ->
-                    val failed = item.state == DownloadState.FAILED
-                    val menu = rememberRowMenu(
-                        listOf(
-                            RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
-                            RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
-                            RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
-                        ),
-                        item.title, listOfNotNull(item.subtitle.takeIf { it.isNotBlank() }?.let(::spokenEpisode)),
-                    )
-                    FilmRow(
-                        stillOf(item.metaId, item.kind), item.poster, item.title, if (failed) "Failed. ${item.error?.let(::asSentence) ?: "Choose another version"}" else spokenEpisode(item.subtitle), stateOf(item).takeIf { !failed },
-                        progress = item.progress.takeIf { !failed || item.downloadedBytes > 0 },
-                        icon = when (item.state) {
-                            DownloadState.PAUSED -> House.play
-                            DownloadState.FAILED -> House.retry
-                            DownloadState.QUEUED -> House.close
-                            DownloadState.COMPLETED -> House.check
-                            else -> House.pause
-                        },
-                        does = when (item.state) {
-                            DownloadState.PAUSED -> "Resume"
-                            DownloadState.FAILED -> "Try again"
-                            DownloadState.QUEUED -> "Cancel"
-                            else -> "Pause"
-                        },
-                        Modifier.remotePlace(remote, "q:${item.id}", first = first == "q:${item.id}"), menu,
-                    ) {
-                        when (item.state) {
-                            DownloadState.PAUSED -> app.resume(item.id)
-                            DownloadState.FAILED -> app.retry(item.id)
-                            DownloadState.QUEUED -> onCancel(item)
-                            DownloadState.COMPLETED -> Unit
-                            else -> app.pause(item.id)
+                queueEntries.forEach { entry ->
+                    when (entry) {
+                        is QueueEntry.Single -> item(key = entry.key, contentType = "film") {
+                            val item = entry.item
+                            val failed = item.state == DownloadState.FAILED
+                            val menu = rememberRowMenu(
+                                listOf(
+                                    RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
+                                    RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
+                                    RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
+                                ),
+                                item.title, listOfNotNull(item.subtitle.takeIf { it.isNotBlank() }?.let(::spokenEpisode)),
+                            )
+                            FilmRow(
+                                stillOf(item.metaId, item.kind), item.poster, item.title, if (failed) "Failed. ${item.error?.let(::asSentence) ?: "Choose another version"}" else spokenEpisode(item.subtitle), stateOf(item).takeIf { !failed },
+                                progress = item.progress.takeIf { !failed || item.downloadedBytes > 0 },
+                                icon = when (item.state) {
+                                    DownloadState.PAUSED -> House.play
+                                    DownloadState.FAILED -> House.retry
+                                    DownloadState.QUEUED -> House.close
+                                    DownloadState.COMPLETED -> House.check
+                                    else -> House.pause
+                                },
+                                does = when (item.state) {
+                                    DownloadState.PAUSED -> "Resume"
+                                    DownloadState.FAILED -> "Try again"
+                                    DownloadState.QUEUED -> "Cancel"
+                                    else -> "Pause"
+                                },
+                                Modifier.remotePlace(remote, "q:${item.id}", first = first == "q:${item.id}"), menu,
+                            ) {
+                                when (item.state) {
+                                    DownloadState.PAUSED -> app.resume(item.id)
+                                    DownloadState.FAILED -> app.retry(item.id)
+                                    DownloadState.QUEUED -> onCancel(item)
+                                    DownloadState.COMPLETED -> Unit
+                                    else -> app.pause(item.id)
+                                }
+                            }
+                        }
+                        is QueueEntry.Group -> {
+                            val expanded = expandedGroups[entry.metaId] == true
+                            item(key = entry.key, contentType = "film") {
+                                val summary = remember(entry.items) { summarizeGroup(entry.items) }
+                                val sub = buildString {
+                                    append("${entry.items.size} episodes")
+                                    if (summary.totalBytes != null) append(", ${formatBytes(summary.downloadedBytes)} of ${formatBytes(summary.totalBytes)}")
+                                }
+                                val stateLabel = when {
+                                    summary.allFailed -> "Failed"
+                                    summary.speedBps > 0 -> listOfNotNull(formatSpeed(summary.speedBps), summary.etaSecs?.let(::formatEta)).joinToString(", ")
+                                    summary.anyRunning -> "${summary.activeCount} active"
+                                    else -> "Paused"
+                                }
+                                val menu = rememberRowMenu(
+                                    listOfNotNull(
+                                        RowAction("Open details", icon = House.info) { onOpenTitle(entry.kind, entry.metaId) },
+                                        RowAction(if (summary.anyRunning) "Pause all" else "Resume all", icon = if (summary.anyRunning) House.pause else House.play) {
+                                            if (summary.anyRunning) entry.items.forEach { app.pause(it.id) }
+                                            else entry.items.forEach {
+                                                if (it.state == DownloadState.PAUSED) app.resume(it.id)
+                                                else if (it.state == DownloadState.FAILED) app.retry(it.id)
+                                            }
+                                        },
+                                    ),
+                                    entry.title,
+                                )
+                                FilmRow(
+                                    stillOf(entry.metaId, entry.kind), entry.poster, entry.title, sub, stateLabel,
+                                    progress = summary.progress,
+                                    icon = House.right,
+                                    does = if (expanded) "Collapse episodes" else "Show episodes",
+                                    Modifier.remotePlace(remote, entry.key, first = first == entry.key), menu,
+                                ) { expandedGroups[entry.metaId] = !expanded }
+                            }
+                            if (expanded) items(entry.items, key = { "q:${it.id}" }, contentType = { "film" }) { item ->
+                                val failed = item.state == DownloadState.FAILED
+                                val menu = rememberRowMenu(
+                                    listOf(
+                                        RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
+                                        RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
+                                        RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
+                                    ),
+                                    item.title, listOfNotNull(item.subtitle.takeIf { it.isNotBlank() }?.let(::spokenEpisode)),
+                                )
+                                FilmRow(
+                                    stillOf(item.metaId, item.kind), item.poster, item.subtitle.ifBlank { item.title }, if (failed) "Failed. ${item.error?.let(::asSentence) ?: "Choose another version"}" else item.title, stateOf(item).takeIf { !failed },
+                                    progress = item.progress.takeIf { !failed || item.downloadedBytes > 0 },
+                                    icon = when (item.state) {
+                                        DownloadState.PAUSED -> House.play
+                                        DownloadState.FAILED -> House.retry
+                                        DownloadState.QUEUED -> House.close
+                                        DownloadState.COMPLETED -> House.check
+                                        else -> House.pause
+                                    },
+                                    does = when (item.state) {
+                                        DownloadState.PAUSED -> "Resume"
+                                        DownloadState.FAILED -> "Try again"
+                                        DownloadState.QUEUED -> "Cancel"
+                                        else -> "Pause"
+                                    },
+                                    Modifier.padding(start = 22.dp).remotePlace(remote, "q:${item.id}", first = false), menu,
+                                ) {
+                                    when (item.state) {
+                                        DownloadState.PAUSED -> app.resume(item.id)
+                                        DownloadState.FAILED -> app.retry(item.id)
+                                        DownloadState.QUEUED -> onCancel(item)
+                                        DownloadState.COMPLETED -> Unit
+                                        else -> app.pause(item.id)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -237,7 +326,7 @@ private fun Storage(stats: StorageStats) {
         if (size.width - x > 1f) drawRoundRect(free, Offset(x, 0f), Size(size.width - x, size.height), round)
     })
     Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Share(Stage.Lamp, "StreamDL", stats.downloadsBytes)
+        Share(Stage.Lamp, "VeloDL", stats.downloadsBytes)
         if (total > 0) Share(Stage.Dim, "Other", other)
         Share(Stage.Paper.copy(alpha = 0.3f), "Free", stats.freeBytes)
     }

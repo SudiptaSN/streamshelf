@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -190,11 +191,12 @@ private val Beside = Brush.horizontalGradient(0f to Stage.Room.copy(alpha = 0.72
 @Composable
 fun ModalBottomSheet(
     onDismissRequest: () -> Unit, sheetState: SheetState, sheetGesturesEnabled: Boolean = true, dragHandle: (@Composable () -> Unit)? = null,
-    containerColor: Color = Palette.Night, contentColor: Color = Palette.Text,
+    containerColor: Color = if (onTv) Palette.Night else Color(0xEC0C111E), contentColor: Color = Palette.Text,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!onTv) return androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismissRequest, sheetState = sheetState, sheetGesturesEnabled = sheetGesturesEnabled, dragHandle = dragHandle,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp,
         containerColor = containerColor, contentColor = contentColor, content = content,
     )
     Dialog(onDismissRequest, DialogProperties(usePlatformDefaultWidth = false)) {
@@ -229,9 +231,12 @@ private val LocalAsked = compositionLocalOf { false }
 @Composable
 fun AlertDialog(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, modifier: Modifier = Modifier, dismissButton: (@Composable () -> Unit)? = null, icon: (@Composable () -> Unit)? = null,
-    title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null, containerColor: Color = Palette.Slate,
+    title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null, containerColor: Color = if (onTv) Palette.Slate else Color(0xF212192A),
 ) {
-    if (!onTv) return androidx.compose.material3.AlertDialog(onDismissRequest, confirmButton, modifier, dismissButton, icon, title, text, containerColor = containerColor)
+    if (!onTv) return androidx.compose.material3.AlertDialog(
+        onDismissRequest, confirmButton, modifier, dismissButton, icon, title, text,
+        shape = RoundedCornerShape(26.dp), containerColor = containerColor, tonalElevation = 0.dp,
+    )
     SidePanel(null, onDismissRequest) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (title != null) ProvideTextStyle(MaterialTheme.typography.headlineMedium) { title() }

@@ -11,7 +11,7 @@ data class ParsedMedia(
 
 /**
  * Pure Kotlin filename/path parser used for both:
- * 1. Read-only pre-downloaded local library scanning (e.g. `Downloads/movies trf`).
+ * 1. Read-only pre-downloaded local library scanning (e.g. `Download/Movies`).
  * 2. Auto-categorizing raw `magnet:` and `.torrent` downloads into `Shows/<Show (Year)>/Season XX/`
  *    or `Movies/<Movie (Year)>/`.
  */

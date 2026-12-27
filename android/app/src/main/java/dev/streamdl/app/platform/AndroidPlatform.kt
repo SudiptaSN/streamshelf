@@ -173,10 +173,6 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
 
     override fun nowMillis(): Long = System.currentTimeMillis()
 
-    override val defaultMoviesTrfPath: String
-        @Suppress("DEPRECATION")
-        get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "movies trf").absolutePath
-
     override fun hasAllFilesAccess(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 

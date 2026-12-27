@@ -144,9 +144,6 @@ interface AppPlatform {
     /** Quick reachability/latency probe for a tracker URL (returns ms, -1 on failure, null if unsupported). */
     suspend fun probeTrackerLatencyMs(trackerUrl: String): Int? = null
 
-    /** Default local media preset path (e.g., `/storage/emulated/0/Download/movies trf`), or null. */
-    val defaultMoviesTrfPath: String? get() = null
-
     /** Whether direct all-files access (`MANAGE_EXTERNAL_STORAGE`) is available and granted. */
     fun hasAllFilesAccess(): Boolean = false
 

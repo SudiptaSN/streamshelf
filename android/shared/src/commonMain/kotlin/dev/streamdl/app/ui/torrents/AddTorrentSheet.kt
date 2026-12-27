@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -155,7 +156,7 @@ fun AddTorrentSheet(app: AppViewModel) {
 
     AlertDialog(
         onDismissRequest = { AppLinks.clearTorrent() },
-        containerColor = Palette.Slate,
+        containerColor = Color(0xF212192A),
         title = { Text("Add Torrent") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
