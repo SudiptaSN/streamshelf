@@ -138,6 +138,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     }
     val seenKeys by app.streamKeys.collectAsStateWithLifecycle()
     val offlineFiles by app.offlineFiles.collectAsStateWithLifecycle()
+    val localLibrary by app.localLibrary.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var starting by remember(target) { mutableStateOf(setOf<String>()) }
@@ -150,6 +151,17 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     // also holds in a new request and after the app was restarted.
     val downloadsByKey = remember(downloads) { downloads.filter { it.streamKey.isNotEmpty() }.associateBy { it.streamKey } }
     val offlineFile = offlineFiles[offlineKey(snapshot.metaId, snapshot.videoId)]
+    val localMatch = remember(localLibrary, snapshot) {
+        if (target.channel) null
+        else localLibrary.findMatch(
+            metaId = snapshot.metaId,
+            title = target.title,
+            isSeries = snapshot.episode != null || snapshot.kind == "series",
+            season = snapshot.season,
+            episode = snapshot.episode,
+        )
+    }
+    val localOffline = offlineFile ?: localMatch?.let { dev.streamdl.app.ui.OfflineFile("local:${it.uri}", it.uri) }
     val doneKeys = remember(state.doneKeys, offlineFile, seenKeys) {
         val seen = offlineFile?.let { seenKeys[it.downloadId] }
         if (seen == null) state.doneKeys else state.doneKeys + seen
@@ -334,23 +346,47 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     }
                 }
             }
-            if (offlineFile != null) {
+            if (localOffline != null) {
                 item(key = "offline") {
-                    Banner(
-                        text = "Downloaded",
-                        color = Palette.Mint,
-                        actionIcon = Icons.Rounded.PlayArrow,
-                        actionLabel = "Play download",
-                        onAction = {
-                            PlayerLauncher.play(
-                                PlayRequest(
-                                    url = offlineFile.filePath, title = target.title, subtitle = target.subtitle,
-                                    kind = snapshot.kind, metaId = snapshot.metaId, videoId = snapshot.videoId,
-                                    poster = snapshot.poster, season = snapshot.season, episode = snapshot.episode,
-                                ),
+                    val isDownload = offlineFile != null
+                    val subtitle = if (isDownload) "Downloaded · Plays offline" else localMatch?.fileName ?: "Pre-downloaded file · Plays offline"
+                    Row(
+                        Modifier
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(Palette.Mint.copy(alpha = 0.14f))
+                            .clickable {
+                                PlayerLauncher.play(
+                                    PlayRequest(
+                                        url = localOffline.filePath, title = target.title, subtitle = target.subtitle,
+                                        kind = snapshot.kind, metaId = snapshot.metaId, videoId = snapshot.videoId,
+                                        poster = snapshot.poster, season = snapshot.season, episode = snapshot.episode,
+                                    ),
+                                )
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.Mint, modifier = Modifier.size(24.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (isDownload) "Play downloaded file" else "Play from local files",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Palette.Mint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                    )
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Palette.TextDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             } else if (queuedForVideo != null) {
                 item(key = "queued") {

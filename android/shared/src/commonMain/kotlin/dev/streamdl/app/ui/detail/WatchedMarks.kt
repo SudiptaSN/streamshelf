@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.player.releasedAt
@@ -74,11 +76,11 @@ fun markChoices(videos: List<Video>, video: Video, now: Instant): List<MarkChoic
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boolean) -> Unit) {
+fun WatchedCheck(video: Video, all: () -> List<Video>, onMark: (List<Video>, Boolean) -> Unit, size: Dp = 48.dp) {
     var choices by remember { mutableStateOf(emptyList<MarkChoice>()) }
     Box {
         Box(
-            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+            Modifier.size(size).clip(CircleShape).combinedClickable(
                 interactionSource = null, indication = markIn(CircleShape),
                 role = Role.Button,
                 onLongClickLabel = "More choices",

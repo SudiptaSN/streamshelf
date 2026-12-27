@@ -8,6 +8,7 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
+import dev.streamdl.app.local.LocalLibraryRegistry
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.torrents.Torrents
 import dev.streamdl.app.torrents.releaseTorrent
@@ -40,6 +41,50 @@ object CoreNextUpSource : NextUpSource {
     /** The core leaves out downloads whose file is gone. */
     override suspend fun download(metaId: String, videoId: String): String? = withContext(ioDispatcher) {
         CoreProvider.get().downloadBadges(metaId).firstOrNull { it.videoId == videoId && it.state == DownloadState.COMPLETED }?.filePath
+    }
+
+    /** Checks both app downloads and scanned local library folders for a playable local file. */
+    override suspend fun localFile(metaId: String, videoId: String, kind: String, title: String, season: Int?, episode: Int?): String? {
+        download(metaId, videoId)?.let { return it }
+        return LocalLibraryRegistry.current.findMatch(
+            metaId = metaId,
+            title = title,
+            isSeries = kind == "series" || season != null || episode != null,
+            season = season,
+            episode = episode,
+        )?.uri
+    }
+
+    /** Collects streams across all addons in stream-list order for dynamic fallback (`#1 → #2 → #3`). */
+    override suspend fun allStreams(kind: String, metaId: String, videoId: String): List<StreamItem> {
+        val core = CoreProvider.await()
+        val id = newRequestId()
+        val groups = linkedMapOf<String, List<StreamItem>>()
+        var finished = false
+        try {
+            withTimeoutOrNull(ALL_STREAMS_LIMIT_MS) {
+                core.events
+                    .onSubscription { withContext(ioDispatcher) { core.requestStreams(id, kind, metaId, videoId) } }
+                    .collect { event ->
+                        when {
+                            event is CoreEvent.StreamsLoaded && event.requestId == id -> {
+                                if (event.group.streams.isNotEmpty()) {
+                                    groups[event.group.addonUrl] = event.group.streams
+                                }
+                            }
+                            event is CoreEvent.StreamsFinished && event.requestId == id -> {
+                                finished = true
+                                throw StreamDone
+                            }
+                        }
+                    }
+            }
+        } catch (_: StreamDone) {
+            // Completed cleanly
+        } finally {
+            if (!finished) CoroutineScope(ioDispatcher).launch { runCatching { core.cancelStreams(id) } }
+        }
+        return groups.values.flatten()
     }
 
     override suspend fun lastStream(metaId: String, videoId: String): StreamItem? =
@@ -80,4 +125,7 @@ object CoreNextUpSource : NextUpSource {
 
     /** The core gives an addon less than this; it only guards against an event that got lost. */
     private const val LIMIT_MS = 60_000L
+    private const val ALL_STREAMS_LIMIT_MS = 14_000L
 }
+
+private object StreamDone : CancellationException()

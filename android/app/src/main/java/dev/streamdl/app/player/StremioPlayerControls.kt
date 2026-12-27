@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons as ComposeIcons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -120,6 +121,10 @@ internal fun StremioPlayerControls(
     onTapBackground: () -> Unit,
     canPip: Boolean = false,
     onEnterPip: () -> Unit = {},
+    hasEpisodes: Boolean = false,
+    onOpenEpisodes: () -> Unit = {},
+    onHold2xStart: () -> Unit = {},
+    onHold2xEnd: () -> Unit = {},
 ) {
     val accent = if (Palette.isLight) Color(0xFF9CD0FF) else Palette.Amber
     var showRemaining by remember { mutableStateOf(true) }
@@ -162,8 +167,19 @@ internal fun StremioPlayerControls(
             Modifier
                 .fillMaxSize()
                 .background(StremioScrim)
-                // Tapping empty overlay area hides controls cleanly without fighting button hits.
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTapBackground),
+                // Tapping empty overlay hides controls; holding anywhere on it engages YouTube-style 2x speed.
+                .pointerInput(state.live) {
+                    detectTapGestures(
+                        onTap = { onTapBackground() },
+                        onLongPress = if (!state.live) {
+                            { onHold2xStart() }
+                        } else null,
+                        onPress = {
+                            tryAwaitRelease()
+                            onHold2xEnd()
+                        },
+                    )
+                },
         ) {
             // 1. TOP BAR
             Row(
@@ -200,7 +216,6 @@ internal fun StremioPlayerControls(
                         Icon(ComposeIcons.Rounded.PictureInPictureAlt, contentDescription = "Picture in picture", tint = Color.White)
                     }
                 }
-                if (hasNext && !state.live) NextEpisodeButton(onClick = { onBumpTimeout(); onNext() })
                 if (state.live) LiveBadge(onGoLive?.let { fn -> { onBumpTimeout(); fn() } })
             }
 
@@ -359,6 +374,14 @@ internal fun StremioPlayerControls(
                             contentDescription = "Audio",
                             onClick = { onOpenAudio() },
                         )
+                        if (hasEpisodes && !state.live) {
+                            ActionTile(
+                                icon = ComposeIcons.Rounded.VideoLibrary,
+                                label = if (showLabels) "Episodes" else null,
+                                contentDescription = "Episodes",
+                                onClick = { onOpenEpisodes() },
+                            )
+                        }
                         if (otherPlayer != null) {
                             ActionTile(
                                 icon = Icons.AutoMirrored.Rounded.OpenInNew,

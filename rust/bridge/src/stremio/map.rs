@@ -273,7 +273,17 @@ pub fn library_item(i: &CoreLibraryItem) -> LibraryItem {
         last_watched: i.state.last_watched.as_ref().map(iso),
         // Known to the whole model only: `calendar::library_item`.
         new_episodes: 0,
-        times_watched: i.state.times_watched as i32,
+        // Match `meta_detail` for movies (`flagged_watched`), and avoid falsely flagging an
+        // in-progress series (like mid-episode `S06E01`) as Watched in Library → All titles.
+        times_watched: if i.r#type == "series" && i.state.time_offset > 0 {
+            0
+        } else if i.state.times_watched > 0 {
+            i.state.times_watched as i32
+        } else if i.state.flagged_watched > 0 {
+            1
+        } else {
+            0
+        },
     }
 }
 

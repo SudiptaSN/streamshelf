@@ -92,6 +92,12 @@ data class LocalLibraryState(
         s.lowercase().replace(Regex("""[^a-z0-9]+"""), " ").trim()
 }
 
+/** Shared in-process snapshot so player/NextUp/Streams always see scanned local files. */
+object LocalLibraryRegistry {
+    @kotlin.concurrent.Volatile
+    var current: LocalLibraryState = LocalLibraryState()
+}
+
 /** Persists local folders and caches Cinemeta matches in app-private KeyValueStore (zero writes to user folders). */
 class LocalLibraryStore(private val store: KeyValueStore) {
     fun loadPrefs(): LocalLibraryPrefs {

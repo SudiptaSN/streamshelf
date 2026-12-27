@@ -3,6 +3,7 @@ package dev.streamdl.app.player
 import dev.streamdl.app.bridge.CoreException
 import dev.streamdl.app.bridge.PlayableStream
 import dev.streamdl.app.bridge.StreamItem
+import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.platform.isDownloadedFile
 import dev.streamdl.app.platform.monotonicMillis
@@ -31,11 +32,18 @@ interface NextUpSource {
     /** The finished download of a video, if its file is still on the device. */
     suspend fun download(metaId: String, videoId: String): String?
 
+    /** Finished download or scanned local library file for the episode. */
+    suspend fun localFile(metaId: String, videoId: String, kind: String, title: String, season: Int?, episode: Int?): String? =
+        download(metaId, videoId)
+
     /** The stream a video was last played from. */
     suspend fun lastStream(metaId: String, videoId: String): StreamItem?
 
     /** What one addon has for a video. Throws when the addon did not answer. */
     suspend fun streams(addonUrl: String, kind: String, metaId: String, videoId: String): List<StreamItem>
+
+    /** All streams across installed addons in stream-list order (used for dynamic #1 → #2 → #3 fallback). */
+    suspend fun allStreams(kind: String, metaId: String, videoId: String): List<StreamItem>? = null
 
     suspend fun resolve(stream: StreamItem): PlayableStream
 
@@ -54,6 +62,9 @@ interface NextUpSource {
 interface NextUpPlayer {
     /** Play [request] in the place of what plays now. */
     fun playNext(request: PlayRequest, finished: Boolean)
+
+    /** Remaining dynamic fallback candidates (`#2`, `#3`) if playback fails before the first frame. */
+    fun onFallbackCandidates(candidates: List<StreamItem>, attempt: Int, total: Int) {}
 
     /** Close, and let the ui open the streams list of [request]'s video ([PlayerLauncher.requestOtherStreams]). */
     fun chooseNext(request: PlayRequest, finished: Boolean)
@@ -88,7 +99,12 @@ sealed interface NextUpCard {
 }
 
 /** [next]: the episode after the one that plays (the "Next episode" button), null when there is none to offer. */
-data class NextUpState(val next: NextUpEpisode? = null, val card: NextUpCard? = null, val episodes: List<Video> = emptyList())
+data class NextUpState(
+    val next: NextUpEpisode? = null,
+    val card: NextUpCard? = null,
+    val episodes: List<Video> = emptyList(),
+    val status: String? = null,
+)
 
 /**
  * "Next episode" of the player: finds the episode after the one that plays and, before that one
@@ -156,7 +172,12 @@ class NextUp(
 
     /** What was found to play the next episode from. */
     private sealed interface Found {
-        class Ready(val request: PlayRequest) : Found
+        class Ready(
+            val request: PlayRequest,
+            val remaining: List<StreamItem> = emptyList(),
+            val attempt: Int = 0,
+            val total: Int = 0,
+        ) : Found
 
         /** [answered]: there is nothing. False: the addon could not say. */
         class Nothing(val answered: Boolean) : Found
@@ -323,17 +344,37 @@ class NextUp(
         switch(byHand = true)
     }
 
-    /** "Choose a stream": the streams list of the next episode. */
+    /** "Choose a stream": cancels any active auto-selection and opens the streams list. */
     fun choose() {
         touched()
+        switching?.cancel()
+        busy = false
         val next = next ?: return
-        if (!busy) request?.let { player.chooseNext(it.following(next.video, url = ""), isNearEnd()) }
+        request?.let { player.chooseNext(it.following(next.video, url = ""), isNearEnd()) }
+    }
+
+    /** Plays any episode from the season overview using dynamic local → #1 → #2 → #3 fallback. */
+    fun playEpisode(video: Video) {
+        touched()
+        val req = request ?: return
+        if (busy) return
+        val picked = NextEpisode(video, undated = video.released.isNullOrBlank())
+        next = picked
+        keep(null)
+        mobileDataAgreed = false
+        _state.value = _state.value.copy(
+            next = NextUpEpisode(episodeCode(video.season, video.episode), video.title, video.thumbnail, req.poster),
+            status = "Checking local files…",
+        )
+        switch(byHand = true)
     }
 
     /** Another episode, from the list: its versions are shown. */
     fun chooseEpisode(video: Video) {
         touched()
-        if (!busy) request?.let { player.chooseNext(it.following(video, url = ""), finished = false) }
+        switching?.cancel()
+        busy = false
+        request?.let { player.chooseNext(it.following(video, url = ""), finished = false) }
     }
 
     /** "Keep watching" on the question whether anybody is there. */
@@ -361,9 +402,14 @@ class NextUp(
 
     // ------------------------------------------------------------------------------------
 
-    private fun show(card: NextUpCard?) {
+    private fun show(card: NextUpCard?, status: String? = null) {
         val state = _state.value
-        if (state.card != card) _state.value = state.copy(card = card)
+        if (state.card != card || state.status != status) _state.value = state.copy(card = card, status = status)
+    }
+
+    private fun setStatus(status: String?) {
+        val state = _state.value
+        if (state.status != status) _state.value = state.copy(status = status)
     }
 
     private fun ask(card: NextUpCard) {
@@ -456,24 +502,45 @@ class NextUp(
         return searching
     }
 
-    /** What to play [next] from. Never fails. */
+    /** What to play [next] from: local file first, then streams #1 → #2 → #3 in list order. Never fails. */
     private suspend fun look(next: NextEpisode): Found {
         val request = request ?: return Found.Nothing(answered = false)
         val video = next.video
         source.prefetchSubtitles(request.kind, video.id)
-        orNull { source.download(request.metaId, video.id) }?.let { return Found.Ready(request.following(video, url = it)) }
+        if (busy) setStatus("Checking local files…")
+        orNull { source.localFile(request.metaId, video.id, request.kind, request.title, video.season, video.episode) }?.let {
+            return Found.Ready(request.following(video, url = it))
+        }
         if (!source.isOnline()) return Found.Offline
-        // A stream that plays from a link of which nothing is known any more (the app was restarted).
-        val current = lastStream
-            ?: (if (isFile(request)) null else orNull { source.lastStream(request.metaId, request.videoId) })
-        if (current?.bingeGroup.isNullOrBlank()) return Found.Nothing(answered = true)
-        val streams = tried { source.streams(current.addonUrl, request.kind, request.metaId, video.id) }
-            ?: return if (source.isOnline()) Found.Nothing(answered = false) else Found.Offline
-        val stream = pickNextStream(streams, current) ?: return Found.Nothing(answered = true)
-        if (!mobileDataAgreed && source.asksFirst(stream)) return Found.AsksFirst(stream)
-        val link = tried { source.resolve(stream) }
-            ?: return if (source.isOnline()) Found.Nothing(answered = false) else Found.Offline
-        return Found.Ready(request.following(video, url = link.url, headers = link.headers, stream = stream))
+        if (busy) setStatus("Finding streams…")
+        // Dynamic list order across all addons (falls back to single-addon bingeGroup for tests/fakes).
+        val all = orNull { source.allStreams(request.kind, request.metaId, video.id) }
+        val candidates: List<StreamItem> = if (all != null) {
+            all.filter { it.playable && it.source !is StreamSource.External }.take(3)
+        } else {
+            val current = lastStream
+                ?: (if (isFile(request)) null else orNull { source.lastStream(request.metaId, request.videoId) })
+            if (current?.bingeGroup.isNullOrBlank()) return Found.Nothing(answered = true)
+            val streams = tried { source.streams(current.addonUrl, request.kind, request.metaId, video.id) }
+                ?: return if (source.isOnline()) Found.Nothing(answered = false) else Found.Offline
+            listOfNotNull(pickNextStream(streams, current))
+        }
+        if (candidates.isEmpty()) return Found.Nothing(answered = true)
+        for ((index, stream) in candidates.withIndex()) {
+            if (!mobileDataAgreed && source.asksFirst(stream)) return Found.AsksFirst(stream)
+            if (busy) setStatus("Trying stream ${index + 1} of ${candidates.size}…")
+            val link = tried { source.resolve(stream) }
+            if (link != null) {
+                return Found.Ready(
+                    request = request.following(video, url = link.url, headers = link.headers, stream = stream),
+                    remaining = candidates.drop(index + 1),
+                    attempt = index + 1,
+                    total = candidates.size,
+                )
+            }
+            if (!source.isOnline()) return Found.Offline
+        }
+        return Found.Nothing(answered = true)
     }
 
     /** [ask], again after a failure that can pass. */
@@ -511,7 +578,7 @@ class NextUp(
         }
         busy = true
         waitsForAnswer = false
-        show(NextUpCard.Working)
+        show(NextUpCard.Working, status = "Checking local files…")
         switching = scope.launch {
             val found = foundNow(next)
             busy = false
@@ -528,6 +595,7 @@ class NextUp(
                     acceptedAt = clock()
                     // It is the player's now.
                     if (this@NextUp.found === found) this@NextUp.found = null
+                    player.onFallbackCandidates(found.remaining, found.attempt, found.total)
                     player.playNext(found.request, finished)
                 }
                 found == Found.Offline -> ask(NextUpCard.Offline)
@@ -541,7 +609,7 @@ class NextUp(
 
     private suspend fun foundNow(next: NextEpisode): Found {
         // The download can have been deleted since, or have finished.
-        val file = request?.let { r -> orNull { source.download(r.metaId, next.video.id) } }
+        val file = request?.let { r -> orNull { source.localFile(r.metaId, next.video.id, r.kind, r.title, next.video.season, next.video.episode) } }
         if (file != null) return Found.Ready(request!!.following(next.video, url = file))
         val before = found
         // (Also when Wi-Fi has gone since a link was found.)

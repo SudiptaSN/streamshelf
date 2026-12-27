@@ -82,15 +82,17 @@ internal fun DownloadArrow(
     icon: ImageVector = Icons.Rounded.ArrowDownward,
     /** A circle around the arrow; without it only the icon (the arrow of every row of a list). */
     outlined: Boolean = true,
+    /** Outer touch box size (matches compact rows like [EpisodeRow] at 36.dp). */
+    touchSize: Dp = 48.dp,
 ) {
     val active = enabled || arrow !is ArrowState.Idle
     // The mark is smaller than what a finger can hit.
-    val mark = if (outlined) 40.dp else 32.dp
+    val mark = if (outlined) 40.dp else if (touchSize < 42.dp) 26.dp else 32.dp
     val touches = if (onTv) remember { MutableInteractionSource() } else null
     val on = touches?.hasRemote() == true
     Box(
         modifier
-            .size(48.dp)
+            .size(touchSize)
             .then(if (onTv) Modifier.lit(on) else Modifier.clip(CircleShape))
             .clickable(
                 interactionSource = touches, indication = if (onTv) null else markIn(CircleShape),

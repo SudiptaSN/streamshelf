@@ -746,12 +746,19 @@ fun DetailScreen(
                 val start = if (Kinds.isSoundOnly(meta.kind) || LiveTitles.shared.of(meta.id)?.sound == true) "Listen" else "Watch"
                 when {
                     state.channel -> start
+                    meta.resumePositionMs > 0 && primaryOffline != null -> "Resume local"
                     meta.resumePositionMs > 0 -> "Resume"
-                    fromDevice || (!online && primaryOffline != null) -> "Play download"
+                    primaryOffline != null && fromDevice -> "Play download"
+                    primaryOffline != null -> "Play local file"
                     else -> start
                 }
             } else {
-                val verb = if (primaryEpisode != null && primaryEpisode.id == meta.resumeVideoId) "Resume" else "Play"
+                val verb = when {
+                    primaryEpisode != null && primaryEpisode.id == meta.resumeVideoId && primaryOffline != null -> "Resume local"
+                    primaryEpisode != null && primaryEpisode.id == meta.resumeVideoId -> "Resume"
+                    primaryOffline != null -> "Play local"
+                    else -> "Play"
+                }
                 listOfNotNull(verb, if (onTv) episodeWords(primaryEpisode?.season, primaryEpisode?.episode) else episodeCode(primaryEpisode?.season, primaryEpisode?.episode)).joinToString(" ")
             }
             val actions = if (fromDevice) emptyList() else buildList {
@@ -956,7 +963,7 @@ fun DetailScreen(
                         queued = queueByVideo[video.id],
                         offline = file,
                         onClick = { openEpisode(video) },
-                        watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, { videos, watched -> vm.setWatched(videos, watched, app::say) }) }),
+                        watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, { videos, watched -> vm.setWatched(videos, watched, app::say) }, size = 36.dp) }),
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
                     )
@@ -1132,8 +1139,9 @@ private fun EpisodeRow(
     onDownload: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = PageSide, end = PageSide - 14.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = PageSide, end = PageSide - 6.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
             val number = video.episode?.toString().orEmpty()
@@ -1153,13 +1161,15 @@ private fun EpisodeRow(
             }
             if (offline == null && queued?.state == DownloadState.FAILED) Text("Download failed", style = MaterialTheme.typography.labelSmall, color = Palette.Rose)
         }
-        // One above the other: beside each other they would leave the text no room on a phone.
-        Column(Modifier.width(48.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Stacked compactly at 36dp each (72dp total = exact 128dp 16:9 thumbnail height) so short
+        // descriptions never get padded with dead vertical space or misaligned icons.
+        Column(Modifier.width(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (onDownload != null && (!notOut || queued != null || offline != null)) {
                 DownloadArrow(
                     arrowState(queued, done = offline != null, starting = picking),
                     spoken = listOfNotNull(episodeCode(video.season, video.episode), video.title).joinToString(" "),
                     enabled = true, onClick = onDownload, icon = Icons.Rounded.Download, outlined = false,
+                    touchSize = 36.dp,
                 )
             }
             if (!notOut || video.watched) watchedCheck?.invoke()

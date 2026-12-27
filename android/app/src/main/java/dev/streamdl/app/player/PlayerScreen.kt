@@ -111,6 +111,14 @@ internal fun PlayerScreen(
     onOpenMenu: (PlayerMenu) -> Unit = {},
     canPip: Boolean = false,
     onEnterPip: () -> Unit = {},
+    onOpenEpisodes: () -> Unit = {},
+    onCloseEpisodes: () -> Unit = {},
+    onChooseSource: () -> Unit = {},
+    onHold2xStart: () -> Unit = {},
+    onHold2xEnd: () -> Unit = {},
+    showTitle: String = "",
+    metaId: String = "",
+    showPicture: String? = null,
 ) {
     val next by nextUp.state.collectAsState()
     StreamDlTheme {
@@ -184,6 +192,10 @@ internal fun PlayerScreen(
                     onTapBackground = onHideControls,
                     canPip = canPip,
                     onEnterPip = onEnterPip,
+                    hasEpisodes = next.episodes.isNotEmpty(),
+                    onOpenEpisodes = onOpenEpisodes,
+                    onHold2xStart = onHold2xStart,
+                    onHold2xEnd = onHold2xEnd,
                 )
             }
 
@@ -214,7 +226,7 @@ internal fun PlayerScreen(
             // Hold-to-2x speed pill & quick action feedback toast (resize / double-tap seek)
             if (!onTv && !state.inPip && state.error == null) {
                 val pillText = when {
-                    state.holding2x -> "2× ▸▸"
+                    state.holding2x -> "2× Speed  ▸▸"
                     state.statusPill != null -> state.statusPill
                     else -> null
                 }
@@ -243,6 +255,56 @@ internal fun PlayerScreen(
 
             if (state.error == null && !state.waiting && !state.inPip && !state.locked) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
             if (state.error == null && !state.locked) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = if (onTv) barShown else state.controlsVisible)
+
+            // Dynamic source fallback status + manual "Choose source" button while loading.
+            if (!onTv && state.waiting && state.error == null && !state.inPip && !state.live) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    state.autoStatus?.takeIf { it.isNotBlank() }?.let { status ->
+                        Text(
+                            status,
+                            color = Color.White.copy(alpha = 0.88f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(OverlayGlassBg)
+                            .border(0.8.dp, OverlayGlassRim, CircleShape)
+                            .clickable(onClick = onChooseSource)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Choose source", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            if (!onTv && state.episodesDrawerOpen && !state.inPip && state.error == null && next.episodes.isNotEmpty()) {
+                PlayerEpisodesDrawer(
+                    showTitle = showTitle,
+                    metaId = metaId,
+                    showPicture = showPicture,
+                    episodes = next.episodes,
+                    playingVideoId = playingId(),
+                    playingSeason = season(),
+                    onPlayEpisode = { ep ->
+                        onCloseEpisodes()
+                        nextUp.playEpisode(ep)
+                    },
+                    onChooseSources = { ep ->
+                        onCloseEpisodes()
+                        nextUp.chooseEpisode(ep)
+                    },
+                    onDismiss = onCloseEpisodes,
+                )
+            }
 
             val menu = state.menu
             if (tv != null && state.film.episodesOpen && !state.inPip && state.error == null) TvEpisodesPanel(

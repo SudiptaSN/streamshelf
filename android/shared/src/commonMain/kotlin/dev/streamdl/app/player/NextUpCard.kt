@@ -106,7 +106,7 @@ fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, sid
                 .padding(start = 16.dp, end = 20.dp, bottom = if (controls) 118.dp else 28.dp),
         ) {
             Card(
-                next, card,
+                next, card, state.status,
                 onPlay = nextUp::next, onChoose = nextUp::choose, onKeepWatching = nextUp::keepWatching, onCancel = nextUp::cancel,
             )
         }
@@ -118,6 +118,7 @@ fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, sid
 private fun Card(
     next: NextUpEpisode,
     card: NextUpCard,
+    status: String?,
     onPlay: () -> Unit,
     onChoose: () -> Unit,
     onKeepWatching: () -> Unit,
@@ -175,7 +176,7 @@ private fun Card(
                         is NextUpCard.Offer -> card.seconds?.let { "Playing in ${it}\u00A0s" } ?: "Up next"
                         NextUpCard.Choose -> "No stream from the same source"
                         NextUpCard.MobileData -> "You are not on Wi-Fi"
-                        NextUpCard.Working -> "Loading episode..."
+                        NextUpCard.Working -> status ?: "Checking local files…"
                         NextUpCard.Offline -> "You are offline"
                         NextUpCard.StillThere -> null
                     }
@@ -220,7 +221,8 @@ private fun Card(
                     TextButton(onClick = onCancel) { Text("Stop", color = Color.White.copy(alpha = 0.85f)) }
                 }
                 NextUpCard.Working -> {
-                    CreditsButton(label = "Cancel", onClick = onCancel)
+                    CreditsButton(label = "Choose source", onClick = onChoose)
+                    TextButton(onClick = onCancel) { Text("Cancel", color = Color.White.copy(alpha = 0.85f)) }
                 }
             }
         }

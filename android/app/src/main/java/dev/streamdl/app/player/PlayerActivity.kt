@@ -22,10 +22,12 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -107,6 +109,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -211,6 +214,12 @@ internal class PlayerUiState {
     /** Transient floating pill label (resize mode / double-tap seek). */
     var statusPill by mutableStateOf<String?>(null)
 
+    /** Phone/tablet Stremio-Enhanced Season Overview drawer open state. */
+    var episodesDrawerOpen by mutableStateOf(false)
+
+    /** Dynamic fallback status while checking local / stream #1 → #2 → #3. */
+    var autoStatus by mutableStateOf<String?>(null)
+
     /** Per-video subtitle sync offset in ms (negative = earlier, positive = later). */
     var subtitleDelayMs by mutableStateOf(0L)
 
@@ -263,6 +272,9 @@ class PlayerActivity : ComponentActivity() {
     /** The next episode: which one, when and from what. This activity only does what it says ([nextUpPlayer]). */
     private val nextUp by lazy { NextUp(lifecycleScope, CoreNextUpSource, nextUpPlayer, autoplay = { prefs?.autoplayNext != false }) }
     private val skipIntro = SkipIntro()
+    private var dynamicFallbackQueue: ArrayDeque<StreamItem> = ArrayDeque()
+    private var dynamicAttempt = 0
+    private var dynamicTotal = 0
 
     /** What was chosen here or in the episode before. */
     private var choices = PlayerChoices()
@@ -427,6 +439,20 @@ class PlayerActivity : ComponentActivity() {
                 onOpenMenu = ::openMenu,
                 canPip = hasPip && !onTv,
                 onEnterPip = ::enterPip,
+                onOpenEpisodes = {
+                    if (!failed && !ui.inPip && !ui.live) {
+                        ui.menu = null
+                        ui.episodesDrawerOpen = true
+                        hideControls()
+                    }
+                },
+                onCloseEpisodes = { ui.episodesDrawerOpen = false },
+                onChooseSource = ::chooseSourceNow,
+                onHold2xStart = ::startHold2x,
+                onHold2xEnd = ::endHold2x,
+                showTitle = this.request?.title.orEmpty(),
+                metaId = this.request?.metaId.orEmpty(),
+                showPicture = this.request?.poster,
             )
         }
 
@@ -763,6 +789,15 @@ class PlayerActivity : ComponentActivity() {
         flashPill(if (next) "Software decoder (FFmpeg)" else "Auto decoder (HW + FFmpeg)", 1_400L)
     }
 
+    private fun startHold2x() {
+        val p = player ?: return
+        if (onTv || ui.locked || ui.live || !loaded || failed || ui.inPip || ui.holding2x) return
+        preHoldSpeed = p.playbackParameters.speed
+        p.setPlaybackSpeed(2f)
+        ui.holding2x = true
+        playerView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
     private fun endHold2x() {
         hold2xRunnable?.let(main::removeCallbacks)
         hold2xRunnable = null
@@ -774,6 +809,7 @@ class PlayerActivity : ComponentActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun installTapGestures(view: PlayerView) {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop * 1.5f
         val detector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
@@ -784,8 +820,11 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-                    endHold2x()
+                    if (ui.holding2x) return true
                     if (ui.locked || e1 == null || swipeOver) return false
+                    val drift = hypot(e2.x - e1.x, e2.y - e1.y)
+                    if (drift <= touchSlop) return false
+                    endHold2x()
                     if (e2.pointerCount > 1 || failed || ended || ui.inPip) {
                         endSwipe(view, seek = false)
                         return false
@@ -866,15 +905,12 @@ class PlayerActivity : ComponentActivity() {
             if (event.actionMasked == MotionEvent.ACTION_DOWN && !onTv && !ui.locked && !ui.live && loaded && !failed && !ui.inPip) {
                 endHold2x()
                 val r = Runnable {
-                    val p = player ?: return@Runnable
                     if (swiping == null && !ui.locked && !ui.live && !failed) {
-                        preHoldSpeed = p.playbackParameters.speed
-                        p.setPlaybackSpeed(2f)
-                        ui.holding2x = true
+                        startHold2x()
                     }
                 }
                 hold2xRunnable = r
-                main.postDelayed(r, 380L)
+                main.postDelayed(r, 300L)
             }
             if (!onTv) scaleDetector.onTouchEvent(event)
             if (event.pointerCount > 1) {
@@ -1292,8 +1328,17 @@ class PlayerActivity : ComponentActivity() {
             if (!isFinishing) switchTo(request, finished)
         }
 
+        override fun onFallbackCandidates(candidates: List<StreamItem>, attempt: Int, total: Int) {
+            dynamicFallbackQueue = ArrayDeque(candidates)
+            dynamicAttempt = attempt
+            dynamicTotal = total
+            ui.autoStatus = if (total > 1) "Trying stream $attempt of $total…" else null
+        }
+
         override fun chooseNext(request: PlayRequest, finished: Boolean) {
             if (isFinishing) return
+            dynamicFallbackQueue.clear()
+            ui.autoStatus = null
             // Not finished: closing the player reports STOPPED, as Back does.
             if (finished) reportEnded()
             CarriedChoices.keepFor(request.metaId, request.videoId, choicesNow())
@@ -1302,6 +1347,44 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun closePlayer() = finish()
+    }
+
+    private fun chooseSourceNow() {
+        val currentReq = request ?: return
+        if (isFinishing) return
+        dynamicFallbackQueue.clear()
+        ui.autoStatus = null
+        loading?.cancel()
+        giveBackTorrent()
+        CarriedChoices.keepFor(currentReq.metaId, currentReq.videoId, choicesNow())
+        PlayerLauncher.requestOtherStreams(currentReq)
+        finish()
+    }
+
+    private fun tryNextFallbackStream(): Boolean {
+        val currentReq = request ?: return false
+        if (loaded || failed || ui.live || dynamicFallbackQueue.isEmpty()) return false
+        val candidate = dynamicFallbackQueue.removeFirst()
+        dynamicAttempt++
+        val attempt = dynamicAttempt
+        val total = dynamicTotal.coerceAtLeast(attempt)
+        ui.autoStatus = "Trying stream $attempt of $total…"
+        ui.waiting = true
+        ui.error = null
+        loading?.cancel()
+        loading = lifecycleScope.launch {
+            val link = runCatching { CoreNextUpSource.resolve(candidate) }.getOrNull()
+            if (isFinishing || failed || this@PlayerActivity.request !== currentReq) return@launch
+            if (link == null) {
+                if (!tryNextFallbackStream()) {
+                    ui.autoStatus = null
+                    fail("All tried streams failed. Tap \"Other streams\" to choose manually.")
+                }
+                return@launch
+            }
+            switchTo(currentReq.copy(url = link.url, headers = link.headers, stream = candidate), finished = false)
+        }
+        return true
     }
 
     /**
@@ -1508,6 +1591,7 @@ class PlayerActivity : ComponentActivity() {
     /** What lies beside the film goes, and the subtitles have its place again. */
     private fun closePanels() {
         ui.menu = null
+        ui.episodesDrawerOpen = false
         if (!onTv) return
         ui.film.episodesOpen = false
         placeSubtitles()
@@ -2182,6 +2266,8 @@ class PlayerActivity : ComponentActivity() {
             nextUp.onReplay()
         }
         loaded = true
+        ui.autoStatus = null
+        dynamicFallbackQueue.clear()
         updatePipParams()
         if (ui.waiting) {
             // The first picture is there: the controls take over from the spinner.
@@ -2314,6 +2400,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         if (retryWithAnotherDecoder(error)) return
+        if (tryNextFallbackStream()) return
         // The codes of a network error say "server" and "link": a torrent has neither.
         val notSent = torrent && error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
         val paused = player?.playWhenReady == false && !pausedByStop

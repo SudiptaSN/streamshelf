@@ -1431,7 +1431,8 @@ impl Stremio {
             let key = |i: &CoreLibraryItem| i.state.last_watched.or(i.ctime).unwrap_or(i.mtime);
             key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id))
         });
-        items.into_iter().map(|i| calendar::library_item(&model, i)).collect()
+        let now = AppEnv::now();
+        items.into_iter().map(|i| calendar::library_item(&model, i, self.metas.asked(&i.id).as_deref(), now)).collect()
     }
 
     /// What the library says of one title, as `library` and `continue_watching` would.
@@ -1440,7 +1441,7 @@ impl Stremio {
         let Some(item) = model.library.items.get(meta_id) else { return TitleState { in_library: false, item: None } };
         let in_library = !item.removed && !item.temp;
         let known = in_library || item.is_in_continue_watching() || calendar::new_episodes(&model, item) > 0;
-        TitleState { in_library, item: known.then(|| calendar::library_item(&model, item)) }
+        TitleState { in_library, item: known.then(|| calendar::library_item(&model, item, self.metas.asked(&item.id).as_deref(), AppEnv::now())) }
     }
 
     /// Titles in progress, and as in Stremio those with new episodes, most recent first (no
@@ -1453,7 +1454,8 @@ impl Stremio {
             let key = |i: &CoreLibraryItem| calendar::newest_episode_at(&model, i).or(i.state.last_watched).unwrap_or(i.mtime);
             key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id))
         });
-        items.into_iter().take(50).map(|i| calendar::library_item(&model, i)).collect()
+        let now = AppEnv::now();
+        items.into_iter().take(50).map(|i| calendar::library_item(&model, i, self.metas.asked(&i.id).as_deref(), now)).collect()
     }
 
     /// Emits LibraryChanged.
@@ -1624,10 +1626,12 @@ impl Stremio {
                 item.mark_video_as_watched::<AppEnv>(&bitfield, video, watched);
                 if watched {
                     item.state.times_watched = item.state.times_watched.max(1);
-                } else if meta.videos.len() == 1 || map::default_video_id(meta).as_deref() == Some(video_id.as_str()) {
-                    // The title's only video (a movie whose video has an id of its own), or
-                    // the one it plays by default (a movie that lists extras next to it):
-                    // the title is not watched either (`MetaDetail.watched`).
+                } else if meta.videos.len() == 1
+                    || map::default_video_id(meta).as_deref() == Some(video_id.as_str())
+                    || !meta.videos.iter().any(|v| item.state.watched_bitfield(&meta.videos).get_video(&v.id))
+                {
+                    // The title's only video, its default video, or the last watched episode of a
+                    // series: nothing of the title is watched any more.
                     item.state.times_watched = 0;
                     item.state.flagged_watched = 0;
                 }

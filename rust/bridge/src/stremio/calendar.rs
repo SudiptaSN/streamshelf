@@ -169,9 +169,36 @@ pub(super) fn newest_episode_at(model: &CoreCtx, item: &CoreLibraryItem) -> Opti
     model.notifications.items.get(&item.id)?.values().map(|n| n.video_released).max()
 }
 
-/// `map::library_item` plus what only the whole model knows.
-pub(super) fn library_item(model: &CoreCtx, item: &CoreLibraryItem) -> LibraryItem {
-    LibraryItem { new_episodes: new_episodes(model, item), ..map::library_item(item) }
+/// `map::library_item` plus what only the whole model (and any cached `meta`) knows.
+/// For series with known `meta.videos`, `times_watched > 0` ("Watched" in Library → All titles)
+/// is only true once every released regular episode is actually watched — so partially-watched or
+/// stale-flag shows like Friends never falsely appear under "Watched".
+pub(super) fn library_item(model: &CoreCtx, item: &CoreLibraryItem, meta: Option<&MetaItem>, now: DateTime<Utc>) -> LibraryItem {
+    let mut mapped = map::library_item(item);
+    mapped.new_episodes = new_episodes(model, item);
+    if item.r#type == "series" {
+        if let Some(meta) = meta.filter(|m| !m.videos.is_empty()) {
+            let bf = item.state.watched_bitfield(&meta.videos);
+            let (mut released, mut watched) = (0usize, 0usize);
+            for v in &meta.videos {
+                if v.series_info.as_ref().is_some_and(|s| s.season == 0) {
+                    continue;
+                }
+                if v.released.is_some_and(|at| at <= now) {
+                    released += 1;
+                    if bf.get_video(&v.id) {
+                        watched += 1;
+                    }
+                }
+            }
+            mapped.times_watched = if released > 0 && watched == released {
+                (item.state.times_watched.max(1)) as i32
+            } else {
+                0
+            };
+        }
+    }
+    mapped
 }
 
 async fn saved_file() -> Option<SavedCalendar> {

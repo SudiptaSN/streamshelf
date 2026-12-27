@@ -17,6 +17,7 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.User
 import dev.streamdl.app.bridge.Video
 import dev.streamdl.app.local.LocalLibraryPrefs
+import dev.streamdl.app.local.LocalLibraryRegistry
 import dev.streamdl.app.local.LocalLibraryScanner
 import dev.streamdl.app.local.LocalLibraryState
 import dev.streamdl.app.local.LocalLibraryStore
@@ -491,7 +492,7 @@ class AppViewModel : ViewModel() {
 
     fun setLocalPrefs(prefs: LocalLibraryPrefs) {
         localStore.savePrefs(prefs)
-        _localLibrary.update { it.copy(prefs = prefs) }
+        _localLibrary.update { it.copy(prefs = prefs).also { s -> LocalLibraryRegistry.current = s } }
     }
 
     fun addLocalFolder(pathOrUri: String) {
@@ -520,6 +521,7 @@ class AppViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 val scanned = LocalLibraryScanner.scanAll(prefs, localStore)
+                LocalLibraryRegistry.current = scanned
                 _localLibrary.value = scanned
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t

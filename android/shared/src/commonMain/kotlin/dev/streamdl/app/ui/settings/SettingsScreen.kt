@@ -344,6 +344,12 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         autoplay = it
                         prefs.autoplayNext = it
                     }
+                    Text(
+                        "Tries local files first, then streams #1 → #2 → #3 automatically. Tap Choose source anytime to pick manually.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    )
                     SwitchRow("Subtitles off by default", subsOff) {
                         subsOff = it
                         prefs.subtitlesOffByDefault = it
