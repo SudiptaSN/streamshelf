@@ -262,7 +262,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                             val px = 0.8.dp.toPx()
                             drawRect(Palette.CardRimBottom, topLeft = Offset(size.width - px, 0f), size = Size(px, size.height))
                         },
-                        containerColor = if (onTv) Palette.Night else Color(0xD40C111E),
+                        containerColor = if (onTv) Palette.Night else Palette.RailSurface,
                     ) {
                         Spacer(Modifier.size(8.dp))
                         Tab.entries.forEach { tab ->
@@ -274,7 +274,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                 modifier = if ((if (topLevel) route else parentTab) == tab.route) Modifier.focusRequester(shown) else Modifier,
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
-                                    indicatorColor = if (onTv) Palette.AmberDeep else Palette.Amber.copy(alpha = 0.16f),
+                                    indicatorColor = Palette.AmberDeep,
                                     unselectedIconColor = Palette.TextFaint, unselectedTextColor = Palette.TextFaint,
                                 ),
                             )
@@ -322,7 +322,7 @@ fun StreamDlRoot(startRoute: String? = null) {
                                             label = { TabLabel(tab, tabTextScale) },
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
-                                                indicatorColor = Palette.Amber.copy(alpha = 0.16f),
+                                                indicatorColor = Palette.AmberDeep,
                                                 unselectedIconColor = Palette.TextFaint, unselectedTextColor = Palette.TextFaint,
                                             ),
                                         )

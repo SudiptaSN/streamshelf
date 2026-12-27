@@ -103,7 +103,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF212192A),
+        containerColor = Palette.DialogSurface,
         title = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Trackers")
@@ -114,7 +114,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 // Master toggle
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0x9E0B101C)).border(0.6.dp, Palette.CardRimBottom, RoundedCornerShape(12.dp)).clickable {
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.InsetSurface).border(0.6.dp, Palette.CardRimBottom, RoundedCornerShape(12.dp)).clickable {
                         app.setTorrentPrefs(prefs.copy(injectCuratedTrackers = !prefs.injectCuratedTrackers))
                     }.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -265,7 +265,7 @@ internal fun TrackersSheet(app: AppViewModel, onDismiss: () -> Unit) {
                 }
 
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 230.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x9E0B101C)).border(0.6.dp, Palette.CardRimBottom, RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 230.dp).clip(RoundedCornerShape(12.dp)).background(Palette.InsetSurface).border(0.6.dp, Palette.CardRimBottom, RoundedCornerShape(12.dp)),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     if (tab == 0) {

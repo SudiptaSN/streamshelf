@@ -48,6 +48,10 @@ interface AppPlatform {
     @Composable
     fun Undimmed() {}
 
+    /** Switches status/navigation bar icons between dark (on light themes) and light (on dark themes). */
+    @Composable
+    fun ApplySystemBars(darkIcons: Boolean) {}
+
     /** A picture of nothing but shade: [alpha] has a byte for each of [width] x [height] pixels. */
     fun mask(width: Int, height: Int, alpha: ByteArray): ImageBitmap? = null
 

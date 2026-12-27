@@ -255,6 +255,43 @@ struct FinalizeJob {
     group: Option<String>,
 }
 
+/// Extracts a safe, URL-free release filename and concise source label for an active download row.
+fn stream_display_meta(stream: &StreamItem) -> (Option<String>, Option<String>) {
+    fn safe_line(raw: &str) -> Option<String> {
+        let cleaned = clean(raw);
+        let first = cleaned.lines().map(str::trim).find(|l| !l.is_empty())?;
+        let lower = first.to_ascii_lowercase();
+        if lower.contains("://") || lower.contains("magnet:") || lower.contains("token=") {
+            return None;
+        }
+        let capped: String = first.chars().take(140).collect();
+        let trimmed = capped.trim();
+        if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+    }
+
+    let file_name = stream
+        .filename
+        .as_deref()
+        .and_then(safe_line)
+        .or_else(|| stream.description.as_deref().and_then(safe_line))
+        .or_else(|| stream.name.as_deref().and_then(safe_line));
+
+    let kind_label = match &stream.source {
+        StreamSource::Torrent { .. } => Some("Torrent"),
+        StreamSource::Url { .. } => Some("HTTP"),
+        _ => None,
+    };
+    let addon = safe_line(&stream.addon_name);
+    let source_parts: Vec<String> = kind_label
+        .map(str::to_string)
+        .into_iter()
+        .chain(addon)
+        .collect();
+    let source_info = if source_parts.is_empty() { None } else { Some(source_parts.join(" · ")) };
+
+    (file_name, source_info)
+}
+
 /// Download ids are new for every download (also for a video that is downloaded again).
 pub(crate) fn new_id(meta: &MetaSnapshot) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -713,6 +750,7 @@ impl Downloads {
         } else {
             e.meta.year.filter(|y| *y > 0).map(|y| y.to_string()).unwrap_or_default()
         };
+        let (file_name, source_info) = stream_display_meta(&e.stream);
         DownloadItem {
             id: e.id.clone(),
             meta_id: e.meta.meta_id.clone(),
@@ -729,6 +767,8 @@ impl Downloads {
             eta_secs,
             error,
             stream_key: stream_key(&e.stream),
+            file_name,
+            source_info,
         }
     }
 

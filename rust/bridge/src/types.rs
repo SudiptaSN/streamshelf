@@ -996,6 +996,12 @@ pub struct DownloadItem {
     /// Which stream is being downloaded: equal to `Bridge.stream_key(stream)` of that stream's
     /// row in any later request, also after a restart. A hash: holds no link and no addon URL.
     pub stream_key: String,
+    /// Human-readable release filename or stream summary while actively downloading (never a URL).
+    #[uniffi(default = None)]
+    pub file_name: Option<String>,
+    /// Concise source metadata while actively downloading (e.g. `"Torrent · TorrentsDB"`).
+    #[uniffi(default = None)]
+    pub source_info: Option<String>,
 }
 
 /// Small status badge for an episode row / a movie's page.

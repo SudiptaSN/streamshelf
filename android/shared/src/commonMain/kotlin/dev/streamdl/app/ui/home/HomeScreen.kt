@@ -525,14 +525,17 @@ private fun Featured(item: MetaPreview, modifier: Modifier = Modifier, onClick: 
             }
         } else {
             WidePicture(item.kind, item.background, item.poster ?: item.logo, item.name, Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x55080B14), Palette.Ink.copy(alpha = 0.94f)))))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x66060912), Color(0xEB050810)))))
         }
         // (The largest text sizes make the picture higher, not the title shorter.)
+        val heroPrimary = if (onTv) Palette.Amber else Color(0xFF9CD4FF)
+        val heroTitle = if (onTv) Palette.Text else Color(0xFFF6F8FF)
+        val heroMeta = if (onTv) Palette.TextDim else Color(0xFFD5DDF0)
         Column(Modifier.align(Alignment.BottomStart).then(if (onTv) Modifier.fillMaxWidth(0.6f) else Modifier).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 16.dp)) {
-            Text("FEATURED", style = Overline, color = Palette.Amber)
-            Text(item.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("FEATURED", style = Overline, color = heroPrimary)
+            Text(item.name, style = MaterialTheme.typography.headlineSmall, color = heroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(item.releaseInfo, item.genres.take(2).joinToString(" / ").ifBlank { null }).joinToString("  ·  ")
-            if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = heroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -597,11 +600,11 @@ private fun ContinueCard(item: LibraryItem, onOpen: () -> Unit, onRemove: (() ->
             Artwork(item.poster, item.name, Modifier.fillMaxSize(), showTitle = false)
             // A play badge: the tap continues the title.
             Box(
-                Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color(0xB80B101D))
-                    .border(0.8.dp, Palette.GlassRimTop, CircleShape),
+                Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color(0xB8080C18))
+                    .border(0.8.dp, Color(0x66FFFFFF), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(24.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
             }
             ThinProgress(item.progress, Modifier.align(Alignment.BottomCenter), height = 4.dp)
             NewMark(item.newEpisodes, Modifier.align(Alignment.TopEnd))

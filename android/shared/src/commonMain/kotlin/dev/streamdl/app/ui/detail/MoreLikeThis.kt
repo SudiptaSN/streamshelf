@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,7 +102,7 @@ private fun SimilarPosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF1A243A), Color(0xFF0E1422))))
+                .background(Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate)))
                 .border(0.65.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), RoundedCornerShape(12.dp)),
         ) {
             if (!item.poster.isNullOrBlank()) {
@@ -124,7 +123,7 @@ private fun SimilarPosterCard(
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xCC090D18))
+                        .background(Palette.BadgeBg)
                         .border(0.6.dp, Palette.Amber.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 5.dp, vertical = 1.5.dp),
                 )

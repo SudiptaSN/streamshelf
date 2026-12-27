@@ -3142,6 +3142,8 @@ public object FfiConverterTypeDownloadItem: FfiConverterRustBuffer<DownloadItem>
             FfiConverterOptionalLong.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -3160,7 +3162,9 @@ public object FfiConverterTypeDownloadItem: FfiConverterRustBuffer<DownloadItem>
             FfiConverterLong.allocationSize(value.`speedBps`) +
             FfiConverterOptionalLong.allocationSize(value.`etaSecs`) +
             FfiConverterOptionalString.allocationSize(value.`error`) +
-            FfiConverterString.allocationSize(value.`streamKey`)
+            FfiConverterString.allocationSize(value.`streamKey`) +
+            FfiConverterOptionalString.allocationSize(value.`fileName`) +
+            FfiConverterOptionalString.allocationSize(value.`sourceInfo`)
     )
 
     override fun write(value: DownloadItem, buf: ByteBuffer) {
@@ -3179,6 +3183,8 @@ public object FfiConverterTypeDownloadItem: FfiConverterRustBuffer<DownloadItem>
             FfiConverterOptionalLong.write(value.`etaSecs`, buf)
             FfiConverterOptionalString.write(value.`error`, buf)
             FfiConverterString.write(value.`streamKey`, buf)
+            FfiConverterOptionalString.write(value.`fileName`, buf)
+            FfiConverterOptionalString.write(value.`sourceInfo`, buf)
     }
 }
 

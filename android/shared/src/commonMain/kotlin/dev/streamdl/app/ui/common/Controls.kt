@@ -191,7 +191,7 @@ private val Beside = Brush.horizontalGradient(0f to Stage.Room.copy(alpha = 0.72
 @Composable
 fun ModalBottomSheet(
     onDismissRequest: () -> Unit, sheetState: SheetState, sheetGesturesEnabled: Boolean = true, dragHandle: (@Composable () -> Unit)? = null,
-    containerColor: Color = if (onTv) Palette.Night else Color(0xEC0C111E), contentColor: Color = Palette.Text,
+    containerColor: Color = if (onTv) Palette.Night else Palette.SheetSurface, contentColor: Color = Palette.Text,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!onTv) return androidx.compose.material3.ModalBottomSheet(
@@ -231,7 +231,7 @@ private val LocalAsked = compositionLocalOf { false }
 @Composable
 fun AlertDialog(
     onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit, modifier: Modifier = Modifier, dismissButton: (@Composable () -> Unit)? = null, icon: (@Composable () -> Unit)? = null,
-    title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null, containerColor: Color = if (onTv) Palette.Slate else Color(0xF212192A),
+    title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null, containerColor: Color = if (onTv) Palette.Slate else Palette.DialogSurface,
 ) {
     if (!onTv) return androidx.compose.material3.AlertDialog(
         onDismissRequest, confirmButton, modifier, dismissButton, icon, title, text,

@@ -353,7 +353,7 @@ fun DownloadsScreen(
     if (showMagnetDialog) {
         AlertDialog(
             onDismissRequest = { showMagnetDialog = false },
-            containerColor = Color(0xF212192A),
+            containerColor = Palette.DialogSurface,
             title = { Text("Add Magnet Link") },
             text = {
                 OutlinedTextField(
@@ -408,9 +408,9 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
             // A small download still gets a visible sliver.
             val app = (stats.downloadsBytes.toFloat() / total).coerceIn(0f, 1f).let { if (it > 0f) it.coerceAtLeast(0.01f) else 0f }
             val other = (otherBytes.toFloat() / total).coerceIn(0f, 1f - app)
-            Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)).background(FreeColor)) {
+            Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)).background(Palette.TrackBg)) {
                 if (app > 0f) Box(Modifier.weight(app).height(7.dp).background(Palette.Amber))
-                if (other > 0f) Box(Modifier.weight(other).height(7.dp).background(OtherColor))
+                if (other > 0f) Box(Modifier.weight(other).height(7.dp).background(Palette.OtherStorage))
                 val free = 1f - app - other
                 if (free > 0f) Box(Modifier.weight(free).height(7.dp))
             }
@@ -422,16 +422,12 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Legend(Palette.Amber, "VeloDL ${formatBytes(stats.downloadsBytes)}")
-            if (known) Legend(OtherColor, "Other ${formatBytes(otherBytes)}")
-            Legend(FreeColor, "Free ${formatBytes(stats.freeBytes)}", outlined = true)
+            if (known) Legend(Palette.OtherStorage, "Other ${formatBytes(otherBytes)}")
+            Legend(Palette.TrackBg, "Free ${formatBytes(stats.freeBytes)}", outlined = true)
             if (!online) Text("OFFLINE", style = Overline, color = Palette.Rose)
         }
     }
 }
-
-/** The storage bar's other apps and free space: refined slate tones matching Royal Obsidian. */
-private val OtherColor = Color(0xFF5A6B8C)
-private val FreeColor = Palette.Line
 
 @Composable
 private fun Legend(color: Color, text: String, outlined: Boolean = false) {
@@ -656,6 +652,26 @@ private fun DownloadRow(
                 if (item.subtitle.isNotBlank()) {
                     Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            val fileName = item.fileName?.trim()?.takeIf { it.isNotEmpty() }
+            if (fileName != null) {
+                Text(
+                    fileName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Palette.TextDim,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val sourceInfo = item.sourceInfo?.trim()?.takeIf { it.isNotEmpty() }
+            if (sourceInfo != null) {
+                Text(
+                    sourceInfo,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Palette.Sapphire,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             // A download that failed before anything was saved has no bar: a full red one
             // would read as "100 %".

@@ -2,6 +2,7 @@ package dev.streamdl.app.ui.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
@@ -13,8 +14,10 @@ import androidx.compose.material3.RippleThemeConfiguration
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,86 +37,99 @@ import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.common.onTv
 
 /**
- * VeloDL Royal Obsidian palette: deep velvet midnight-navy canvas, brushed champagne gold primary,
- * subtle imperial sapphire ambient accents, frosted translucent glass cards, and crisp alabaster text.
- * TV keeps its dedicated [Stage] palette untouched.
+ * Dynamic theme palette backing all phone/tablet screens from [ThemeState].
+ * Supports 8 curated Starry Night & Noctalia palettes, Light/Dark/System modes,
+ * and a True Black (AMOLED) toggle. TV keeps its dedicated [Stage] palette untouched.
  */
 object Palette {
+    private val t: SchemeTokens get() = ThemeState.tokens
     private fun tone(phone: Color, tv: Color): Color = if (onTv) tv else phone
     private fun light(phone: Color, alpha: Float): Color = if (onTv) Stage.Paper.copy(alpha = alpha).compositeOver(Stage.Room) else phone
 
-    /** Velvet obsidian-midnight base canvas. */
-    val Ink get() = tone(Color(0xFF07090F), Stage.Room)
-    /** Deep sapphire-obsidian secondary surface. */
-    val Night get() = tone(Color(0xFF0D121E), Stage.Room)
-    /** Raised frosted slate card / sheet surface. */
-    val Slate get() = tone(Color(0xFF141B2B), Stage.Card)
-    /** Highest elevated surface (snackbars, active menus, floating panels). */
-    val SlateHigh get() = tone(Color(0xFF1D263A), Stage.Panel)
+    val isLight: Boolean get() = !onTv && t.isLight
 
-    /** Subtle cool-ivory hairline divider. */
-    val Line get() = light(Color(0x1FE8EEF8), 0.2f)
-    /** Refined cool-silver outline for inputs and outlined controls. */
-    val Outline get() = light(Color(0x5299A8C6), 0.5f)
+    /** Base canvas background. */
+    val Ink get() = tone(t.ink, Stage.Room)
+    /** Secondary surface. */
+    val Night get() = tone(t.night, Stage.Room)
+    /** Raised card / sheet surface. */
+    val Slate get() = tone(t.slate, Stage.Card)
+    /** Highest elevated surface (active menus, floating panels, placeholders). */
+    val SlateHigh get() = tone(t.slateHigh, Stage.Panel)
 
-    /** Brushed champagne gold — restrained, editorial royal accent. */
-    val Amber get() = tone(Color(0xFFE8C574), Stage.Lamp)
-    /** Deep antique bronze tint for selected pills and indicators. */
-    val AmberDeep get() = tone(Color(0xFF2B2210), Color(0xFF3A2A1D))
-    /** Soft moonstone sapphire secondary accent (for subtle badges / highlights). */
-    val Sapphire get() = tone(Color(0xFF83ABEA), Stage.Lamp)
+    /** Subtle hairline divider. */
+    val Line get() = light(t.line, 0.2f)
+    /** Refined outline for inputs and outlined controls. */
+    val Outline get() = light(t.outline, 0.5f)
 
-    /** Emerald mint — completed / healthy. */
-    val Mint = Color(0xFF66D1A8)
-    /** Velvet ruby — errors / destructive actions. */
-    val Rose get() = if (onTv) Color(0xFFFF9C9C) else Color(0xFFEA7686)
+    /** Active palette primary accent (kept named `Amber` for clean compatibility across screens). */
+    val Amber get() = tone(t.primary, Stage.Lamp)
+    /** Tinted container behind active pills/indicators. */
+    val AmberDeep get() = tone(t.primaryDeep, Color(0xFF3A2A1D))
+    /** Secondary accent for badges and highlights. */
+    val Sapphire get() = tone(t.secondary, Stage.Lamp)
 
-    /** Warm alabaster ivory primary text. */
-    val Text get() = if (onTv) Stage.Paper else Color(0xFFF5F3EE)
-    /** Cool silver-mist secondary text. */
-    val TextDim get() = tone(Color(0xFFB3BCCB), Stage.Mid)
-    /** Muted pewter tertiary text. */
-    val TextFaint get() = tone(Color(0xFF818C9F), Stage.Dim)
+    /** Emerald / healthy status accent. */
+    val Mint get() = tone(t.mint, Color(0xFF66D1A8))
+    /** Errors / destructive actions. */
+    val Rose get() = if (onTv) Color(0xFFFF9C9C) else t.rose
 
-    // Glass surface tokens (phone).
-    val GlassTop = Color(0xC2172033)
-    val GlassBottom = Color(0x9E0E1422)
-    val GlassDockTop = Color(0xD8141C2E)
-    val GlassDockBottom = Color(0xC80C101B)
-    val GlassRimTop = Color(0x3DF5E6C4)
-    val GlassRimBottom = Color(0x12FFFFFF)
-    val CardRimTop = Color(0x2EF2E0B8)
-    val CardRimBottom = Color(0x0FFFFFFF)
-    val GlowSapphire = Color(0x3D1C2E59)
-    val GlowGold = Color(0x293D2D12)
+    /** Primary readable text. */
+    val Text get() = if (onTv) Stage.Paper else t.text
+    /** Secondary text (WCAG AA+). */
+    val TextDim get() = tone(t.textDim, Stage.Mid)
+    /** Tertiary metadata text. */
+    val TextFaint get() = tone(t.textFaint, Stage.Dim)
+
+    // Dynamic glass & surface tokens (phone).
+    val GlassTop get() = t.glassTop
+    val GlassBottom get() = t.glassBottom
+    val GlassDockTop get() = t.glassDockTop
+    val GlassDockBottom get() = t.glassDockBottom
+    val GlassRimTop get() = t.glassRimTop
+    val GlassRimBottom get() = t.glassRimBottom
+    val CardTop get() = t.cardTop
+    val CardBottom get() = t.cardBottom
+    val CardRimTop get() = t.cardRimTop
+    val CardRimBottom get() = t.cardRimBottom
+    val GlowSapphire get() = t.glowTop
+    val GlowGold get() = t.glowBottom
+    val RailSurface get() = if (onTv) Stage.Room else t.railSurface
+    val SheetSurface get() = if (onTv) Stage.Room else t.sheetSurface
+    val DialogSurface get() = if (onTv) Stage.Card else t.dialogSurface
+    val InsetSurface get() = if (onTv) Stage.Room else t.insetSurface
+    val TrackBg get() = if (onTv) Stage.Paper.copy(alpha = 0.2f).compositeOver(Stage.Room) else t.trackBg
+    val BadgeBg get() = if (onTv) Stage.Room.copy(alpha = 0.85f) else t.badgeBg
+    val OtherStorage get() = if (onTv) Stage.Dim else t.otherStorage
 }
 
 /**
- * Full-bleed atmospheric velvet obsidian canvas with subtle imperial sapphire (top-left) and
- * antique champagne-gold (bottom-right) radial glow. Drawn with lightweight gradients for silky 120 FPS.
+ * Full-bleed atmospheric canvas using the active palette's base color and subtle ambient glows.
+ * Automatically flattens to pure `#000000` with zero glow when True Black (AMOLED) is active.
  */
 fun Modifier.royalBackdrop(): Modifier = if (onTv) this else drawBehind {
     drawRect(Palette.Ink)
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(Palette.GlowSapphire, Color.Transparent),
-            center = Offset(size.width * 0.14f, size.height * 0.08f),
-            radius = size.maxDimension * 0.62f,
-        ),
-    )
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(Palette.GlowGold, Color.Transparent),
-            center = Offset(size.width * 0.90f, size.height * 0.88f),
-            radius = size.maxDimension * 0.56f,
-        ),
-    )
+    if (Palette.GlowSapphire.alpha > 0f) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Palette.GlowSapphire, Color.Transparent),
+                center = Offset(size.width * 0.14f, size.height * 0.08f),
+                radius = size.maxDimension * 0.62f,
+            ),
+        )
+    }
+    if (Palette.GlowGold.alpha > 0f) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Palette.GlowGold, Color.Transparent),
+                center = Offset(size.width * 0.90f, size.height * 0.88f),
+                radius = size.maxDimension * 0.56f,
+            ),
+        )
+    }
 }
 
-/**
- * Frosted glass surface with a top-lit champagne-ivory specular hairline border.
- * Set [strong] for floating bars/docks that need higher contrast over scrolling posters.
- */
+/** Frosted translucent glass panel with a subtle palette-tinted specular top border. */
 fun Modifier.royalGlass(
     shape: Shape,
     strong: Boolean = false,
@@ -135,13 +151,10 @@ fun Modifier.royalGlass(
         shape = shape,
     )
 
-/**
- * Subtle BookOrbit-inspired luxury card surface: velvet midnight translucent fill with a whisper-thin
- * top champagne highlight rim so content sits elegantly with clear hierarchy.
- */
+/** Subtle luxury card surface that adapts automatically to Dark, Light, and True Black (AMOLED). */
 fun Modifier.royalCard(shape: Shape = RoundedCornerShape(22.dp)): Modifier = if (onTv) this else clip(shape)
     .background(
-        brush = Brush.verticalGradient(listOf(Color(0xD4141C2C), Color(0xBD0D121F))),
+        brush = Brush.verticalGradient(listOf(Palette.CardTop, Palette.CardBottom)),
         shape = shape,
     )
     .border(
@@ -150,39 +163,100 @@ fun Modifier.royalCard(shape: Shape = RoundedCornerShape(22.dp)): Modifier = if 
         shape = shape,
     )
 
-private fun colors() = darkColorScheme(
-    primary = Palette.Amber,
-    onPrimary = if (onTv) Stage.Ink else Color(0xFF1B1404),
-    primaryContainer = Palette.AmberDeep,
-    onPrimaryContainer = Palette.Amber,
-    secondary = Palette.Sapphire,
-    onSecondary = if (onTv) Stage.Ink else Color(0xFF0A162C),
-    secondaryContainer = Color(0xFF1A2540),
-    onSecondaryContainer = Palette.Sapphire,
-    tertiary = Palette.Mint,
-    onTertiary = Color(0xFF04261B),
-    background = Palette.Ink,
-    onBackground = Palette.Text,
-    surface = Palette.Night,
-    onSurface = Palette.Text,
-    surfaceVariant = Palette.Slate,
-    onSurfaceVariant = Palette.TextDim,
-    surfaceContainerLowest = Palette.Ink,
-    surfaceContainerLow = Palette.Night,
-    surfaceContainer = Palette.Slate,
-    surfaceContainerHigh = Palette.SlateHigh,
-    surfaceContainerHighest = Color(0xFF232E47),
-    outline = Palette.Outline,
-    outlineVariant = if (onTv) Palette.Line else Color(0xFF2B354D),
-    error = Palette.Rose,
+private fun tvColors() = darkColorScheme(
+    primary = Stage.Lamp,
+    onPrimary = Stage.Ink,
+    primaryContainer = Color(0xFF3A2A1D),
+    onPrimaryContainer = Stage.Lamp,
+    secondary = Stage.Lamp,
+    onSecondary = Stage.Ink,
+    background = Stage.Room,
+    onBackground = Stage.Paper,
+    surface = Stage.Room,
+    onSurface = Stage.Paper,
+    surfaceVariant = Stage.Card,
+    onSurfaceVariant = Stage.Mid,
+    surfaceContainerLowest = Stage.Room,
+    surfaceContainerLow = Stage.Room,
+    surfaceContainer = Stage.Card,
+    surfaceContainerHigh = Stage.Panel,
+    surfaceContainerHighest = Stage.Panel,
+    outline = Stage.Paper.copy(alpha = 0.5f).compositeOver(Stage.Room),
+    outlineVariant = Stage.Paper.copy(alpha = 0.2f).compositeOver(Stage.Room),
+    error = Color(0xFFFF9C9C),
     onError = Color(0xFF2A0710),
-    errorContainer = Color(0xFF3A1620),
-    onErrorContainer = Palette.Rose,
     scrim = Color(0xCC03040A),
-    inverseSurface = Palette.SlateHigh,
-    inverseOnSurface = Palette.Text,
-    inversePrimary = Palette.Amber,
 )
+
+private fun phoneColors(t: SchemeTokens) = if (t.isLight) {
+    lightColorScheme(
+        primary = t.primary,
+        onPrimary = t.onPrimary,
+        primaryContainer = t.primaryDeep,
+        onPrimaryContainer = t.primary,
+        secondary = t.secondary,
+        onSecondary = t.onSecondary,
+        secondaryContainer = t.secondaryContainer,
+        onSecondaryContainer = t.text,
+        tertiary = t.mint,
+        onTertiary = t.onMint,
+        background = t.ink,
+        onBackground = t.text,
+        surface = t.night,
+        onSurface = t.text,
+        surfaceVariant = t.slate,
+        onSurfaceVariant = t.textDim,
+        surfaceContainerLowest = t.night,
+        surfaceContainerLow = t.ink,
+        surfaceContainer = t.slate,
+        surfaceContainerHigh = t.slateHigh,
+        surfaceContainerHighest = t.surfaceHighest,
+        outline = t.outline,
+        outlineVariant = t.outlineVariant,
+        error = t.rose,
+        onError = t.onRose,
+        errorContainer = t.roseContainer,
+        onErrorContainer = t.rose,
+        scrim = t.scrim,
+        inverseSurface = t.text,
+        inverseOnSurface = t.night,
+        inversePrimary = t.primary,
+    )
+} else {
+    darkColorScheme(
+        primary = t.primary,
+        onPrimary = t.onPrimary,
+        primaryContainer = t.primaryDeep,
+        onPrimaryContainer = t.primary,
+        secondary = t.secondary,
+        onSecondary = t.onSecondary,
+        secondaryContainer = t.secondaryContainer,
+        onSecondaryContainer = t.secondary,
+        tertiary = t.mint,
+        onTertiary = t.onMint,
+        background = t.ink,
+        onBackground = t.text,
+        surface = t.night,
+        onSurface = t.text,
+        surfaceVariant = t.slate,
+        onSurfaceVariant = t.textDim,
+        surfaceContainerLowest = t.ink,
+        surfaceContainerLow = t.night,
+        surfaceContainer = t.slate,
+        surfaceContainerHigh = t.slateHigh,
+        surfaceContainerHighest = t.surfaceHighest,
+        outline = t.outline,
+        outlineVariant = t.outlineVariant,
+        error = t.rose,
+        onError = t.onRose,
+        errorContainer = t.roseContainer,
+        onErrorContainer = t.rose,
+        scrim = t.scrim,
+        inverseSurface = t.slateHigh,
+        inverseOnSurface = t.text,
+        inversePrimary = t.primary,
+    )
+}
 
 private val PhoneType = Typography().let { base ->
     base.copy(
@@ -220,8 +294,6 @@ private fun inPosterFace(letter: Char): Boolean = !letter.isLetter() || letter.c
 fun posterFor(text: String, style: TextStyle): TextStyle =
     if (text.all(::inPosterFace)) style else style.copy(fontFamily = FontFamily.SansSerif, fontSize = style.fontSize * 0.72f, fontWeight = FontWeight.Bold)
 
-private val PhoneColors by lazy { colors() }
-
 /** Editorial tracked-out small caps label for cards and sections. */
 val Overline = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.13.em, lineHeight = 14.sp)
 
@@ -246,9 +318,18 @@ private val RemoteRing = RippleThemeConfiguration(RippleThemeConfiguration.Focus
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreamDlTheme(content: @Composable () -> Unit) {
-    if (!onTv) return MaterialTheme(colorScheme = PhoneColors, typography = PhoneType, shapes = AppShapes, content = content)
+    if (!onTv) {
+        val systemDark = isSystemInDarkTheme()
+        remember { ThemeState.ensureLoaded(systemDark) }
+        LaunchedEffect(systemDark) { ThemeState.syncSystemDark(systemDark) }
+        val resolved = ThemeState.resolve(systemDark)
+        val scheme = remember(resolved) { phoneColors(resolved) }
+        val hasPlatform = remember { runCatching { Platform.current }.isSuccess }
+        if (hasPlatform) Platform.current.ApplySystemBars(darkIcons = resolved.isLight)
+        return MaterialTheme(colorScheme = scheme, typography = PhoneType, shapes = AppShapes, content = content)
+    }
     val type = remember { tvType() }
-    MaterialTheme(colorScheme = remember { colors() }, typography = type, shapes = TvShapes) {
+    MaterialTheme(colorScheme = remember { tvColors() }, typography = type, shapes = TvShapes) {
         CompositionLocalProvider(LocalRippleThemeConfiguration provides RemoteRing, LocalRippleConfiguration provides RemoteMarks, LocalContentColor provides Stage.Paper, content = content)
     }
 }

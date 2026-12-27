@@ -84,7 +84,8 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.SQUARE -> 1f
 }
 
-private val PlaceholderBrush by lazy { Brush.linearGradient(listOf(Color(0xFF1A243A), Color(0xFF0E1422))) }
+private val PlaceholderBrush: Brush
+    get() = Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate))
 
 /**
  * An image over a tinted placeholder that shows the title while (or if) there is no picture.
@@ -286,7 +287,7 @@ fun MutableInteractionSource.hasRemote(): Boolean = onTv && collectIsFocusedAsSt
 /** A flat progress line (no animation, cheap in lists). */
 @Composable
 fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 3.dp) {
-    Box(modifier.fillMaxWidth().height(height).background(Color(0x55000000))) {
+    Box(modifier.fillMaxWidth().height(height).background(if (Palette.isLight) Color(0x33000000) else Color(0x55000000))) {
         // A title only just started still shows that it was: a sliver, never nothing.
         val shown = progress.coerceIn(0f, 1f).let { if (it > 0f) it.coerceAtLeast(0.04f) else 0f }
         Box(Modifier.fillMaxWidth(shown).height(height).background(color))
@@ -295,7 +296,7 @@ fun ThinProgress(progress: Float, modifier: Modifier = Modifier, color: Color = 
 
 @Composable
 fun RoundProgress(progress: Float, modifier: Modifier = Modifier, color: Color = Palette.Amber, height: Dp = 5.dp) {
-    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(if (onTv) Palette.Line else Color(0x28FFFFFF))) {
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(if (onTv) Palette.Line else Palette.TrackBg)) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(color))
     }
 }

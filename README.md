@@ -9,8 +9,9 @@ A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader bui
 - **Pre-downloaded Local Media Library (read-only)**
   - Recursively scans existing plain video folders you pick via the system folder picker (or optional **All files access** for direct scanning of folders such as `Download/Movies`) without requiring `.streamdl.json` or writing anything into your folders.
   - Parses movie and episode filenames (`S01E01`, `1x02`, `Season X`, `YYYY`), matches IMDb IDs/posters via Cinemeta (cached in app-private storage), shows items under **Downloads → Local Library**, and plays matching local files directly from title detail pages.
-- **Royal Obsidian & Champagne Gold Design**
-  - Velvet midnight-obsidian canvas with subtle imperial sapphire and antique gold ambient glows, lightweight frosted glass floating bottom dock, top-lit specular glass card rims, and a custom brushed-gold adaptive icon.
+- **Starry Night & Noctalia Themes (Dark, Light & True Black AMOLED)**
+  - Switch live in **Settings → Appearance** between **8 curated high-contrast palettes** inspired by **Spicetify StarryNight** and **Noctalia** official/community palettes: *Starry Night* (default), *Rosey AMOLED*, *Noctalia Classic*, *Tokyo Night Storm*, *Catppuccin Lavender*, *Rosé Pine Moon*, *Lilac AMOLED*, and *Aura*.
+  - Every palette ships WCAG-verified **Dark** and **Light** variants (plus **System** mode), a **True black (AMOLED)** toggle that snaps near-black surfaces to pure `#000000`, floating frosted glass navigation, and a matching Starry Night platinum-blue adaptive icon.
 - **Grouped Show Downloads**
   - Multiple downloading episodes from the same series automatically collapse into one show group card with combined size, progress, speed, ETA, and group Pause / Resume / Cancel controls (single movie downloads remain ungrouped).
 - **Motrix-style BitTorrent Tracker Management**

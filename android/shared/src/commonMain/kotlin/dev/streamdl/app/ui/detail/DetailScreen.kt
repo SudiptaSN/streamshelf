@@ -1065,9 +1065,13 @@ private fun Hero(meta: MetaDetail, backdrop: String?, waiting: Boolean, onBack: 
                 Brush.verticalGradient(0f to Palette.Ink.copy(alpha = 0.4f), 0.35f to Color.Transparent, 1f to Palette.Ink),
             ),
         )
-        // The status bar's white clock and icons stay readable over a bright backdrop.
+        // Keeps status bar clock and icons readable over any bright or dark backdrop.
         if (!onTv) Box(
-            Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent))),
+            Modifier.fillMaxWidth().height(96.dp).background(
+                Brush.verticalGradient(
+                    listOf(if (Palette.isLight) Palette.Ink.copy(alpha = 0.65f) else Color(0x99000000), Color.Transparent),
+                ),
+            ),
         )
         OverPicture(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.statusBarsPadding().padding(horizontal = ButtonSide, vertical = PageTop - 4.dp), onBack)
         TitleMenu(meta, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(horizontal = ButtonSide, vertical = PageTop - 4.dp))

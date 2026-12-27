@@ -1299,6 +1299,16 @@ data class DownloadItem (
      * row in any later request, also after a restart. A hash: holds no link and no addon URL.
      */
     var `streamKey`: kotlin.String
+    , 
+    /**
+     * Human-readable release filename or stream summary while actively downloading (never a URL).
+     */
+    var `fileName`: kotlin.String? = null 
+    , 
+    /**
+     * Concise source metadata while actively downloading (e.g. `"Torrent · TorrentsDB"`).
+     */
+    var `sourceInfo`: kotlin.String? = null 
     
 ){
     

@@ -96,6 +96,17 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         LaunchedEffect(view) { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
     }
 
+    @Composable
+    override fun ApplySystemBars(darkIcons: Boolean) {
+        val view = LocalView.current
+        LaunchedEffect(view, darkIcons) {
+            val activity = AppStartup.resumedActivity ?: (view.context as? android.app.Activity) ?: return@LaunchedEffect
+            val controller = androidx.core.view.WindowCompat.getInsetsController(activity.window, view)
+            controller.isAppearanceLightStatusBars = darkIcons
+            controller.isAppearanceLightNavigationBars = darkIcons
+        }
+    }
+
     override val lettering: FontFamily? by lazy { if (isTv) family(R.font.albertsans, 400, 500, 600, 700) else null }
     override val posterLettering: FontFamily? by lazy { if (isTv) family(R.font.alumnisans, 400, 500, 600, 700, 800) else null }
 

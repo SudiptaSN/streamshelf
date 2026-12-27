@@ -1,7 +1,10 @@
 package dev.streamdl.app.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,8 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +62,10 @@ import dev.streamdl.app.ui.downloads.MoveQuestion
 import dev.streamdl.app.ui.icons.DeleteOutline
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.streams.SmartPrefs
+import dev.streamdl.app.ui.theme.AppearanceMode
 import dev.streamdl.app.ui.theme.Palette
+import dev.streamdl.app.ui.theme.ThemePalette
+import dev.streamdl.app.ui.theme.ThemeState
 import kotlinx.coroutines.launch
 
 @Composable
@@ -90,6 +99,79 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     if (current != null) PageRow(current.email, start = { Avatar(current, 32.dp) }) { account = true }
                     else PageRow("Sign in", onClick = onSignIn)
                     PageRow("Addons", value = installed.size.takeIf { it > 0 }?.let { "$it installed" }) { AppLinks.browseAddons() }
+                }
+            }
+
+            item(key = "appearance") {
+                val themePrefs = ThemeState.prefs
+                Card("Appearance") {
+                    ChoiceRow(
+                        "Mode",
+                        AppearanceMode.entries,
+                        themePrefs.mode,
+                        { it.label },
+                    ) { ThemeState.update(themePrefs.copy(mode = it)) }
+                    SwitchRow("True black (AMOLED)", themePrefs.amoledBlack) {
+                        ThemeState.update(themePrefs.copy(amoledBlack = it))
+                    }
+                    Text(
+                        "Turns near-black surfaces pure #000000 in Dark mode.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                    Text(
+                        "Color palette · ${themePrefs.palette.source}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextDim,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(ThemePalette.entries, key = { it.id }) { p ->
+                            val selected = p.id == themePrefs.paletteId
+                            val preview = if (Palette.isLight) p.light else p.dark
+                            Column(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) Palette.AmberDeep else Palette.InsetSurface)
+                                    .border(
+                                        width = if (selected) 1.5.dp else 0.75.dp,
+                                        color = if (selected) Palette.Amber else Palette.Line,
+                                        shape = RoundedCornerShape(14.dp),
+                                    )
+                                    .clickable { ThemeState.update(themePrefs.copy(paletteId = p.id)) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(16.dp).clip(CircleShape).background(preview.primary))
+                                    Box(Modifier.size(12.dp).clip(CircleShape).background(preview.secondary))
+                                    Box(
+                                        Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(preview.ink)
+                                            .border(0.6.dp, Palette.Outline, CircleShape),
+                                    )
+                                }
+                                Text(
+                                    p.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) Palette.Amber else Palette.Text,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.size(4.dp))
                 }
             }
 
@@ -183,7 +265,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     }
                     localLib.prefs.folders.forEach { folder ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x9E0B101C)).padding(start = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Palette.InsetSurface).padding(start = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -292,7 +374,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
         var draft by remember(torrentPrefs.customTrackers) { mutableStateOf(torrentPrefs.customTrackers) }
         AlertDialog(
             onDismissRequest = { showCustomTrackers = false },
-            containerColor = Color(0xF212192A),
+            containerColor = Palette.DialogSurface,
             title = { Text("Custom Trackers") },
             text = {
                 OutlinedTextField(
@@ -317,7 +399,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
         val list = smart.uploaderOrder
         AlertDialog(
             onDismissRequest = { showUploaders = false },
-            containerColor = Color(0xF212192A),
+            containerColor = Palette.DialogSurface,
             title = { Text("Uploader Priority Order") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
