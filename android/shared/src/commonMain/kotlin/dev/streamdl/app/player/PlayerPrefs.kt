@@ -112,6 +112,13 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putString(KEY_RESIZE, value.coerceIn(0, 2).toString())
         }
 
+    /** Show an animated equalizer/wave visualizer when the player checks local files & fallback sources. */
+    var showSourceVisualizer: Boolean
+        get() = prefs.getBoolean(KEY_SOURCE_VISUALIZER, true)
+        set(value) {
+            prefs.putBoolean(KEY_SOURCE_VISUALIZER, value)
+        }
+
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_SIZE = "subtitle_size"
@@ -124,5 +131,6 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         const val KEY_LANGUAGE = "subtitle_language"
         const val KEY_SW_DECODER = "prefer_software_decoder"
         const val KEY_RESIZE = "resize_mode_ordinal"
+        const val KEY_SOURCE_VISUALIZER = "show_source_visualizer"
     }
 }

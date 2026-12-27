@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons as ComposeIcons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -123,6 +124,7 @@ internal fun StremioPlayerControls(
     onEnterPip: () -> Unit = {},
     hasEpisodes: Boolean = false,
     onOpenEpisodes: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
     onHold2xStart: () -> Unit = {},
     onHold2xEnd: () -> Unit = {},
 ) {
@@ -209,6 +211,11 @@ internal fun StremioPlayerControls(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+                if (!state.live) {
+                    IconButton(onClick = { onBumpTimeout(); onOpenSources() }) {
+                        Icon(ComposeIcons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Choose source", tint = Color.White)
                     }
                 }
                 if (canPip) {

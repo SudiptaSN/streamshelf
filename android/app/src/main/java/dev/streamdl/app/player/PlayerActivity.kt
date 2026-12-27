@@ -220,6 +220,14 @@ internal class PlayerUiState {
     /** Dynamic fallback status while checking local / stream #1 → #2 → #3. */
     var autoStatus by mutableStateOf<String?>(null)
 
+    /** Show animated wave visualizer when checking local files & trying fallback sources. */
+    var showSourceVisualizer by mutableStateOf(true)
+
+    /** Active in-player Source Chooser drawer target (never kicks the user back to the episode screen). */
+    var sourceTarget by mutableStateOf<SourceTarget?>(null)
+    var resolvingStreamId by mutableStateOf<String?>(null)
+    var resolveError by mutableStateOf<String?>(null)
+
     /** Per-video subtitle sync offset in ms (negative = earlier, positive = later). */
     var subtitleDelayMs by mutableStateOf(0L)
 
@@ -280,6 +288,7 @@ class PlayerActivity : ComponentActivity() {
     private var choices = PlayerChoices()
     private var choicesMade = false   // [choices] were made in the tracks of this video
     private var loading: Job? = null  // the video is being opened
+    private var pickingSourceJob: Job? = null
 
     /** The addresses of the subtitle files that were added to the video (read by loader threads). */
     private val subtitleLinks: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -383,6 +392,7 @@ class PlayerActivity : ComponentActivity() {
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         ui.subtitleStyle = prefs.subtitleStyle
         ui.preferSoftware = prefs.preferSoftwareDecoder
+        ui.showSourceVisualizer = prefs.showSourceVisualizer
         ui.film.fit = PictureFit.entries.getOrElse(prefs.resizeModeOrdinal) { PictureFit.Whole }
         localFile = isDownloadedFile(request.url)
         torrent = isTorrentAddress(request.url) || (request.unresolved && request.stream?.let(Torrents.gate::fetches) == true)
@@ -448,6 +458,14 @@ class PlayerActivity : ComponentActivity() {
                 },
                 onCloseEpisodes = { ui.episodesDrawerOpen = false },
                 onChooseSource = ::chooseSourceNow,
+                onUnlockDragChanged = { dragging ->
+                    if (dragging) main.removeCallbacks(hideUnlockHintRunnable)
+                    else if (ui.locked && ui.unlockHintVisible) showUnlockHintTemporarily()
+                },
+                onPickLocalSource = ::pickLocalInPlayer,
+                onPickStreamSource = ::pickStreamInPlayer,
+                onCloseSources = ::closeSourceChooser,
+                currentStream = this.request?.stream,
                 onHold2xStart = ::startHold2x,
                 onHold2xEnd = ::endHold2x,
                 showTitle = this.request?.title.orEmpty(),
@@ -568,6 +586,21 @@ class PlayerActivity : ComponentActivity() {
             PictureFit.Whole -> AspectRatioFrameLayout.RESIZE_MODE_FIT
             PictureFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             PictureFit.Stretch -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+        // Reparent exo_subtitles out of exo_content_frame (AspectRatioFrameLayout) directly onto
+        // the full-screen PlayerView so subtitle position, bottom offset, sizing, and lift always
+        // anchor to the player viewport instead of shifting/clipping inside Fit/Crop/letterboxed video.
+        view.subtitleView?.let { sub ->
+            val parent = sub.parent as? android.view.ViewGroup
+            if (parent != null && parent !== view) {
+                parent.removeView(sub)
+                val adIdx = view.findViewById<View>(androidx.media3.ui.R.id.exo_ad_overlay)?.let(view::indexOfChild) ?: -1
+                val lp = FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                if (adIdx >= 0) view.addView(sub, adIdx, lp) else view.addView(sub, lp)
+            }
         }
         // Until the video is ready the screen shows its own spinner ([PlayerUiState.waiting]) and no
         // controller; after that the view's spinner shows a longer buffering ([updateSpinner]).
@@ -1339,14 +1372,71 @@ class PlayerActivity : ComponentActivity() {
             if (isFinishing) return
             dynamicFallbackQueue.clear()
             ui.autoStatus = null
-            // Not finished: closing the player reports STOPPED, as Back does.
-            if (finished) reportEnded()
-            CarriedChoices.keepFor(request.metaId, request.videoId, choicesNow())
-            PlayerLauncher.requestOtherStreams(request)
-            finish()
+            if (onTv) {
+                if (finished) reportEnded()
+                CarriedChoices.keepFor(request.metaId, request.videoId, choicesNow())
+                PlayerLauncher.requestOtherStreams(request)
+                finish()
+                return
+            }
+            openSourceChooser(request, finished)
         }
 
         override fun closePlayer() = finish()
+    }
+
+    private fun openSourceChooser(target: PlayRequest, finished: Boolean) {
+        if (isFinishing || ui.inPip) return
+        ui.menu = null
+        ui.episodesDrawerOpen = false
+        ui.resolveError = null
+        ui.resolvingStreamId = null
+        ui.sourceTarget = SourceTarget(target, finished)
+        hideControls()
+    }
+
+    private fun closeSourceChooser() {
+        pickingSourceJob?.cancel()
+        pickingSourceJob = null
+        ui.resolvingStreamId = null
+        ui.resolveError = null
+        ui.sourceTarget = null
+    }
+
+    private fun pickLocalInPlayer(path: String) {
+        val target = ui.sourceTarget ?: return
+        closeSourceChooser()
+        dynamicFallbackQueue.clear()
+        ui.autoStatus = null
+        switchTo(target.request.copy(url = path, headers = emptyMap(), stream = null), finished = target.finished)
+    }
+
+    private fun pickStreamInPlayer(stream: StreamItem) {
+        val target = ui.sourceTarget ?: return
+        pickingSourceJob?.cancel()
+        ui.resolveError = null
+        ui.resolvingStreamId = stream.id
+        pickingSourceJob = lifecycleScope.launch {
+            val link = try {
+                CoreNextUpSource.resolve(stream)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                ui.resolvingStreamId = null
+                ui.resolveError = t.userMessage()
+                return@launch
+            }
+            if (isFinishing) {
+                releaseTorrent(link.url)
+                return@launch
+            }
+            ui.sourceTarget = null
+            ui.resolvingStreamId = null
+            ui.resolveError = null
+            dynamicFallbackQueue.clear()
+            ui.autoStatus = null
+            switchTo(target.request.copy(url = link.url, headers = link.headers, stream = stream), finished = target.finished)
+        }
     }
 
     private fun chooseSourceNow() {
@@ -1355,10 +1445,14 @@ class PlayerActivity : ComponentActivity() {
         dynamicFallbackQueue.clear()
         ui.autoStatus = null
         loading?.cancel()
-        giveBackTorrent()
-        CarriedChoices.keepFor(currentReq.metaId, currentReq.videoId, choicesNow())
-        PlayerLauncher.requestOtherStreams(currentReq)
-        finish()
+        if (onTv) {
+            giveBackTorrent()
+            CarriedChoices.keepFor(currentReq.metaId, currentReq.videoId, choicesNow())
+            PlayerLauncher.requestOtherStreams(currentReq)
+            finish()
+            return
+        }
+        openSourceChooser(currentReq, finished = false)
     }
 
     private fun tryNextFallbackStream(): Boolean {
@@ -1395,12 +1489,13 @@ class PlayerActivity : ComponentActivity() {
     private fun switchTo(next: PlayRequest, finished: Boolean) {
         val prefs = prefs ?: return
         val view = playerView ?: return
-        val old = player ?: return
+        val old = player
         choices = choicesNow()
         if (finished) reportEnded() else if (started && !ended && !failed) report(PlaybackEvent.STOPPED)
         giveBackTorrent()
         // Nothing of the old video is heard of any more.
-        old.removeListener(listener)
+        old?.removeListener(listener)
+        linking?.cancel()
         loading?.cancel()
         main.removeCallbacks(showSpinner)
 
@@ -1464,7 +1559,7 @@ class PlayerActivity : ComponentActivity() {
         view.player = player?.let(::forControls)
         if (player != null) openSession(player) else closeSession()
         // Last: the session and the view have let go of it.
-        runCatching { old.release() }
+        if (old != null) runCatching { old.release() }
         if (player == null) {
             this.player = null
             showError(NO_PLAYER_MESSAGE, canRetry = false)
@@ -1592,6 +1687,7 @@ class PlayerActivity : ComponentActivity() {
     private fun closePanels() {
         ui.menu = null
         ui.episodesDrawerOpen = false
+        closeSourceChooser()
         if (!onTv) return
         ui.film.episodesOpen = false
         placeSubtitles()
@@ -2134,10 +2230,15 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** "Other streams" on the error screen: back to the app, which opens its streams sheet for this video. */
+    /** "Other streams" opens the in-player chooser on phone/tablet (never kicking back to the episode screen). */
     private fun otherStreams() {
-        request?.let(PlayerLauncher::requestOtherStreams)
-        finish()
+        val currentReq = request ?: return
+        if (onTv) {
+            PlayerLauncher.requestOtherStreams(currentReq)
+            finish()
+            return
+        }
+        openSourceChooser(currentReq, finished = false)
     }
 
     /** "Open in another app": it goes on where this player is, which closes. */

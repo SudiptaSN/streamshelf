@@ -89,7 +89,7 @@ private val PanelText = Color(0xFFF3F6FC)
 private val PanelTextDim = Color(0xFFB3BED4)
 private val PanelInset = Color(0x99161D2F)
 private val PanelChipSelectedBg = Color(0x336DAEFF)
-private val SUBTITLE_OFFSET_CHOICES = listOf(0, 5, 10, 15, 20)
+private val SUBTITLE_OFFSET_CHOICES = listOf(0, 5, 10, 15, 20, 25)
 
 /**
  * The open menu: a frosted obsidian panel at the right edge, full height, over a tap-to-close scrim.

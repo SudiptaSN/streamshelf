@@ -2,14 +2,17 @@ package dev.streamdl.app.player
 
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -26,14 +29,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,18 +49,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.streamdl.app.bridge.StreamItem
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.TextButton
@@ -114,6 +132,11 @@ internal fun PlayerScreen(
     onOpenEpisodes: () -> Unit = {},
     onCloseEpisodes: () -> Unit = {},
     onChooseSource: () -> Unit = {},
+    onUnlockDragChanged: (Boolean) -> Unit = {},
+    onPickLocalSource: (String) -> Unit = {},
+    onPickStreamSource: (StreamItem) -> Unit = {},
+    onCloseSources: () -> Unit = {},
+    currentStream: StreamItem? = null,
     onHold2xStart: () -> Unit = {},
     onHold2xEnd: () -> Unit = {},
     showTitle: String = "",
@@ -123,6 +146,7 @@ internal fun PlayerScreen(
     val next by nextUp.state.collectAsState()
     StreamDlTheme {
         val cutout = WindowInsets.displayCutout.asPaddingValues()
+        val statusPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val direction = LocalLayoutDirection.current
         val side: Dp = maxOf(cutout.calculateStartPadding(direction), cutout.calculateEndPadding(direction), if (onTv) 56.dp else 0.dp)
 
@@ -138,16 +162,20 @@ internal fun PlayerScreen(
 
             if (onTv && state.error == null && !state.inPip) TvWaiting(state, hasOthers, onOtherStreams)
 
-            if (!onTv && (state.waiting || state.buffering) && state.error == null && !state.inPip) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White)
+            if (!onTv && (state.waiting || state.buffering) && state.error == null && !state.inPip && state.sourceTarget == null) {
+                if (state.waiting && state.showSourceVisualizer && !state.live) {
+                    SourceSwitchVisualizer(Modifier.align(Alignment.Center))
+                } else {
+                    CircularProgressIndicator(Modifier.align(Alignment.Center).size(48.dp), color = Color.White)
+                }
             }
 
-            if (!onTv && hasOthers && state.waiting && state.error == null && !state.inPip) OthersAfterAWhile(onOtherStreams)
+            if (!onTv && hasOthers && state.waiting && state.live && state.error == null && !state.inPip) OthersAfterAWhile(onOtherStreams)
 
             if (state.reconnecting && state.error == null) LiveReconnecting(small = state.inPip, modifier = Modifier.align(Alignment.Center))
 
             val loadingText = state.loadingText
-            if (loadingText != null && (state.waiting && !onTv || state.buffering) && state.error == null && !state.inPip) {
+            if (loadingText != null && (state.waiting && !onTv || state.buffering) && state.error == null && !state.inPip && state.sourceTarget == null) {
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.5f).padding(top = 48.dp, start = 32.dp, end = 32.dp)) {
                     Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
                         state.loadingProgress?.takeIf { state.waiting }?.let { StartBar(it) }
@@ -194,36 +222,28 @@ internal fun PlayerScreen(
                     onEnterPip = onEnterPip,
                     hasEpisodes = next.episodes.isNotEmpty(),
                     onOpenEpisodes = onOpenEpisodes,
+                    onOpenSources = onChooseSource,
                     onHold2xStart = onHold2xStart,
                     onHold2xEnd = onHold2xEnd,
                 )
             }
 
-            // Locked-screen floating unlock pill (phone/tablet only)
+            // Locked-screen floating swipe-to-unlock slider (phone/tablet only)
             if (!onTv && state.locked && !state.inPip && state.error == null) {
                 AnimatedVisibility(
                     visible = state.unlockHintVisible,
                     enter = fadeIn(),
                     exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
                 ) {
-                    Row(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(OverlayGlassBg)
-                            .border(0.8.dp, OverlayGlassRim, CircleShape)
-                            .clickable(onClick = onToggleLock)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text("Locked · Tap to unlock", color = Color.White, style = MaterialTheme.typography.labelLarge)
-                    }
+                    SwipeToUnlockBar(
+                        onDragChanged = onUnlockDragChanged,
+                        onUnlock = onToggleLock,
+                    )
                 }
             }
 
-            // Hold-to-2x speed pill & quick action feedback toast (resize / double-tap seek)
+            // Hold-to-2x speed pill & quick action feedback toast near the top like YouTube
             if (!onTv && !state.inPip && state.error == null) {
                 val pillText = when {
                     state.holding2x -> "2× Speed  ▸▸"
@@ -232,32 +252,32 @@ internal fun PlayerScreen(
                 }
                 AnimatedVisibility(
                     visible = pillText != null,
-                    enter = fadeIn(tween(120)),
-                    exit = fadeOut(tween(180)),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 68.dp),
+                    enter = fadeIn(tween(110)),
+                    exit = fadeOut(tween(160)),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusPad + 12.dp),
                 ) {
                     pillText?.let { text ->
                         Text(
                             text,
                             color = Color.White,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(OverlayGlassBg)
                                 .border(0.8.dp, OverlayGlassRim, CircleShape)
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
                         )
                     }
                 }
             }
 
-            SwipeHint(state.swipe, Modifier.align(Alignment.TopCenter).padding(top = 72.dp))
+            SwipeHint(state.swipe, Modifier.align(Alignment.TopCenter).padding(top = statusPad + 12.dp))
 
-            if (state.error == null && !state.waiting && !state.inPip && !state.locked) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
-            if (state.error == null && !state.locked) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = if (onTv) barShown else state.controlsVisible)
+            if (state.error == null && !state.waiting && !state.inPip && !state.locked && state.sourceTarget == null) SkipIntroLayer(skipIntro, state.controlsVisible, onSeekTo, side, onGone = { state.film.goTo(TvKey.Play) })
+            if (state.error == null && !state.locked && state.sourceTarget == null) NextUpLayer(next, nextUp, small = state.inPip, side = side, controls = if (onTv) barShown else state.controlsVisible)
 
             // Dynamic source fallback status + manual "Choose source" button while loading.
-            if (!onTv && state.waiting && state.error == null && !state.inPip && !state.live) {
+            if (!onTv && state.waiting && state.error == null && !state.inPip && !state.live && state.sourceTarget == null) {
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -351,6 +371,114 @@ internal fun PlayerScreen(
                     modifier = Modifier.fillMaxSize().background(Color.Black),
                 )
             }
+
+            // In-player Source Chooser sits above controls AND error screen so users never leave the player.
+            if (!onTv && !state.inPip) {
+                state.sourceTarget?.let { target ->
+                    PlayerSourcesDrawer(
+                        target = target,
+                        currentStream = currentStream,
+                        resolvingStreamId = state.resolvingStreamId,
+                        resolveError = state.resolveError,
+                        showVisualizer = state.showSourceVisualizer,
+                        onPickLocal = onPickLocalSource,
+                        onPickStream = onPickStreamSource,
+                        onDismiss = onCloseSources,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeToUnlockBar(
+    onDragChanged: (Boolean) -> Unit,
+    onUnlock: () -> Unit,
+) {
+    val trackWidth = 238.dp
+    val trackHeight = 50.dp
+    val thumbSize = 42.dp
+    val maxDragPx = with(LocalDensity.current) { (trackWidth - thumbSize - 8.dp).toPx() }.coerceAtLeast(1f)
+    val accent = if (Palette.isLight) Color(0xFF8CC8FF) else Palette.Amber
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    var triggered by remember { mutableStateOf(false) }
+    val fraction = (offsetX.value / maxDragPx).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .width(trackWidth)
+            .height(trackHeight)
+            .clip(CircleShape)
+            .background(OverlayGlassBg)
+            .border(0.9.dp, OverlayGlassRim, CircleShape),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        // Fill tint trailing the thumb.
+        Box(
+            Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(fraction)
+                .background(accent.copy(alpha = 0.28f)),
+        )
+        Text(
+            if (fraction >= 0.78f) "Unlocking…" else "Swipe to unlock  ››",
+            color = Color.White.copy(alpha = (0.92f - fraction * 0.55f).coerceAtLeast(0.4f)),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(start = 34.dp, end = 12.dp)
+                .alpha(if (fraction > 0.15f && fraction < 0.78f) 0.78f else 1f),
+        )
+        Box(
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(if (fraction >= 0.8f) accent else Color.White.copy(alpha = 0.92f))
+                .pointerInput(maxDragPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            triggered = false
+                            onDragChanged(true)
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            if (triggered) return@detectHorizontalDragGestures
+                            val next = (offsetX.value + dragAmount).coerceIn(0f, maxDragPx)
+                            scope.launch { offsetX.snapTo(next) }
+                            if (next >= maxDragPx * 0.86f) {
+                                triggered = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDragChanged(false)
+                                onUnlock()
+                            }
+                        },
+                        onDragEnd = {
+                            onDragChanged(false)
+                            if (!triggered) {
+                                scope.launch { offsetX.animateTo(0f, spring()) }
+                            }
+                        },
+                        onDragCancel = {
+                            onDragChanged(false)
+                            if (!triggered) {
+                                scope.launch { offsetX.animateTo(0f, spring()) }
+                            }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (fraction >= 0.8f) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                contentDescription = "Swipe to unlock",
+                tint = Color(0xFF0A0E19),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

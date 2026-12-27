@@ -337,6 +337,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
                     var subsOff by remember { mutableStateOf(prefs.subtitlesOffByDefault) }
                     var swDecoder by remember { mutableStateOf(prefs.preferSoftwareDecoder) }
+                    var showVisualizer by remember { mutableStateOf(prefs.showSourceVisualizer) }
                     var resizeOrd by remember { mutableStateOf(prefs.resizeModeOrdinal) }
                     var style by remember { mutableStateOf(prefs.subtitleStyle) }
 
@@ -359,6 +360,16 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         style = MaterialTheme.typography.labelSmall,
                         color = Palette.TextFaint,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                    SwitchRow("Source switching visualizer", showVisualizer) {
+                        showVisualizer = it
+                        prefs.showSourceVisualizer = it
+                    }
+                    Text(
+                        "Shows an animated wave visualizer in the player while checking local files and trying fallback streams.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                     )
                     SwitchRow("Prefer software decoder (FFmpeg)", swDecoder) {
                         swDecoder = it
@@ -383,6 +394,15 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     }
                     ChoiceRow("Subtitle background", SubtitleBgStyle.entries, style.bgStyle, { it.label }) {
                         style = style.copy(bgStyle = it, background = it != SubtitleBgStyle.OUTLINE)
+                        prefs.subtitleStyle = style
+                    }
+                    ChoiceRow(
+                        "Subtitle position",
+                        listOf(0, 5, 10, 15, 20, 25),
+                        style.bottomOffsetPct,
+                        { "$it%" },
+                    ) {
+                        style = style.copy(bottomOffsetPct = it)
                         prefs.subtitleStyle = style
                     }
                     SwitchRow("Bold subtitles", style.bold) {
