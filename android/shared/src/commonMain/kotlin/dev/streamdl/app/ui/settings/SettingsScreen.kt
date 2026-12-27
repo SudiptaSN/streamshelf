@@ -41,7 +41,11 @@ import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.player.PictureFit
 import dev.streamdl.app.player.PlayerPrefs
+import dev.streamdl.app.player.SubtitleBgStyle
+import dev.streamdl.app.player.SubtitleColor
+import dev.streamdl.app.player.SubtitleSize
 import dev.streamdl.app.torrents.SpeedProfile
 import dev.streamdl.app.torrents.TorrentPrefs
 import dev.streamdl.app.ui.AppViewModel
@@ -322,12 +326,56 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
             }
 
             item(key = "player") {
-                Card {
+                Card("Player & Subtitles") {
                     val prefs = remember { PlayerPrefs(Platform.current.settings("player")) }
                     var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
+                    var subsOff by remember { mutableStateOf(prefs.subtitleLanguage == "") }
+                    var swDecoder by remember { mutableStateOf(prefs.preferSoftwareDecoder) }
+                    var resizeOrd by remember { mutableStateOf(prefs.resizeModeOrdinal) }
+                    var style by remember { mutableStateOf(prefs.subtitleStyle) }
+
                     SwitchRow("Play next episode automatically", autoplay) {
                         autoplay = it
                         prefs.autoplayNext = it
+                    }
+                    SwitchRow("Subtitles off by default", subsOff) {
+                        subsOff = it
+                        prefs.subtitleLanguage = if (it) "" else null
+                    }
+                    Text(
+                        "Keeps subtitles off until you pick one in the player menu (never disables the picker).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    )
+                    SwitchRow("Prefer software decoder (FFmpeg)", swDecoder) {
+                        swDecoder = it
+                        prefs.preferSoftwareDecoder = it
+                    }
+                    ChoiceRow(
+                        "Default video fit",
+                        PictureFit.entries,
+                        PictureFit.entries.getOrElse(resizeOrd) { PictureFit.Whole },
+                        { it.words },
+                    ) {
+                        resizeOrd = it.ordinal
+                        prefs.resizeModeOrdinal = it.ordinal
+                    }
+                    ChoiceRow("Subtitle size", SubtitleSize.entries, style.size, { it.label }) {
+                        style = style.copy(size = it)
+                        prefs.subtitleStyle = style
+                    }
+                    ChoiceRow("Subtitle color", SubtitleColor.entries, style.color, { it.label }) {
+                        style = style.copy(color = it)
+                        prefs.subtitleStyle = style
+                    }
+                    ChoiceRow("Subtitle background", SubtitleBgStyle.entries, style.bgStyle, { it.label }) {
+                        style = style.copy(bgStyle = it, background = it != SubtitleBgStyle.OUTLINE)
+                        prefs.subtitleStyle = style
+                    }
+                    SwitchRow("Bold subtitles", style.bold) {
+                        style = style.copy(bold = it)
+                        prefs.subtitleStyle = style
                     }
                 }
             }

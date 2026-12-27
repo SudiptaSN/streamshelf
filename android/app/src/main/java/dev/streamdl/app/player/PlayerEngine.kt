@@ -29,10 +29,12 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import android.os.Looper
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
@@ -87,13 +89,26 @@ private const val TORRENT_TIMEOUT_MS = 75_000
  * phones, 10-bit H.264 and the like.
  */
 @OptIn(UnstableApi::class)
+private class OffsetTextRenderer(
+    private val delegate: Renderer,
+    private val delayMs: () -> Long,
+) : Renderer by delegate {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        val shifted = (positionUs - delayMs() * 1_000L).coerceAtLeast(0L)
+        delegate.render(shifted, elapsedRealtimeUs)
+    }
+}
+
+@OptIn(UnstableApi::class)
 private class PlayerRenderers(
     context: Context,
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
+    private val preferSoftware: Boolean,
+    private val subtitleDelayMs: () -> Long,
 ) : DefaultRenderersFactory(context) {
     init {
-        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+        setExtensionRendererMode(if (preferSoftware && ffmpeg) EXTENSION_RENDERER_MODE_PREFER else EXTENSION_RENDERER_MODE_ON)
         // A device decoder that fails to start: try the next one for the same format.
         setEnableDecoderFallback(true)
         // A device decoder that started and then failed on this video ([failedDecoders], filled
@@ -113,10 +128,13 @@ private class PlayerRenderers(
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>,
     ) {
+        if (preferSoftware && ffmpeg) {
+            out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
+        }
         super.buildAudioRenderers(
             context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out,
         )
-        if (ffmpeg) out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
+        if (!preferSoftware && ffmpeg) out += FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
     }
 
     override fun buildVideoRenderers(
@@ -129,11 +147,28 @@ private class PlayerRenderers(
         allowedVideoJoiningTimeMs: Long,
         out: ArrayList<Renderer>,
     ) {
+        if (preferSoftware && ffmpeg) {
+            out += FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+        }
         super.buildVideoRenderers(
             context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
         )
-        if (ffmpeg) {
+        if (!preferSoftware && ffmpeg) {
             out += FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+        }
+    }
+
+    override fun buildTextRenderers(
+        context: Context,
+        output: TextOutput,
+        outputLooper: Looper,
+        extensionRendererMode: Int,
+        out: ArrayList<Renderer>,
+    ) {
+        val start = out.size
+        super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+        for (i in start until out.size) {
+            out[i] = OffsetTextRenderer(out[i], subtitleDelayMs)
         }
     }
 }
@@ -191,6 +226,8 @@ internal fun buildPlayer(
     stream: OpenedStream?,
     backBufferMs: Int,
     radio: Boolean = false,
+    preferSoftware: Boolean = false,
+    subtitleDelayMs: () -> Long = { 0L },
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -223,7 +260,7 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders))
+    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, preferSoftware, subtitleDelayMs))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
         // From the key frame before it: the picture of a jump back is there without a request.

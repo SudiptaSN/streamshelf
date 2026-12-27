@@ -12,8 +12,12 @@ A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader bui
 - **Starry Night & Noctalia Themes (Dark, Light & True Black AMOLED)**
   - Switch live in **Settings → Appearance** between **8 curated high-contrast palettes** inspired by **Spicetify StarryNight** and **Noctalia** official/community palettes: *Starry Night* (default), *Rosey AMOLED*, *Noctalia Classic*, *Tokyo Night Storm*, *Catppuccin Lavender*, *Rosé Pine Moon*, *Lilac AMOLED*, and *Aura*.
   - Every palette ships WCAG-verified **Dark** and **Light** variants (plus **System** mode), a **True black (AMOLED)** toggle that snaps near-black surfaces to pure `#000000`, floating frosted glass navigation, and a matching Starry Night platinum-blue adaptive icon.
-- **Grouped Show Downloads**
+- **Grouped Show Downloads & Active Release Metadata**
   - Multiple downloading episodes from the same series automatically collapse into one show group card with combined size, progress, speed, ETA, and group Pause / Resume / Cancel controls (single movie downloads remain ungrouped).
+  - Active download rows show the picked release filename and source label (`Torrent` / `HTTP` + addon) while downloading, keeping finished library items clean.
+- **Stremio-Style ExoPlayer (`Media3` + `nextlib` FFmpeg)**
+  - Frosted dark cinema overlay with quick **Fit / Fill / Stretch** aspect-ratio pill, screen **Lock**, double-tap seek feedback pills, hold-for-**2×** speed gesture, and brightness/volume/horizontal seek swipes.
+  - Enhanced subtitle picker (always accessible even with **Subtitles off by default**), text size/color/background/bold/vertical-offset styling, **±0.25s subtitle sync delay**, audio & speed picker, and live **HW / Software (FFmpeg)** decoder toggle (all mirrored in **Settings → Player & Subtitles**).
 - **Motrix-style BitTorrent Tracker Management**
   - Master **`Inject curated trackers`** toggle (skipped automatically for private torrents).
   - Multi-select chip + dropdown source picker with **6 built-in curated lists** (`ngosang/trackerslist`, `XIU2/TrackersListCollection`, `DeSireFire/animeTrackerList` — Direct & CDN; 3 Direct lists ON by default) plus custom remote `.txt` list URLs and individual custom trackers.

@@ -10,28 +10,71 @@ enum class SubtitleSize(val label: String, val scale: Float, val spoken: String)
     XL("XL", 1.65f, "extra large"),
 }
 
-/** How subtitles are drawn. [background]: a dark box behind the text; without it, an outline. */
-data class SubtitleStyle(val size: SubtitleSize = SubtitleSize.M, val background: Boolean = false)
+/** Subtitle text color presets matching Stremio Android. */
+enum class SubtitleColor(val label: String, val argb: Long) {
+    WHITE("White", 0xFFFFFFFF),
+    YELLOW("Yellow", 0xFFFFE566),
+    CYAN("Cyan", 0xFF7CE8FF),
+    GREEN("Green", 0xFF8CFF9E),
+}
+
+/** Subtitle backdrop style presets. */
+enum class SubtitleBgStyle(val label: String) {
+    OUTLINE("Outline"),
+    SHADOW_BOX("Box"),
+    SOLID_BOX("Solid"),
+}
+
+/**
+ * How subtitles are drawn. [background] is kept for TV/iOS compatibility and mirrors
+ * `bgStyle != SubtitleBgStyle.OUTLINE`.
+ */
+data class SubtitleStyle(
+    val size: SubtitleSize = SubtitleSize.M,
+    val background: Boolean = false,
+    val color: SubtitleColor = SubtitleColor.WHITE,
+    val bgStyle: SubtitleBgStyle = if (background) SubtitleBgStyle.SHADOW_BOX else SubtitleBgStyle.OUTLINE,
+    val bold: Boolean = false,
+    val bottomOffsetPct: Int = 5,
+)
 
 /** What the player remembers between videos (the app's private preferences; nothing secret). */
 class PlayerPrefs(private val prefs: KeyValueStore) {
 
     var subtitleStyle: SubtitleStyle
-        get() = SubtitleStyle(
-            size = SubtitleSize.entries.firstOrNull { it.name == prefs.getString(KEY_SIZE) } ?: SubtitleSize.M,
-            background = prefs.getBoolean(KEY_BACKGROUND, false),
-        )
+        get() {
+            val bgFallback = prefs.getBoolean(KEY_BACKGROUND, false)
+            val bgStyle = SubtitleBgStyle.entries.firstOrNull { it.name == prefs.getString(KEY_BG_STYLE) }
+                ?: if (bgFallback) SubtitleBgStyle.SHADOW_BOX else SubtitleBgStyle.OUTLINE
+            return SubtitleStyle(
+                size = SubtitleSize.entries.firstOrNull { it.name == prefs.getString(KEY_SIZE) } ?: SubtitleSize.M,
+                background = bgStyle != SubtitleBgStyle.OUTLINE,
+                color = SubtitleColor.entries.firstOrNull { it.name == prefs.getString(KEY_COLOR) } ?: SubtitleColor.WHITE,
+                bgStyle = bgStyle,
+                bold = prefs.getBoolean(KEY_BOLD, false),
+                bottomOffsetPct = (prefs.getString(KEY_OFFSET)?.toIntOrNull() ?: 5).coerceIn(0, 25),
+            )
+        }
         set(value) {
+            val effectiveBg = if (value.background && value.bgStyle == SubtitleBgStyle.OUTLINE) {
+                SubtitleBgStyle.SHADOW_BOX
+            } else {
+                value.bgStyle
+            }
             prefs.putString(KEY_SIZE, value.size.name)
-            prefs.putBoolean(KEY_BACKGROUND, value.background)
+            prefs.putBoolean(KEY_BACKGROUND, effectiveBg != SubtitleBgStyle.OUTLINE)
+            prefs.putString(KEY_BG_STYLE, effectiveBg.name)
+            prefs.putString(KEY_COLOR, value.color.name)
+            prefs.putBoolean(KEY_BOLD, value.bold)
+            prefs.putString(KEY_OFFSET, value.bottomOffsetPct.coerceIn(0, 25).toString())
         }
 
     /**
-     * The subtitle choice made last in the player's subtitle menu: null = never chosen,
-     * "" = subtitles off, else the language code of the chosen track ("en", "pl", ...).
+     * The subtitle choice made last in the player's subtitle menu:
+     * `""` (default) = subtitles off (picker stays fully enabled), else language code ("en", "bn", ...).
      */
     var subtitleLanguage: String?
-        get() = prefs.getString(KEY_LANGUAGE)
+        get() = prefs.getString(KEY_LANGUAGE) ?: ""
         set(value) {
             prefs.putString(KEY_LANGUAGE, value)
         }
@@ -43,10 +86,30 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_AUTOPLAY, value)
         }
 
+    /** Prefer FFmpeg software decoders over hardware MediaCodec (useful for problematic 10-bit/HDR streams). */
+    var preferSoftwareDecoder: Boolean
+        get() = prefs.getBoolean(KEY_SW_DECODER, false)
+        set(value) {
+            prefs.putBoolean(KEY_SW_DECODER, value)
+        }
+
+    /** Remembered resize mode ordinal (`0` = Fit, `1` = Fill/Crop, `2` = Stretch). */
+    var resizeModeOrdinal: Int
+        get() = (prefs.getString(KEY_RESIZE)?.toIntOrNull() ?: 0).coerceIn(0, 2)
+        set(value) {
+            prefs.putString(KEY_RESIZE, value.coerceIn(0, 2).toString())
+        }
+
     private companion object {
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_SIZE = "subtitle_size"
         const val KEY_BACKGROUND = "subtitle_background"
+        const val KEY_BG_STYLE = "subtitle_bg_style"
+        const val KEY_COLOR = "subtitle_color"
+        const val KEY_BOLD = "subtitle_bold"
+        const val KEY_OFFSET = "subtitle_offset_pct"
         const val KEY_LANGUAGE = "subtitle_language"
+        const val KEY_SW_DECODER = "prefer_software_decoder"
+        const val KEY_RESIZE = "resize_mode_ordinal"
     }
 }

@@ -192,6 +192,22 @@ internal class PlayerUiState {
     /** What a finger that slides over the video changes right now. */
     var swipe by mutableStateOf<Swipe?>(null)
 
+    /** Screen lock (hides controls & ignores accidental touches until unlocked). */
+    var locked by mutableStateOf(false)
+    var unlockHintVisible by mutableStateOf(false)
+
+    /** Temporary hold-to-2x speed active. */
+    var holding2x by mutableStateOf(false)
+
+    /** Transient floating pill label (resize mode / double-tap seek). */
+    var statusPill by mutableStateOf<String?>(null)
+
+    /** Per-video subtitle sync offset in ms (negative = earlier, positive = later). */
+    var subtitleDelayMs by mutableStateOf(0L)
+
+    /** Prefer FFmpeg software decoders (reloads at current position when toggled). */
+    var preferSoftware by mutableStateOf(false)
+
     /** It is live ([LiveKeeper]); [behindLive]: far enough from the broadcast for "Go live". */
     var live by mutableStateOf(false)
     var behindLive by mutableStateOf(false)
@@ -337,6 +353,8 @@ class PlayerActivity : ComponentActivity() {
 
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         ui.subtitleStyle = prefs.subtitleStyle
+        ui.preferSoftware = prefs.preferSoftwareDecoder
+        ui.film.fit = PictureFit.entries.getOrElse(prefs.resizeModeOrdinal) { PictureFit.Whole }
         localFile = isDownloadedFile(request.url)
         torrent = isTorrentAddress(request.url) || (request.unresolved && request.stream?.let(Torrents.gate::fetches) == true)
         ui.otherPlayer = OtherPlayer.labelFor(request)
@@ -375,6 +393,10 @@ class PlayerActivity : ComponentActivity() {
                 tv = if (onTv) tvDoes else null,
                 playingId = { this.request?.videoId.orEmpty() },
                 season = { this.request?.season },
+                onToggleLock = ::toggleLock,
+                onCycleResize = ::cycleResizeWithToast,
+                onSubtitleDelay = ::setSubtitleDelay,
+                onToggleSoftware = ::toggleSoftwareDecoder,
             )
         }
 
@@ -456,7 +478,11 @@ class PlayerActivity : ComponentActivity() {
             request.stream?.sizeBytes, movie = request.season == null && request.episode == null,
             text = listOfNotNull(request.stream?.name, request.stream?.description, request.stream?.filename).joinToString(" "),
         )
-        val player = buildPlayer(this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs)
+        val player = buildPlayer(
+            this, headers, prefs.subtitleLanguage, subtitleLinks, failedDecoders, stream, keepMs,
+            preferSoftware = prefs.preferSoftwareDecoder,
+            subtitleDelayMs = { ui.subtitleDelayMs },
+        )
         this.player = player
         live?.release()
         live = LiveKeeper(player, request.kind, LIVE_RETRY_MS, liveOwner).also(player::addListener)
@@ -481,6 +507,11 @@ class PlayerActivity : ComponentActivity() {
         if (tv) quietForTv(view)
         playerView = view
         view.setBackgroundColor(Color.BLACK)
+        view.resizeMode = when (ui.film.fit) {
+            PictureFit.Whole -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            PictureFit.Fill -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            PictureFit.Stretch -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
         // Until the video is ready the screen shows its own spinner ([PlayerUiState.waiting]) and no
         // controller; after that the view's spinner shows a longer buffering ([updateSpinner]).
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -578,6 +609,81 @@ class PlayerActivity : ComponentActivity() {
      * left or right part seeks 10 s back or forward, in the middle it pauses or resumes. A finger
      * that slides changes the time, the brightness or the volume ([PlayerSwipe]). Touches on the controls themselves never get here.
      */
+    private val clearPillRunnable = Runnable { ui.statusPill = null }
+    private val hideUnlockHintRunnable = Runnable { ui.unlockHintVisible = false }
+    private var preHoldSpeed: Float = 1f
+    private var hold2xRunnable: Runnable? = null
+
+    private fun flashPill(text: String, ms: Long = 900L) {
+        main.removeCallbacks(clearPillRunnable)
+        ui.statusPill = text
+        main.postDelayed(clearPillRunnable, ms)
+    }
+
+    private fun showUnlockHintTemporarily() {
+        main.removeCallbacks(hideUnlockHintRunnable)
+        ui.unlockHintVisible = true
+        main.postDelayed(hideUnlockHintRunnable, 3_000L)
+    }
+
+    private fun toggleLock() {
+        val next = !ui.locked
+        ui.locked = next
+        if (next) {
+            endHold2x()
+            closePanels()
+            playerView?.hideController()
+            showUnlockHintTemporarily()
+        } else {
+            main.removeCallbacks(hideUnlockHintRunnable)
+            ui.unlockHintVisible = false
+            playerView?.showController()
+        }
+    }
+
+    private fun cycleResizeWithToast() {
+        nextFit()
+        prefs?.resizeModeOrdinal = ui.film.fit.ordinal
+        flashPill(fitShortLabel(ui.film.fit))
+    }
+
+    private fun setSubtitleDelay(delayMs: Long) {
+        ui.subtitleDelayMs = delayMs.coerceIn(-10_000L, 10_000L)
+    }
+
+    private fun toggleSoftwareDecoder() {
+        val prefs = prefs ?: return
+        val next = !prefs.preferSoftwareDecoder
+        prefs.preferSoftwareDecoder = next
+        ui.preferSoftware = next
+        closePanels()
+        val req = request ?: return
+        val old = player ?: return
+        val pos = old.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = old.playWhenReady
+        val item = mediaItem(req, subtitleFiles + lateSubtitles)
+        playerView?.setKeepContentOnPlayerReset(true)
+        val rebuilt = newPlayer(req, prefs)
+        playerView?.player = forControls(rebuilt)
+        openSession(rebuilt)
+        rebuilt.setMediaItem(item, pos)
+        rebuilt.playWhenReady = wasPlaying
+        rebuilt.prepare()
+        old.removeListener(listener)
+        old.removeAnalyticsListener(decoderLog)
+        old.release()
+        flashPill(if (next) "Software decoder (FFmpeg)" else "Auto decoder (HW + FFmpeg)", 1_400L)
+    }
+
+    private fun endHold2x() {
+        hold2xRunnable?.let(main::removeCallbacks)
+        hold2xRunnable = null
+        if (ui.holding2x) {
+            ui.holding2x = false
+            player?.setPlaybackSpeed(preHoldSpeed)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun installTapGestures(view: PlayerView) {
         val detector = GestureDetector(
@@ -590,8 +696,8 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
-                    if (e1 == null || swipeOver) return false
-                    // A second finger: something else is meant.
+                    endHold2x()
+                    if (ui.locked || e1 == null || swipeOver) return false
                     if (e2.pointerCount > 1 || failed || ended || ui.inPip) {
                         endSwipe(view, seek = false)
                         return false
@@ -608,19 +714,30 @@ class PlayerActivity : ComponentActivity() {
                 }
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    view.performClick()
+                    if (ui.locked) {
+                        showUnlockHintTemporarily()
+                    } else {
+                        view.performClick()
+                    }
                     return true
                 }
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (ui.locked) return false
                     val player = player ?: return false
                     if (!loaded || failed || ui.inPip) return false
-                    // A broadcast without a past to go to: there is only pause.
                     val seeks = live?.let { !it.live || it.window } != false
+                    val stepSec = (SEEK_STEP_MS / 1000).toInt()
                     when {
                         !seeks -> if (player.playWhenReady) player.pause() else player.play()
-                        e.x < view.width * 0.4f -> player.seekBack()
-                        e.x > view.width * 0.6f -> player.seekForward()
+                        e.x < view.width * 0.4f -> {
+                            player.seekBack()
+                            flashPill("« ${stepSec}s", 700L)
+                        }
+                        e.x > view.width * 0.6f -> {
+                            player.seekForward()
+                            flashPill("${stepSec}s »", 700L)
+                        }
                         player.playWhenReady -> player.pause()
                         else -> player.play()
                     }
@@ -628,13 +745,32 @@ class PlayerActivity : ComponentActivity() {
                 }
             },
         )
-        // A finger that rests before it slides still slides.
         detector.setIsLongpressEnabled(false)
         view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && !onTv && !ui.locked && !ui.live && loaded && !failed && !ui.inPip) {
+                endHold2x()
+                val r = Runnable {
+                    val p = player ?: return@Runnable
+                    if (swiping == null && !ui.locked && !ui.live && !failed) {
+                        preHoldSpeed = p.playbackParameters.speed
+                        p.setPlaybackSpeed(2f)
+                        ui.holding2x = true
+                    }
+                }
+                hold2xRunnable = r
+                main.postDelayed(r, 380L)
+            }
+            if (event.pointerCount > 1) endHold2x()
             detector.onTouchEvent(event)
             when (event.actionMasked) {
-                MotionEvent.ACTION_UP -> endSwipe(view, seek = true)
-                MotionEvent.ACTION_CANCEL -> endSwipe(view, seek = false)
+                MotionEvent.ACTION_UP -> {
+                    endHold2x()
+                    endSwipe(view, seek = true)
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    endHold2x()
+                    endSwipe(view, seek = false)
+                }
             }
             true
         }
@@ -1378,19 +1514,30 @@ class PlayerActivity : ComponentActivity() {
 
     private fun applySubtitleStyle(style: SubtitleStyle) {
         val subtitles = playerView?.subtitleView ?: return
+        val bg = when (style.bgStyle) {
+            SubtitleBgStyle.OUTLINE -> Color.TRANSPARENT
+            SubtitleBgStyle.SHADOW_BOX -> SUBTITLE_BOX_COLOR
+            SubtitleBgStyle.SOLID_BOX -> Color.BLACK
+        }
+        val edge = if (style.bgStyle == SubtitleBgStyle.OUTLINE) {
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        } else {
+            CaptionStyleCompat.EDGE_TYPE_NONE
+        }
         subtitles.setStyle(
             CaptionStyleCompat(
-                Color.WHITE,
-                if (style.background) SUBTITLE_BOX_COLOR else Color.TRANSPARENT,
+                style.color.argb.toInt(),
+                bg,
                 Color.TRANSPARENT,
-                if (style.background) CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                edge,
                 Color.BLACK,
-                null,
+                if (style.bold) android.graphics.Typeface.DEFAULT_BOLD else null,
             ),
         )
         // The size chosen here counts, not the one a subtitle file asks for.
         subtitles.setApplyEmbeddedFontSizes(false)
         subtitles.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.size.scale)
+        subtitles.setBottomPaddingFraction(style.bottomOffsetPct / 100f)
     }
 
     /**
