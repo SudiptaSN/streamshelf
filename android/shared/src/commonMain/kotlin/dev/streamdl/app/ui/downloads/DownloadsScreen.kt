@@ -223,7 +223,7 @@ fun DownloadsScreen(
                         is QueueEntry.Single -> {
                             val item = entry.item
                             DownloadRow(
-                                item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
+                                item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPlay = { app.playActiveDownload(item) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
                                 onOtherStream = { otherStream(item) },
                                 onCancel = { cancel(item) },
                             )
@@ -255,6 +255,7 @@ fun DownloadsScreen(
                                         confirm = "Cancel all",
                                     ) { entry.items.forEach { app.cancel(it.id) } }
                                 },
+                                onPlayItem = { app.playActiveDownload(it) },
                                 onPauseItem = { app.pause(it.id) },
                                 onResumeItem = { app.resume(it.id) },
                                 onRetryItem = { app.retry(it.id) },
@@ -667,6 +668,7 @@ private fun ShowDownloadGroupCard(
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onCancelAll: () -> Unit,
+    onPlayItem: (DownloadItem) -> Unit,
     onPauseItem: (DownloadItem) -> Unit,
     onResumeItem: (DownloadItem) -> Unit,
     onRetryItem: (DownloadItem) -> Unit,
@@ -757,6 +759,7 @@ private fun ShowDownloadGroupCard(
                     DownloadRow(
                         item = item,
                         onOpen = { onOpenShow() },
+                        onPlay = { onPlayItem(item) },
                         onPause = { onPauseItem(item) },
                         onResume = { onResumeItem(item) },
                         onRetry = { onRetryItem(item) },
@@ -772,10 +775,11 @@ private fun ShowDownloadGroupCard(
 
 @Composable
 private fun DownloadRow(
-    item: DownloadItem, onOpen: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onCancel: () -> Unit,
+    item: DownloadItem, onOpen: () -> Unit, onPlay: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onCancel: () -> Unit,
     onOtherStream: () -> Unit, inGroup: Boolean = false,
 ) {
     val failed = item.state == DownloadState.FAILED
+    val canWatchNow = item.state == DownloadState.DOWNLOADING || (item.state == DownloadState.PAUSED && item.downloadedBytes > 0L)
     val startPad = if (inGroup) 18.dp else PageSide
     val endPad = if (inGroup) 4.dp else PageSide - 12.dp
     Row(
@@ -841,6 +845,13 @@ private fun DownloadRow(
                 // Two short lines (how far; how fast or why it waits), so no separator is ever
                 // left hanging at the end of a wrapped line.
                 downloadLines(item).forEach { parts -> StatusLine(parts) }
+                if (canWatchNow) {
+                    TextButton(onClick = onPlay, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp), tint = shade(Palette.Amber))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Play now", color = shade(Palette.Amber), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
         }
         when (item.state) {

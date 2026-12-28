@@ -295,7 +295,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                     val resolving = state.resolvingId == stream.id
                     val taken = offlineFile != null || (queuedForVideo != null && queuedForVideo.state != DownloadState.FAILED)
                     Version(
-                        stream, section.addonName, remember(stream, addon) { wordsOf(stream, addon) }, arrow, downloads = !target.channel,
+                        stream, section.addonName, remember(stream, addon, target.runtime) { wordsOf(stream, addon, target.runtime) }, arrow, downloads = !target.channel,
                         whyNot = if (taken) "This video is already downloaded or in the queue" else if (!stream.downloadable) "This stream can only be played" else null,
                         last = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source), resolving = resolving,
                         onPlay = { if (resolving) vm.cancelPlay() else playStream(stream) }, onDownload = { fetchStream(stream, arrow, item) },
@@ -485,6 +485,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         modifier = Modifier.remotePlace(remote, "s:${section.key}:${stream.id}", first = "s:${section.key}:${stream.id}" == firstStream),
                         stream = stream,
                         addon = section.group?.addonName ?: section.addonName,
+                        fallbackRuntime = target.runtime,
                         arrow = arrow,
                         offersDownload = !target.channel,
                         // This video is downloaded, or in the queue, with another stream: the
@@ -670,6 +671,8 @@ private fun StreamRow(
     stream: StreamItem,
     /** Its name stands above its streams already. */
     addon: String,
+    /** Title runtime fallback when the stream text omits duration. */
+    fallbackRuntime: String? = null,
     arrow: ArrowState,
     resolving: Boolean,
     onPlay: () -> Unit,
@@ -687,7 +690,7 @@ private fun StreamRow(
 ) {
     val external = stream.source is StreamSource.External
     val canPlay = stream.playable || external
-    val words = remember(stream, addon) { wordsOf(stream, addon) }
+    val words = remember(stream, addon, fallbackRuntime) { wordsOf(stream, addon, fallbackRuntime) }
     Row(
         modifier
             .fillMaxWidth()
@@ -752,16 +755,19 @@ internal class StreamWords(
     val play: String,
 )
 
-private fun wordsOf(stream: StreamItem, addon: String): StreamWords {
+private fun wordsOf(stream: StreamItem, addon: String, fallbackRuntime: String? = null): StreamWords {
     val source = stream.source
     val description = stream.description?.trim().orEmpty()
     val name = stream.name?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
     val spoken = listOfNotNull(name.joinToString(" ").ifEmpty { null }, description.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }).joinToString(", ").ifBlank { "this stream" }
     val whole = name.joinToString("  ·  ")
     val (body, facts) = if (description.isEmpty()) "" to "" else splitDescription(description)
+    val duration = streamDurationText(stream, fallbackRuntime)
+        ?.takeIf { !hasDurationText(description) && !hasDurationText(whole) }
     val own = listOfNotNull(
         // Most addons say it in their own words already.
         stream.sizeBytes?.takeIf { it > 0 && !SaysSize.containsMatchIn(description) }?.let(::formatBytes),
+        duration,
         when (source) {
             is StreamSource.External -> "Opens ${placeOf(source.url)}"
             is StreamSource.Unsupported -> source.reason

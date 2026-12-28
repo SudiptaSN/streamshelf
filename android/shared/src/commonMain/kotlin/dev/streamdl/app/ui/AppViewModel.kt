@@ -43,6 +43,8 @@ import dev.streamdl.app.platform.DownloadFolder
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.PlayerLauncher
+import dev.streamdl.app.ui.downloads.pruneLocalLibrary
 import dev.streamdl.app.ui.common.episodeCode
 import dev.streamdl.app.ui.streams.SmartPrefs
 import dev.streamdl.app.ui.streams.SmartPrefsStore
@@ -327,8 +329,75 @@ class AppViewModel : ViewModel() {
     fun resumeAll() = act(after = ::ensureWork) { it.resumeAllDownloads() }
 
     // A deleted download's "Download finished" notification goes too: it would open a file
-    // that is no longer there.
-    fun deleteOffline(ids: List<String>) = act(after = { Platform.current.cancelFinishedNotifications(ids) }) { it.deleteOffline(ids) }
+    // that is no longer there. Also prune the in-memory LocalLibraryState immediately so
+    // Unified Downloads never shows a stale "Local" row until a manual rescan.
+    fun deleteOffline(ids: List<String>) {
+        val idSet = ids.toSet()
+        val library = _offline.value
+        val paths = HashSet<String>()
+        val movieMetaIds = HashSet<String>()
+        val fileSizes = HashSet<Pair<String, Long>>()
+        val epKeys = HashSet<String>()
+        if (library != null) {
+            for (show in library.shows) {
+                for (season in show.seasons) {
+                    for (ep in season.episodes) {
+                        if (ep.downloadId in idSet) {
+                            paths += ep.filePath
+                            epKeys += "${show.metaId}:${ep.season}:${ep.episode}"
+                            if (ep.sizeBytes > 0L) {
+                                fileSizes += ep.filePath.replace('\\', '/').substringAfterLast('/') to ep.sizeBytes
+                            }
+                        }
+                    }
+                }
+            }
+            for (movie in library.movies) {
+                if (movie.downloadId in idSet) {
+                    paths += movie.filePath
+                    movieMetaIds += movie.metaId
+                    if (movie.sizeBytes > 0L) {
+                        fileSizes += movie.filePath.replace('\\', '/').substringAfterLast('/') to movie.sizeBytes
+                    }
+                }
+            }
+        }
+        act(after = {
+            Platform.current.cancelFinishedNotifications(ids)
+            _localLibrary.update { cur ->
+                pruneLocalLibrary(cur, paths, movieMetaIds, fileSizes, epKeys)
+                    .also { updated -> LocalLibraryRegistry.current = updated }
+            }
+            if (_localLibrary.value.prefs.folders.isNotEmpty()) {
+                scanLocalLibrary(quiet = true)
+            }
+        }) { it.deleteOffline(ids) }
+    }
+
+    /** Plays an active or partially downloaded queue item without interrupting its download. */
+    fun playActiveDownload(item: DownloadItem) {
+        viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                val playable = core.openDownload(item.id)
+                PlayerLauncher.play(
+                    PlayRequest(
+                        url = playable.url,
+                        headers = playable.headers,
+                        title = item.title,
+                        subtitle = item.subtitle.ifBlank { null },
+                        kind = item.kind,
+                        metaId = item.metaId,
+                        videoId = item.videoId,
+                        poster = item.poster,
+                    ),
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say(t.userMessage())
+            }
+        }
+    }
 
     /** A download's menu, "Open in another app". */
     fun openElsewhere(request: PlayRequest) {
@@ -381,11 +450,39 @@ class AppViewModel : ViewModel() {
 
     fun deleteTitle(metaId: String) {
         val library = _offline.value
+        val paths = HashSet<String>()
+        val fileSizes = HashSet<Pair<String, Long>>()
+        val epKeys = HashSet<String>()
         val ids = library?.let { lib ->
-            lib.shows.filter { it.metaId == metaId }.flatMap { show -> show.seasons.flatMap { season -> season.episodes.map { it.downloadId } } } +
-                lib.movies.filter { it.metaId == metaId }.map { it.downloadId }
+            lib.shows.filter { it.metaId == metaId }.flatMap { show ->
+                show.seasons.flatMap { season ->
+                    season.episodes.map { ep ->
+                        paths += ep.filePath
+                        epKeys += "${show.metaId}:${ep.season}:${ep.episode}"
+                        if (ep.sizeBytes > 0L) {
+                            fileSizes += ep.filePath.replace('\\', '/').substringAfterLast('/') to ep.sizeBytes
+                        }
+                        ep.downloadId
+                    }
+                }
+            } + lib.movies.filter { it.metaId == metaId }.map { movie ->
+                paths += movie.filePath
+                if (movie.sizeBytes > 0L) {
+                    fileSizes += movie.filePath.replace('\\', '/').substringAfterLast('/') to movie.sizeBytes
+                }
+                movie.downloadId
+            }
         }.orEmpty()
-        act(after = { Platform.current.cancelFinishedNotifications(ids) }) { it.deleteOfflineTitle(metaId) }
+        act(after = {
+            Platform.current.cancelFinishedNotifications(ids)
+            _localLibrary.update { cur ->
+                pruneLocalLibrary(cur, paths, setOf(metaId), fileSizes, epKeys)
+                    .also { updated -> LocalLibraryRegistry.current = updated }
+            }
+            if (_localLibrary.value.prefs.folders.isNotEmpty()) {
+                scanLocalLibrary(quiet = true)
+            }
+        }) { it.deleteOfflineTitle(metaId) }
     }
 
     /**
@@ -529,10 +626,11 @@ class AppViewModel : ViewModel() {
         scanLocalLibrary()
     }
 
-    fun scanLocalLibrary() {
+    fun scanLocalLibrary(quiet: Boolean = false) {
         if (_localLibrary.value.scanning) return
         val prefs = _localLibrary.value.prefs
-        _localLibrary.update { it.copy(scanning = true, lastError = null) }
+        if (!quiet) _localLibrary.update { it.copy(scanning = true, lastError = null) }
+        else _localLibrary.update { it.copy(scanning = true) }
         viewModelScope.launch {
             try {
                 val scanned = LocalLibraryScanner.scanAll(prefs, localStore)
@@ -540,7 +638,7 @@ class AppViewModel : ViewModel() {
                 _localLibrary.value = scanned
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                _localLibrary.update { it.copy(scanning = false, lastError = t.userMessage()) }
+                _localLibrary.update { it.copy(scanning = false, lastError = if (quiet) it.lastError else t.userMessage()) }
             }
         }
     }

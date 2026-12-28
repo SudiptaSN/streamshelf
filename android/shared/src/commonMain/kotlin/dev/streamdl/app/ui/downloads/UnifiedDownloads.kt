@@ -2,6 +2,7 @@ package dev.streamdl.app.ui.downloads
 
 import dev.streamdl.app.bridge.OfflineMovie
 import dev.streamdl.app.bridge.OfflineShow
+import dev.streamdl.app.local.LocalLibraryState
 import dev.streamdl.app.local.LocalShowGroup
 import dev.streamdl.app.local.LocalVideoItem
 import dev.streamdl.app.local.MovieCollections
@@ -250,4 +251,45 @@ internal fun unifyMovies(
             is UnifiedMovieEntry.LocalSingle -> it.movie.displayTitle.lowercase()
         }
     }
+}
+
+/**
+ * Immediately drops deleted offline items from the in-memory [LocalLibraryState] so Unified
+ * Downloads stays in sync right after deletion without waiting for a manual rescan.
+ */
+internal fun pruneLocalLibrary(
+    state: LocalLibraryState,
+    paths: Set<String> = emptySet(),
+    metaIds: Set<String> = emptySet(),
+    fileSizes: Set<Pair<String, Long>> = emptySet(),
+    epKeys: Set<String> = emptySet(),
+): LocalLibraryState {
+    if (paths.isEmpty() && metaIds.isEmpty() && fileSizes.isEmpty() && epKeys.isEmpty()) return state
+    val normPaths = paths.mapTo(HashSet(), ::normalizeMediaKey)
+    val normFileSizes = fileSizes.mapTo(HashSet()) { (name, size) -> name.lowercase() to size }
+
+    val remainingMovies = state.movies.filterNot { m ->
+        normalizeMediaKey(m.uri) in normPaths ||
+            (m.metaId != null && m.metaId in metaIds) ||
+            (m.sizeBytes > 0L && (m.fileName.lowercase() to m.sizeBytes) in normFileSizes)
+    }
+
+    val remainingShows = state.shows.mapNotNull { group ->
+        val keptEps = group.episodes.filterNot { ep ->
+            val s = ep.parsed.season
+            val e = ep.parsed.episode
+            val epMeta = ep.metaId ?: group.metaId
+            normalizeMediaKey(ep.uri) in normPaths ||
+                (ep.metaId != null && ep.metaId in metaIds) ||
+                (group.metaId != null && group.metaId in metaIds) ||
+                (epMeta != null && s != null && e != null && "$epMeta:$s:$e" in epKeys) ||
+                (ep.sizeBytes > 0L && (ep.fileName.lowercase() to ep.sizeBytes) in normFileSizes)
+        }
+        if (keptEps.isEmpty()) null
+        else if (keptEps.size == group.episodes.size) group
+        else group.copy(episodes = keptEps, totalBytes = keptEps.sumOf { it.sizeBytes })
+    }
+
+    return if (remainingMovies.size == state.movies.size && remainingShows == state.shows) state
+    else state.copy(shows = remainingShows, movies = remainingMovies)
 }

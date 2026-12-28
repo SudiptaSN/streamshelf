@@ -70,6 +70,8 @@ import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.icons.Refresh
+import dev.streamdl.app.ui.streams.hasDurationText
+import dev.streamdl.app.ui.streams.streamDurationText
 import dev.streamdl.app.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -456,6 +458,8 @@ internal fun BoxScope.PlayerSourcesDrawer(
                         .ifBlank { addonName }
                     val desc = stream.description?.trim().orEmpty()
                     val sizeHint = stream.sizeBytes?.takeIf { it > 0L && !SourceSizeRegex.containsMatchIn(desc) }?.let(::formatBytes)
+                    val durationHint = streamDurationText(stream)
+                        ?.takeIf { !hasDurationText(desc) && !hasDurationText(headline) }
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -489,7 +493,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
                             if (desc.isNotEmpty()) {
                                 Text(desc, style = MaterialTheme.typography.bodySmall, color = SourceDrawerTextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
-                            val meta = listOfNotNull(addonName.takeIf { it.isNotBlank() }, sizeHint).joinToString(" · ")
+                            val meta = listOfNotNull(addonName.takeIf { it.isNotBlank() }, durationHint, sizeHint).joinToString(" · ")
                             if (meta.isNotEmpty()) {
                                 Text(meta, style = MaterialTheme.typography.labelSmall, color = SourceDrawerTextDim.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }

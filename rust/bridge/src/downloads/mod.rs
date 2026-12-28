@@ -206,6 +206,14 @@ impl Downloads {
         stored::is_torrent(stream) && self.ctx.torrents_on()
     }
 
+    /// Returns a playable link for an active or partially downloaded queue item.
+    /// Torrents reuse the live local torrent session; HTTP URLs stream progressively without
+    /// locking or altering `.staging/<id>/`.
+    pub async fn open_active(&self, id: String) -> CoreResult<PlayableStream> {
+        let stream = self.stream_of(&id).ok_or_else(|| CoreError::not_found("This download is no longer in the queue"))?;
+        self.resolve_stream(stream).await
+    }
+
     /// The link the player opens. `Url`: as is, with the stream's headers. `Torrent`: an address
     /// on this device (`Torrents::watch`); `Unsupported` while torrents are off.
     pub async fn resolve_stream(&self, stream: StreamItem) -> CoreResult<PlayableStream> {

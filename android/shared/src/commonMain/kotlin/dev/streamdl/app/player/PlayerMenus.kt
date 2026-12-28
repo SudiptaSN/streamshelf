@@ -117,6 +117,11 @@ fun BoxScope.PlayerMenuPanel(
     onCycleResize: (() -> Unit)? = null,
     preferSoftware: Boolean? = null,
     onToggleSoftware: (() -> Unit)? = null,
+    autoplayNext: Boolean? = null,
+    onToggleAutoplay: (() -> Unit)? = null,
+    subtitlesOffByDefault: Boolean? = null,
+    onToggleSubtitlesOffDefault: (() -> Unit)? = null,
+    onOpenSubtitlesTab: (() -> Unit)? = null,
 ) {
     MenuBackHandler(onBack = onDismiss)
     val accent = PlayerOverlayTheme.accent
@@ -230,28 +235,152 @@ fun BoxScope.PlayerMenuPanel(
                                 }
                             }
                         }
-                        if (preferSoftware != null && onToggleSoftware != null) {
-                            item(key = "decoder-h") { SectionTitle("Decoder", accent) }
-                            item(key = "decoder") {
+                        if (!onTv && (subtitleStyle != null || onSubtitleDelay != null || onOpenSubtitlesTab != null)) {
+                            item(key = "quick-subs-h") {
                                 Row(
+                                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("SUBTITLES", style = Overline, color = accent)
+                                    if (onOpenSubtitlesTab != null) {
+                                        TextButton(onClick = onOpenSubtitlesTab, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                            Text("More options ›", color = accent, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "quick-subs") {
+                                Column(
                                     Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 20.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(PanelInset)
-                                        .toggleable(value = preferSoftware, role = Role.Switch, onValueChange = { onToggleSoftware() })
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                                        Text("Prefer software (FFmpeg)", style = MaterialTheme.typography.bodyLarge, color = PanelText)
-                                        Text(
-                                            "Helpful for 10-bit/HDR glitches. Reopens at current position.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = PanelTextDim,
-                                        )
+                                    if (content.subtitles.isNotEmpty()) {
+                                        val activeSub = content.subtitles.firstOrNull { it.selected }?.title ?: "Off"
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("Track", style = MaterialTheme.typography.bodyMedium, color = PanelTextDim)
+                                            Text(activeSub, style = MaterialTheme.typography.labelLarge, color = PanelText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+                                        }
                                     }
-                                    Switch(checked = preferSoftware, onCheckedChange = null)
+                                    if (subtitleStyle != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text("Size", style = MaterialTheme.typography.bodyMedium, color = PanelTextDim)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TextButton(
+                                                    enabled = subtitleStyle.fontSizeSp > SubtitleStyle.MIN_FONT_SP,
+                                                    onClick = {
+                                                        val next = (subtitleStyle.fontSizeSp - 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                                                        onSubtitleStyle(subtitleStyle.copy(size = SubtitleSize.nearest(next), fontSizeSp = next))
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                ) { Text("−", color = PanelText, style = MaterialTheme.typography.titleMedium) }
+                                                Text("${subtitleStyle.fontSizeSp} sp", style = MaterialTheme.typography.labelLarge, color = accent)
+                                                TextButton(
+                                                    enabled = subtitleStyle.fontSizeSp < SubtitleStyle.MAX_FONT_SP,
+                                                    onClick = {
+                                                        val next = (subtitleStyle.fontSizeSp + 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+                                                        onSubtitleStyle(subtitleStyle.copy(size = SubtitleSize.nearest(next), fontSizeSp = next))
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                ) { Text("+", color = PanelText, style = MaterialTheme.typography.titleMedium) }
+                                            }
+                                        }
+                                    }
+                                    if (onSubtitleDelay != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text("Sync", style = MaterialTheme.typography.bodyMedium, color = PanelTextDim)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                TextButton(
+                                                    onClick = { onSubtitleDelay((subtitleDelayMs - 250L).coerceIn(-10_000L, 10_000L)) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                ) { Text("−0.25s", color = PanelText, style = MaterialTheme.typography.labelMedium) }
+                                                TextButton(
+                                                    onClick = { onSubtitleDelay(0L) },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                ) { Text(formatDelaySeconds(subtitleDelayMs), color = if (subtitleDelayMs == 0L) PanelTextDim else accent, style = MaterialTheme.typography.labelMedium) }
+                                                TextButton(
+                                                    onClick = { onSubtitleDelay((subtitleDelayMs + 250L).coerceIn(-10_000L, 10_000L)) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                ) { Text("+0.25s", color = PanelText, style = MaterialTheme.typography.labelMedium) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val hasPlaybackToggles = (autoplayNext != null && onToggleAutoplay != null && content.speeds.isNotEmpty()) ||
+                            (subtitlesOffByDefault != null && onToggleSubtitlesOffDefault != null) ||
+                            (preferSoftware != null && onToggleSoftware != null)
+                        if (hasPlaybackToggles) {
+                            item(key = "playback-h") { SectionTitle("Playback", accent) }
+                            item(key = "playback-toggles") {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(PanelInset),
+                                ) {
+                                    if (autoplayNext != null && onToggleAutoplay != null && content.speeds.isNotEmpty()) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .toggleable(value = autoplayNext, role = Role.Switch, onValueChange = { onToggleAutoplay() })
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("Autoplay next episode", style = MaterialTheme.typography.bodyMedium, color = PanelText, modifier = Modifier.weight(1f).padding(end = 12.dp))
+                                            Switch(checked = autoplayNext, onCheckedChange = null)
+                                        }
+                                    }
+                                    if (subtitlesOffByDefault != null && onToggleSubtitlesOffDefault != null) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .toggleable(value = subtitlesOffByDefault, role = Role.Switch, onValueChange = { onToggleSubtitlesOffDefault() })
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("Subtitles off by default", style = MaterialTheme.typography.bodyMedium, color = PanelText, modifier = Modifier.weight(1f).padding(end = 12.dp))
+                                            Switch(checked = subtitlesOffByDefault, onCheckedChange = null)
+                                        }
+                                    }
+                                    if (preferSoftware != null && onToggleSoftware != null) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .toggleable(value = preferSoftware, role = Role.Switch, onValueChange = { onToggleSoftware() })
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                                Text("Prefer software (FFmpeg)", style = MaterialTheme.typography.bodyMedium, color = PanelText)
+                                                Text(
+                                                    "Helpful for 10-bit/HDR glitches. Reopens at current position.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = PanelTextDim,
+                                                )
+                                            }
+                                            Switch(checked = preferSoftware, onCheckedChange = null)
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -6,6 +6,7 @@ import dev.streamdl.app.bridge.OfflineEpisode
 import dev.streamdl.app.bridge.OfflineMovie
 import dev.streamdl.app.bridge.OfflineSeason
 import dev.streamdl.app.bridge.OfflineShow
+import dev.streamdl.app.local.LocalLibraryState
 import dev.streamdl.app.local.LocalShowGroup
 import dev.streamdl.app.local.LocalVideoItem
 import dev.streamdl.app.local.ParsedMedia
@@ -126,5 +127,77 @@ class UnifiedDownloadsTest {
         assertEquals("collection", qGroup.kind)
         assertEquals("Dune Collection", qGroup.title)
         assertEquals(2, qGroup.items.size)
+    }
+
+    @Test
+    fun prunesDeletedItemsFromLocalLibraryImmediately() {
+        val ep1 = LocalVideoItem(
+            uri = "/storage/Download/VeloDL/Shows/Friends (1994)/Season 06/Friends.S06E01.mkv",
+            fileName = "Friends.S06E01.mkv",
+            relativePath = "Shows/Friends (1994)/Season 06/Friends.S06E01.mkv",
+            sizeBytes = 500_000L,
+            root = "/storage/Download/VeloDL",
+            parsed = ParsedMedia(title = "Friends", year = 1994, isSeries = true, season = 6, episode = 1),
+            metaId = "tt0108778",
+            matchedKind = "series",
+            displayTitle = "Friends",
+        )
+        val ep2 = ep1.copy(
+            uri = "/storage/Download/VeloDL/Shows/Friends (1994)/Season 06/Friends.S06E02.mkv",
+            fileName = "Friends.S06E02.mkv",
+            sizeBytes = 600_000L,
+            parsed = ParsedMedia(title = "Friends", year = 1994, isSeries = true, season = 6, episode = 2),
+        )
+        val otherShow = LocalShowGroup(
+            key = "other",
+            metaId = "tt0944947",
+            name = "Other Show",
+            year = 2011,
+            poster = null,
+            totalBytes = 700_000L,
+            episodes = listOf(ep2.copy(uri = "/other/s01e01.mkv", fileName = "s01e01.mkv", metaId = "tt0944947", parsed = ParsedMedia(title = "Other Show", isSeries = true, season = 1, episode = 1), sizeBytes = 700_000L)),
+        )
+        val movie1 = LocalVideoItem(
+            uri = "/storage/Download/VeloDL/Movies/Dune (2021)/Dune.2021.mkv",
+            fileName = "Dune.2021.mkv",
+            relativePath = "Movies/Dune (2021)/Dune.2021.mkv",
+            sizeBytes = 1_000_000L,
+            root = "/storage/Download/VeloDL",
+            parsed = ParsedMedia(title = "Dune", year = 2021, isSeries = false),
+            metaId = "tt1160419",
+            matchedKind = "movie",
+            displayTitle = "Dune",
+        )
+        val movie2 = movie1.copy(
+            uri = "/storage/Download/VeloDL/Movies/Inception (2010)/Inception.2010.mkv",
+            fileName = "Inception.2010.mkv",
+            metaId = "tt1375666",
+            displayTitle = "Inception",
+        )
+        val initial = LocalLibraryState(
+            shows = listOf(
+                LocalShowGroup("friends", "tt0108778", "Friends", 1994, null, 1_100_000L, listOf(ep1, ep2)),
+                otherShow,
+            ),
+            movies = listOf(movie1, movie2),
+        )
+
+        val afterEpDelete = pruneLocalLibrary(
+            state = initial,
+            epKeys = setOf("tt0108778:6:1"),
+            metaIds = setOf("tt1160419"),
+        )
+        assertEquals(2, afterEpDelete.shows.size)
+        assertEquals(1, afterEpDelete.shows.first { it.metaId == "tt0108778" }.episodes.size)
+        assertEquals(600_000L, afterEpDelete.shows.first { it.metaId == "tt0108778" }.totalBytes)
+        assertEquals(1, afterEpDelete.movies.size)
+        assertEquals("tt1375666", afterEpDelete.movies.single().metaId)
+
+        val afterWholeShowDelete = pruneLocalLibrary(
+            state = afterEpDelete,
+            metaIds = setOf("tt0108778"),
+        )
+        assertEquals(1, afterWholeShowDelete.shows.size)
+        assertEquals("tt0944947", afterWholeShowDelete.shows.single().metaId)
     }
 }

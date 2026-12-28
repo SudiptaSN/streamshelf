@@ -956,6 +956,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_offline_library(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_open_download(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_parse_link(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads(
@@ -1171,6 +1173,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_offline_library(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_stremio_bridge_fn_method_bridge_open_download(`ptr`: Long,`downloadId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_parse_link(`ptr`: Long,`link`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1520,6 +1524,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_offline_library() and 0xFFFF) != 30969) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_open_download() and 0xFFFF) != 41466) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_parse_link() and 0xFFFF) != 58498) {
@@ -2896,6 +2903,33 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Returns a playable link for an active or partially downloaded queue item so playback can
+     * start before completion. Torrents share the running local torrent session; HTTP URLs stream
+     * progressively without touching the staging folder.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `openDownload`(`downloadId`: kotlin.String) : PlayableStream {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_open_download(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`downloadId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypePlayableStream.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**

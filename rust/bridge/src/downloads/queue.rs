@@ -816,6 +816,10 @@ impl Downloads {
         self.items_of(&mut st)
     }
 
+    pub(super) fn stream_of(&self, id: &str) -> Option<StreamItem> {
+        self.lock().entries.iter().find(|e| e.id == id).map(|e| e.stream.clone())
+    }
+
     /// `Downloads::has_active`, without building the list.
     pub(super) fn any_active(&self) -> bool {
         self.lock().entries.iter().any(Entry::is_active)

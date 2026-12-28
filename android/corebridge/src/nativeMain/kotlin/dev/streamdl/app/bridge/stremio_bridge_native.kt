@@ -55,6 +55,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_meta(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_meta().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_move_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_move_library().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_offline_library(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_offline_library().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_open_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_open_download().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_parse_link(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_parse_link().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pause_all_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_pause_download(): Int = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_pause_download().toInt()
@@ -164,6 +165,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_meta(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_meta(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_move_library(p0: Long): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_move_library(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_offline_library(p0: Long, p1: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_offline_library(p0.toULong(), p1)
+    fun uniffi_stremio_bridge_fn_method_bridge_open_download(p0: Long, p1: RustBufferByValue): Long = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_open_download(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_parse_link(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_parse_link(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(p0: Long, p1: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pause_all_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_pause_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = dev.streamdl.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_pause_download(p0.toULong(), p1, p2)
@@ -401,6 +403,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_offline_library() and 0xFFFF) != 30969) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_open_download() and 0xFFFF) != 41466) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_parse_link() and 0xFFFF) != 58498) {
@@ -1434,6 +1439,32 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Returns a playable link for an active or partially downloaded queue item so playback can
+     * start before completion. Torrents share the running local torrent session; HTTP URLs stream
+     * progressively without touching the staging folder.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `openDownload`(`downloadId`: kotlin.String) : PlayableStream {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_open_download(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`downloadId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypePlayableStream.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**

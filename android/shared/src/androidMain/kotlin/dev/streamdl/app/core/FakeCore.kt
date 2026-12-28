@@ -720,6 +720,11 @@ class FakeCore : StreamCore {
 
     override fun downloads(): List<DownloadItem> = synchronized(lock) { queue.values.map { it.item } }
 
+    override suspend fun openDownload(downloadId: String): PlayableStream {
+        synchronized(lock) { queue[downloadId] } ?: throw CoreException.NotFound("This download is no longer in the queue")
+        return PlayableStream(sampleVideo, emptyMap())
+    }
+
     override fun downloadBadges(metaId: String): List<DownloadBadge> = synchronized(lock) {
         (queue.values + finished.values).filter { it.item.metaId == metaId }.map {
             DownloadBadge(

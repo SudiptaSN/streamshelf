@@ -579,7 +579,7 @@ private fun targetOf(meta: MetaDetail, video: Video?, collection: String? = null
         code != null -> "$code - ${video.title}"
         else -> video.title
     }
-    return StreamsTarget(title = meta.name, subtitle = subtitle, snapshot = snapshotOf(meta, video, collection), released = video?.released, notOut = video?.notOutYet(meta.videos, Clock.System.now()) ?: false)
+    return StreamsTarget(title = meta.name, subtitle = subtitle, snapshot = snapshotOf(meta, video, collection), released = video?.released, notOut = video?.notOutYet(meta.videos, Clock.System.now()) ?: false, runtime = meta.runtime)
 }
 
 /** A channel or a station: its page has one video, whatever the addon lists. */
@@ -992,7 +992,20 @@ fun DetailScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val seasonRowState = rememberLazyListState()
+                            var seasonScrolledOnce by remember { mutableStateOf(false) }
+                            LaunchedEffect(state.season, state.seasons) {
+                                val idx = state.seasons.indexOf(state.season)
+                                if (idx >= 0) {
+                                    if (seasonScrolledOnce) seasonRowState.animateScrollToItem(idx)
+                                    else {
+                                        seasonRowState.scrollToItem(idx)
+                                        seasonScrolledOnce = true
+                                    }
+                                }
+                            }
                             LazyRow(
+                                state = seasonRowState,
                                 contentPadding = PaddingValues(start = PageSide, end = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f),

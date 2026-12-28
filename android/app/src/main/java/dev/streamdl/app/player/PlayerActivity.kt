@@ -238,6 +238,10 @@ internal class PlayerUiState {
     /** Prefer FFmpeg software decoders (reloads at current position when toggled). */
     var preferSoftware by mutableStateOf(false)
 
+    /** Quick-toggle mirrors of [PlayerPrefs.autoplayNext] & [PlayerPrefs.subtitlesOffByDefault]. */
+    var autoplayNext by mutableStateOf(true)
+    var subtitlesOffByDefault by mutableStateOf(true)
+
     /** Live playback snapshot backing the custom Stremio Android mobile controls. */
     var isPlaying by mutableStateOf(false)
     var positionMs by mutableStateOf(0L)
@@ -399,6 +403,8 @@ class PlayerActivity : ComponentActivity() {
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
         ui.subtitleStyle = prefs.subtitleStyle
         ui.preferSoftware = prefs.preferSoftwareDecoder
+        ui.autoplayNext = prefs.autoplayNext
+        ui.subtitlesOffByDefault = prefs.subtitlesOffByDefault
         ui.showSourceVisualizer = prefs.showSourceVisualizer
         ui.film.fit = PictureFit.entries.getOrElse(prefs.resizeModeOrdinal) { PictureFit.Whole }
         localFile = isDownloadedFile(request.url)
@@ -448,6 +454,9 @@ class PlayerActivity : ComponentActivity() {
                 onCycleResize = ::cycleResizeWithToast,
                 onSubtitleDelay = ::setSubtitleDelay,
                 onToggleSoftware = ::toggleSoftwareDecoder,
+                onToggleAutoplay = ::toggleAutoplayNext,
+                onToggleSubtitlesOffDefault = ::toggleSubtitlesOffDefault,
+                onOpenSubtitlesTab = { openMenu(PlayerMenu.SUBTITLES) },
                 onTogglePlay = ::togglePlayPause,
                 onSeekBack = { player?.seekBack(); syncPlaybackSnapshot(); bumpPhoneControlsTimeout() },
                 onSeekForward = { player?.seekForward(); syncPlaybackSnapshot(); bumpPhoneControlsTimeout() },
@@ -806,6 +815,22 @@ class PlayerActivity : ComponentActivity() {
 
     private fun setSubtitleDelay(delayMs: Long) {
         ui.subtitleDelayMs = delayMs.coerceIn(-10_000L, 10_000L)
+    }
+
+    private fun toggleAutoplayNext() {
+        val prefs = prefs ?: return
+        val next = !prefs.autoplayNext
+        prefs.autoplayNext = next
+        ui.autoplayNext = next
+        flashPill(if (next) "Autoplay next: On" else "Autoplay next: Off")
+    }
+
+    private fun toggleSubtitlesOffDefault() {
+        val prefs = prefs ?: return
+        val next = !prefs.subtitlesOffByDefault
+        prefs.subtitlesOffByDefault = next
+        ui.subtitlesOffByDefault = next
+        flashPill(if (next) "Subtitles off by default" else "Remember subtitle choice")
     }
 
     private fun toggleSoftwareDecoder() {

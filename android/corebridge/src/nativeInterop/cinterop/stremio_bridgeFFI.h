@@ -534,6 +534,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_move_library(uint64_t ptr
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_offline_library(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_OPEN_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_OPEN_DOWNLOAD
+uint64_t uniffi_stremio_bridge_fn_method_bridge_open_download(uint64_t ptr, RustBuffer download_id
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PARSE_LINK
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_PARSE_LINK
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_parse_link(uint64_t ptr, RustBuffer link, RustCallStatus *_Nonnull out_status
@@ -1314,6 +1319,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_move_library(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_OFFLINE_LIBRARY
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_OFFLINE_LIBRARY
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_offline_library(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_OPEN_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_OPEN_DOWNLOAD
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_open_download(void
     
 );
 #endif

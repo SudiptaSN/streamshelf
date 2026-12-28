@@ -214,6 +214,19 @@ class SmartPickTest {
         assertEquals(58, runtimeMinutes("58"))
         assertNull(runtimeMinutes("unknown"))
         assertNull(runtimeMinutes(null))
+        assertEquals("45m", formatDurationMinutes(45))
+        assertEquals("1h 52m", formatDurationMinutes(112))
+        assertEquals("2h", formatDurationMinutes(120))
+        assertEquals("1h 52m", durationIn("Movie.2024.1080p\n01:52:10"))
+        assertEquals("2h 5m", durationIn("2h 05min · 1080p"))
+        assertEquals("45m", durationIn("45 min · WEB-DL"))
+        assertEquals("42m", durationIn("⏱ 42m · 1.2 GB"))
+        assertNull(durationIn("1080p 5M bitrate x265"))
+        assertTrue(hasDurationText("Release 1h 30m 1080p"))
+        assertFalse(hasDurationText("Release 1080p 5M"))
+        assertEquals("1h 48m", streamDurationText(stream("1080p", "Some.Movie.2024.1h 48m"), fallbackRuntime = "120 min"))
+        assertEquals("2h", streamDurationText(stream("1080p", "Some.Movie.2024.1080p"), fallbackRuntime = "120 min"))
+        assertNull(streamDurationText(stream("1080p", "Some.Movie.2024.1080p"), fallbackRuntime = null))
     }
 
     @Test

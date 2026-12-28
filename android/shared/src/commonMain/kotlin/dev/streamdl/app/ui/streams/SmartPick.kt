@@ -178,8 +178,62 @@ fun runtimeMinutes(runtime: String?): Int? {
     return (hours * 60 + minutes).takeIf { it in 1..1000 }
 }
 
+/** Concise duration label: `45` -> `"45m"`, `112` -> `"1h 52m"`, `120` -> `"2h"`. */
+fun formatDurationMinutes(minutes: Int): String {
+    val h = minutes / 60
+    val m = minutes % 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        else -> "${m}m"
+    }
+}
+
+/** True when [text] already contains a recognizable duration expression. */
+fun hasDurationText(text: String): Boolean = durationIn(text) != null
+
+/**
+ * Extracts duration from stream text (e.g. `"1h 52m"`, `"2h 05min"`, `"112 min"`, `"⏱ 45m"`,
+ * `"01:52:10"`). Avoids bare `"10m"` / `"5M"` that often mean bitrate or release tags.
+ */
+fun durationIn(text: String): String? {
+    if (text.isBlank()) return null
+    CLOCK_DURATION.find(text)?.let { m ->
+        val h = m.groupValues[1].toIntOrNull() ?: return@let
+        val min = m.groupValues[2].toIntOrNull() ?: return@let
+        val total = h * 60 + min
+        if (total in 1..600) return formatDurationMinutes(total)
+    }
+    HM_DURATION.find(text)?.let { m ->
+        val h = m.groupValues[1].toIntOrNull() ?: return@let
+        val min = m.groupValues[2].toIntOrNull() ?: 0
+        val total = h * 60 + min
+        if (total in 1..600) return formatDurationMinutes(total)
+    }
+    MIN_DURATION.find(text)?.let { m ->
+        val min = m.groupValues[1].toIntOrNull() ?: return@let
+        if (min in 1..600) return formatDurationMinutes(min)
+    }
+    ICON_MIN_DURATION.find(text)?.let { m ->
+        val min = m.groupValues[1].toIntOrNull() ?: return@let
+        if (min in 1..600) return formatDurationMinutes(min)
+    }
+    return null
+}
+
+/** Best displayable duration for a [StreamItem]: parsed from stream metadata first, else [fallbackRuntime]. */
+fun streamDurationText(stream: StreamItem, fallbackRuntime: String? = null): String? {
+    val combined = listOfNotNull(stream.name, stream.description).joinToString("\n")
+    durationIn(combined)?.let { return it }
+    return runtimeMinutes(fallbackRuntime)?.let(::formatDurationMinutes)
+}
+
 private val HOURS = Regex("(\\d+)\\s*h")
 private val MINUTES = Regex("(\\d+)\\s*m")
+private val CLOCK_DURATION = Regex("""\b(\d{1,2}):([0-5]\d):([0-5]\d)\b""")
+private val HM_DURATION = Regex("""\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b(?:\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b)?""", RegexOption.IGNORE_CASE)
+private val MIN_DURATION = Regex("""\b(\d{1,3})\s*(?:min|mins|minute|minutes)\b""", RegexOption.IGNORE_CASE)
+private val ICON_MIN_DURATION = Regex("""(?:⏱️?|🕒|⏳|duration\s*[:=-])\s*(\d{1,3})\s*m\b""", RegexOption.IGNORE_CASE)
 private val SINGLE_EP = Regex("""\bs\d{1,2}[\s._-]*e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b""")
 private val SEASON_ONLY = Regex("""\b(?:s\d{1,2}|season[\s._-]*\d{1,2})\b""")
 private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season|complete[\s._-]*series|full[\s._-]*season|pack)\b|📦""")

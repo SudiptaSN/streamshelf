@@ -622,6 +622,13 @@ impl Bridge {
         self.downloads.list()
     }
 
+    /// Returns a playable link for an active or partially downloaded queue item so playback can
+    /// start before completion. Torrents share the running local torrent session; HTTP URLs stream
+    /// progressively without touching the staging folder.
+    pub async fn open_download(&self, download_id: String) -> Result<PlayableStream, CoreError> {
+        self.downloads.open_active(download_id).await
+    }
+
     /// Download state of a title's videos (queued, downloading, downloaded), for the small
     /// badges on episode rows. Videos with no download are not in the list.
     pub fn download_badges(&self, meta_id: String) -> Vec<DownloadBadge> {

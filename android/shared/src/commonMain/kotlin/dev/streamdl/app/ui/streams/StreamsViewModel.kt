@@ -52,6 +52,8 @@ data class StreamsTarget(
     val released: String? = null,
     /** Nobody can have it yet; addons then answer with nothing, or with all kinds of errors. */
     val notOut: Boolean = false,
+    /** Title runtime from metadata (e.g. `"112 min"`, `"45 min"`), shown as a fallback if streams omit duration. */
+    val runtime: String? = null,
 )
 
 data class StreamsState(

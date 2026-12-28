@@ -384,6 +384,13 @@ public interface BridgeInterface {
     fun `offlineLibrary`(): OfflineLibrary
     
     /**
+     * Returns a playable link for an active or partially downloaded queue item so playback can
+     * start before completion. Torrents share the running local torrent session; HTTP URLs stream
+     * progressively without touching the staging folder.
+     */
+    suspend fun `openDownload`(`downloadId`: kotlin.String): PlayableStream
+    
+    /**
      * What a `stremio://` link leads to. No network, changes nothing.
      */
     fun `parseLink`(`link`: kotlin.String): AppLink

@@ -121,6 +121,9 @@ internal fun PlayerScreen(
     onCycleResize: () -> Unit = {},
     onSubtitleDelay: (Long) -> Unit = {},
     onToggleSoftware: () -> Unit = {},
+    onToggleAutoplay: () -> Unit = {},
+    onToggleSubtitlesOffDefault: () -> Unit = {},
+    onOpenSubtitlesTab: () -> Unit = {},
     onTogglePlay: () -> Unit = {},
     onSeekBack: () -> Unit = {},
     onSeekForward: () -> Unit = {},
@@ -359,6 +362,11 @@ internal fun PlayerScreen(
                     onCycleResize = onCycleResize,
                     preferSoftware = state.preferSoftware,
                     onToggleSoftware = onToggleSoftware,
+                    autoplayNext = state.autoplayNext,
+                    onToggleAutoplay = onToggleAutoplay,
+                    subtitlesOffByDefault = state.subtitlesOffByDefault,
+                    onToggleSubtitlesOffDefault = onToggleSubtitlesOffDefault,
+                    onOpenSubtitlesTab = onOpenSubtitlesTab,
                 )
             }
 
