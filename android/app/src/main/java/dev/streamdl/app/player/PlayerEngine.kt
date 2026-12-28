@@ -227,6 +227,7 @@ internal fun buildPlayer(
     backBufferMs: Int,
     radio: Boolean = false,
     preferSoftware: Boolean = false,
+    localFile: Boolean = false,
     subtitleDelayMs: () -> Long = { 0L },
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
@@ -260,11 +261,29 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
+    val loadControl = if (localFile) {
+        DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 50_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0)
+            .build()
+    } else {
+        DefaultLoadControl.Builder()
+            .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0)
+            .build()
+    }
+
     return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, preferSoftware, subtitleDelayMs))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
         // From the key frame before it: the picture of a jump back is there without a request.
-        .setLoadControl(DefaultLoadControl.Builder().setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0).build())
+        .setLoadControl(loadControl)
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
             /* handleAudioFocus = */ true,

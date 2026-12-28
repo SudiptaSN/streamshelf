@@ -298,6 +298,39 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }
     }
 
+    override suspend fun pickTorrentFile(): Pair<String, ByteArray>? {
+        val activity = AppStartup.frontActivity() ?: return null
+        val uri = runCatching {
+            activity.askFor(
+                "torrent_file",
+                ActivityResultContracts.OpenDocument(),
+                arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"),
+            )
+        }.getOrNull() ?: return null
+        return withContext(Dispatchers.IO) {
+            val name = runCatching {
+                app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "file.torrent"
+            val bytes = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    val maxBytes = 10 * 1024 * 1024
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        if (out.size() + n > maxBytes) return@use null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            }.getOrNull() ?: return@withContext null
+            if (bytes.isEmpty()) null else name to bytes
+        }
+    }
+
     override suspend fun scanLocalFolder(root: String): List<ScannedVideo> = withContext(Dispatchers.IO) {
         val results = ArrayList<ScannedVideo>()
         if (root.startsWith("content://")) {
@@ -484,52 +517,56 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         addonUrls: List<String>,
     ): MovieCollectionInfo? = withContext(Dispatchers.IO) {
         var collectionName: String? = null
+        var authoritativeParts = false
         val movies = LinkedHashMap<String, CollectionMovie>()
 
-        // 1. Check installed AIO Metadata addon (if any) for explicit collection info.
-        val aiomRoot = addonUrls
-            .firstOrNull { it.contains("aiometadata", ignoreCase = true) }
-            ?.substringBefore("/manifest.json")
-            ?.trimEnd('/')
-        if (!aiomRoot.isNullOrBlank() && metaId.startsWith("tt")) {
-            val body = fetchText("$aiomRoot/meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json", 6_000)
-            if (!body.isNullOrBlank()) {
-                runCatching {
-                    val meta = JSONObject(body).optJSONObject("meta") ?: return@runCatching
-                    val colObj = meta.optJSONObject("belongs_to_collection") ?: meta.optJSONObject("collection")
-                    if (colObj != null) {
-                        collectionName = colObj.optString("name").takeIf { it.isNotBlank() }
-                        val parts = colObj.optJSONArray("parts")
-                        if (parts != null) {
-                            for (i in 0 until parts.length()) {
-                                val p = parts.optJSONObject(i) ?: continue
-                                val pId = p.optString("id").ifBlank { p.optString("imdb_id") }.takeIf { it.isNotBlank() } ?: continue
-                                val pName = p.optString("name").ifBlank { p.optString("title") }.takeIf { it.isNotBlank() } ?: continue
-                                val rel = p.optString("released").ifBlank { p.optString("release_date") }.takeIf { it.isNotBlank() }
-                                val yr = rel?.take(4)?.toIntOrNull() ?: p.optInt("year").takeIf { it > 1900 }
-                                movies[pId] = CollectionMovie(
-                                    id = pId,
-                                    kind = "movie",
-                                    name = pName,
-                                    year = yr,
-                                    poster = p.optString("poster").takeIf { it.startsWith("http") },
-                                    released = rel,
-                                )
-                            }
-                        }
-                    } else {
-                        collectionName = meta.optString("collection").takeIf { it.isNotBlank() }
-                    }
+        // 1. Check installed metadata addons (AIO Metadata / TMDB) for authoritative collection info.
+        val metaRoots = addonUrls
+            .filter { it.contains("aiometadata", ignoreCase = true) || it.contains("tmdb", ignoreCase = true) }
+            .distinctBy { it.substringBefore("/manifest.json").trimEnd('/') }
+            .take(2)
+            .map { it.substringBefore("/manifest.json").trimEnd('/') }
+        for (root in metaRoots) {
+            if (authoritativeParts) break
+            val body = fetchText("$root/meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json", 6_000) ?: continue
+            runCatching {
+                val meta = JSONObject(body).optJSONObject("meta") ?: return@runCatching
+                val colObj = meta.optJSONObject("belongs_to_collection") ?: meta.optJSONObject("collection")
+                if (colObj != null) {
                     if (collectionName.isNullOrBlank()) {
-                        val links = meta.optJSONArray("links")
-                        if (links != null) {
-                            for (i in 0 until links.length()) {
-                                val l = links.optJSONObject(i) ?: continue
-                                val cat = l.optString("category").lowercase()
-                                if (cat == "collection" || cat == "collections") {
-                                    collectionName = l.optString("name").takeIf { it.isNotBlank() }
-                                    if (collectionName != null) break
-                                }
+                        collectionName = colObj.optString("name").takeIf { it.isNotBlank() }
+                    }
+                    val parts = colObj.optJSONArray("parts")
+                    if (parts != null && parts.length() > 0) {
+                        for (i in 0 until parts.length()) {
+                            val p = parts.optJSONObject(i) ?: continue
+                            val pId = p.optString("id").ifBlank { p.optString("imdb_id") }.takeIf { it.isNotBlank() } ?: continue
+                            val pName = p.optString("name").ifBlank { p.optString("title") }.takeIf { it.isNotBlank() } ?: continue
+                            val rel = p.optString("released").ifBlank { p.optString("release_date") }.takeIf { it.isNotBlank() }
+                            val yr = rel?.take(4)?.toIntOrNull() ?: p.optInt("year").takeIf { it > 1900 }
+                            movies[pId] = CollectionMovie(
+                                id = pId,
+                                kind = "movie",
+                                name = pName,
+                                year = yr,
+                                poster = p.optString("poster").takeIf { it.startsWith("http") },
+                                released = rel,
+                            )
+                        }
+                        if (movies.isNotEmpty()) authoritativeParts = true
+                    }
+                } else if (collectionName.isNullOrBlank()) {
+                    collectionName = meta.optString("collection").takeIf { it.isNotBlank() }
+                }
+                if (collectionName.isNullOrBlank()) {
+                    val links = meta.optJSONArray("links")
+                    if (links != null) {
+                        for (i in 0 until links.length()) {
+                            val l = links.optJSONObject(i) ?: continue
+                            val cat = l.optString("category").lowercase()
+                            if (cat == "collection" || cat == "collections") {
+                                collectionName = l.optString("name").takeIf { it.isNotBlank() }
+                                if (collectionName != null) break
                             }
                         }
                     }
@@ -542,8 +579,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             ?: MovieCollections.detectSingle(title)
             ?: return@withContext null
 
-        // 3. Populate sibling movies via Cinemeta search if the addon didn't return `parts`.
-        if (movies.size < 2) {
+        // 3. Only fall back to strict Cinemeta search when no authoritative addon `parts` were returned.
+        if (!authoritativeParts && movies.size < 2) {
             val q = MovieCollections.searchQueryFor(resolvedName)
             if (q.length >= 3) {
                 val enc = URLEncoder.encode(q, "UTF-8")
@@ -553,11 +590,14 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
                         val metas = JSONObject(body).optJSONArray("metas") ?: return@runCatching
                         for (i in 0 until metas.length()) {
                             val m = metas.optJSONObject(i) ?: continue
+                            val mType = m.optString("type", "movie")
+                            if (!mType.equals("movie", ignoreCase = true)) continue
                             val id = m.optString("id").takeIf { it.startsWith("tt") } ?: continue
                             val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
                             if (id != metaId && !MovieCollections.belongsTo(name, resolvedName)) continue
                             val rel = m.optString("released").ifBlank { m.optString("releaseInfo") }.takeIf { it.isNotBlank() }
                             val yr = m.optString("releaseInfo").take(4).toIntOrNull() ?: rel?.take(4)?.toIntOrNull()
+                            if (id != metaId && (yr == null || yr < 1900)) continue
                             movies.putIfAbsent(
                                 id,
                                 CollectionMovie(
@@ -575,6 +615,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             }
         }
 
+        if (movies.isEmpty()) return@withContext null
         val sorted = movies.values.sortedWith(compareBy({ it.year ?: 9999 }, { it.name.lowercase() }))
         MovieCollectionInfo(name = resolvedName, movies = sorted)
     }

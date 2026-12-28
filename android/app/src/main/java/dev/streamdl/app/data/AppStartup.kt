@@ -53,6 +53,7 @@ object AppStartup {
         // the data key of its own files and the connectivity it starts with.
         val platform = AndroidPlatform(app)
         Platform.current = platform
+        dev.streamdl.app.platform.IncognitoState.ensureLoaded()
         SingletonImageLoader.setSafe(::pictureLoader)
         CoreProvider.factory = platform::createCore
         DownloadNotifications.createChannels(app)

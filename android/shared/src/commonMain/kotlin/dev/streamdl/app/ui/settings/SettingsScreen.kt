@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.streamdl.app.bridge.MetaSnapshot
 import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
+import dev.streamdl.app.platform.IncognitoState
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.PictureFit
 import dev.streamdl.app.player.PlayerPrefs
@@ -108,6 +109,21 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     if (current != null) PageRow(current.email, start = { Avatar(current, 32.dp) }) { account = true }
                     else PageRow("Sign in", onClick = onSignIn)
                     PageRow("Addons", value = installed.size.takeIf { it > 0 }?.let { "$it installed" }) { AppLinks.browseAddons() }
+                }
+            }
+
+            item(key = "privacy") {
+                val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
+                Card("Privacy") {
+                    SwitchRow("Incognito mode (Anonymous)", incognito) {
+                        IncognitoState.setEnabled(it)
+                    }
+                    Text(
+                        "Keeps all addons and playback working while pausing watch history, progress sync, watched marks, and recent searches.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    )
                 }
             }
 
@@ -246,15 +262,6 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     SwitchRow("Seed after finish (keeps cache copy)", torrentPrefs.seedAfterFinish) {
                         app.setTorrentPrefs(torrentPrefs.copy(seedAfterFinish = it))
                     }
-                    PageRow("Default handler (magnet / .torrent)", value = "Open Settings") {
-                        Platform.current.openDefaultAppsSettings()?.let(app::say)
-                    }
-                    Text(
-                        "Android 12+ shows \"0 verified links\" there because it only lists web domains. Tap any magnet: link or .torrent file and pick VeloDL → Always.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Palette.TextFaint,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                    )
                 }
             }
 

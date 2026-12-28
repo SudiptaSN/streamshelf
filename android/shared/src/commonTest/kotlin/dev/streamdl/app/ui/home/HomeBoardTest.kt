@@ -114,4 +114,18 @@ class HomeBoardTest {
         assertEquals("news", featuredOf(listOf(channels, films), null)?.id)
         assertNull(featuredOf(emptyList(), null, pictured = true))
     }
+
+    @Test
+    fun featuredCarouselPicksUniqueBackdropItemsRoundRobinAndStaysStable() {
+        val channels = CatalogRow("iptv", "Live", "IPTV", "tv", listOf(item("ch1", background = "bg").copy(kind = "tv")), null)
+        val r1 = CatalogRow("r1", "Popular", "Addon", "movie", listOf(item("m1", background = "b1"), item("plain"), item("m2", background = "b2")), null)
+        val r2 = CatalogRow("r2", "Series", "Addon", "series", listOf(item("s1", background = "b3").copy(kind = "series"), item("m1", background = "b1")), null)
+
+        val picked = featuredListOf(listOf(channels, r1, r2), emptyList(), maxItems = 4, pictured = false)
+        assertEquals(listOf("m1", "s1", "m2"), picked.map { it.id })
+
+        // Preserves existing ordering when rows update.
+        val kept = featuredListOf(listOf(r2, r1), listOf(item("m2", background = "b2"), item("gone", background = "x")), maxItems = 2)
+        assertEquals(listOf("m2", "s1"), kept.map { it.id })
+    }
 }

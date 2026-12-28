@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * The folder finished downloads go to: Download/StreamDL, where every file manager finds them, one
+ * The folder finished downloads go to: Download/VeloDL, where every file manager finds them, one
  * the user picked, or the app's own. Unfinished ones are always in the app's own ([ownDir]).
  */
 internal class LibraryFolder(private val app: Context, private val ownDir: File, private val files: PickedFolderFiles) : DownloadFolder {
@@ -30,6 +30,9 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
 
     @Suppress("DEPRECATION") // plain paths work there on every version, without a permission from Android 11 on
     private val publicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), NAME)
+
+    @Suppress("DEPRECATION")
+    private val legacyPublicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), LEGACY_NAME)
 
     /** [PUBLIC], [OWN], or the address of a picked folder. */
     private var chosen: String
@@ -49,8 +52,8 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
         else -> it
     }
 
-    /** For `BridgeConfig.libraryRoots`. */
-    fun roots(): List<String> = listOf(publicDir.path) + before
+    /** For `BridgeConfig.libraryRoots`. Keeps legacy Download/StreamDL so older downloads remain discoverable. */
+    fun roots(): List<String> = (listOf(publicDir.path, legacyPublicDir.path) + before).distinct()
 
     private fun mayWritePublic(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || app.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
@@ -93,7 +96,7 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
     }
 
     override suspend fun use(usual: Usual): String? {
-        if (usual == Usual.PUBLIC && !mayWritePublic() && !ask()) return "StreamDL may not write to ${nameOf(usual)}. Allow it in Android's settings."
+        if (usual == Usual.PUBLIC && !mayWritePublic() && !ask()) return "VeloDL may not write to ${nameOf(usual)}. Allow it in Android's settings."
         apply(if (usual == Usual.PUBLIC) PUBLIC else OWN)
         return null
     }
@@ -120,28 +123,13 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
     }
 
     /**
-     * The folder itself when it is the app's (by its name, or by what is in it), else one of its own
-     * in there: the user's other files stay apart, and only the app's are kept out of the gallery.
+     * Uses the folder the user explicitly picked without nesting an extra `VeloDL`/`StreamDL`
+     * directory inside it. Ensures `.nomedia` exists (best-effort) only to check writability.
      */
     private fun rootIn(picked: String): String? {
-        val id = DocumentsContract.getDocumentId(Uri.parse(picked))
-        val root = if (id.substringAfter(':').substringAfterLast('/') == NAME || isOurs(picked)) {
-            picked
-        } else {
-            if (!files.makeFolder(picked, NAME)) return null
-            under(picked, NAME)
-        }
-        val hasMark = files.list(root).orEmpty().any { it.name == NO_MEDIA }
-        return root.takeIf { hasMark || files.write(root, NO_MEDIA, ByteArray(0)) }
+        val hasMark = files.list(picked)?.any { it.name == NO_MEDIA } == true
+        return picked.takeIf { hasMark || files.write(picked, NO_MEDIA, ByteArray(0)) }
     }
-
-    private fun isOurs(folder: String): Boolean = files.list(folder).orEmpty().filter { it.isDir && (it.name == "Movies" || it.name == "Shows") }.any { top ->
-        val inTop = under(folder, top.name)
-        files.list(inTop).orEmpty().filter { it.isDir }.take(50).any { title -> files.list(under(inTop, title.name)).orEmpty().any { it.name.startsWith(".streamdl") } }
-    }
-
-    /** (A card's own top folder is "1234-5678:", with no slash after it.) */
-    private fun under(folder: String, name: String): String = folder + (if (folder.endsWith("%3A")) "" else "%2F") + Uri.encode(name)
 
     private suspend fun apply(choice: String) {
         val old = chosen
@@ -177,7 +165,8 @@ internal class LibraryFolder(private val app: Context, private val ownDir: File,
     private fun publicDocument(): Uri = DocumentsContract.buildDocumentUri(PickedFolderFiles.PROVIDER, "primary:${Environment.DIRECTORY_DOWNLOADS}/$NAME")
 
     private companion object {
-        const val NAME = "StreamDL"
+        const val NAME = "VeloDL"
+        const val LEGACY_NAME = "StreamDL"
         const val DOWNLOADS_PROVIDER = "com.android.providers.downloads.documents"
         const val ROOT_TYPE = "vnd.android.document/root"
         const val NO_MEDIA = ".nomedia"

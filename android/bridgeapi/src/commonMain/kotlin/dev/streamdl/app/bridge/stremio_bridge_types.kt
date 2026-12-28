@@ -1309,6 +1309,11 @@ data class DownloadItem (
      * Concise source metadata while actively downloading (e.g. `"Torrent · TorrentsDB"`).
      */
     var `sourceInfo`: kotlin.String? = null 
+    , 
+    /**
+     * Movie collection folder name (when downloaded as part of a collection).
+     */
+    var `collection`: kotlin.String? = null 
     
 ){
     
@@ -1705,6 +1710,11 @@ data class OfflineMovie (
      * Unix time, seconds.
      */
     var `completedAt`: kotlin.Long
+    , 
+    /**
+     * Movie collection name when saved under `Movies/<Collection Name>/`.
+     */
+    var `collection`: kotlin.String? = null 
     
 ){
     

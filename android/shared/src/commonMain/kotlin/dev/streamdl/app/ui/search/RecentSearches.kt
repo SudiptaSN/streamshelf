@@ -53,6 +53,7 @@ class RecentSearchesViewModel : ViewModel() {
     }
 
     fun remember(query: String) {
+        if (dev.streamdl.app.platform.IncognitoState.isEnabled()) return
         val text = query.trim()
         if (text.length >= 2) change { it.rememberSearch(text) }
     }

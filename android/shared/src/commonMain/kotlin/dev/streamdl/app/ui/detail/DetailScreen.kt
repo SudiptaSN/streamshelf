@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,6 +79,7 @@ import dev.streamdl.app.live.isChannelPage
 import dev.streamdl.app.live.isLive
 import dev.streamdl.app.live.onNow
 import dev.streamdl.app.platform.HomeNetwork
+import dev.streamdl.app.platform.IncognitoState
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.PlayRequest
@@ -87,7 +89,9 @@ import dev.streamdl.app.player.releasedAt
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.OfflineFile
 import dev.streamdl.app.ui.addons.AppLinks
+import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.Blank
+import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.BlankLine
 import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.ButtonSide
@@ -102,6 +106,7 @@ import dev.streamdl.app.ui.common.RoundProgress
 import dev.streamdl.app.ui.common.RowAction
 import dev.streamdl.app.ui.common.ScreenHeader
 import dev.streamdl.app.ui.common.SidePicture
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.ThinProgress
 import dev.streamdl.app.ui.common.WidePicture
 import dev.streamdl.app.ui.common.episodeCode
@@ -115,6 +120,7 @@ import dev.streamdl.app.ui.common.rememberDownloads
 import dev.streamdl.app.ui.common.rememberPulse
 import dev.streamdl.app.ui.common.rememberRemotePlace
 import dev.streamdl.app.ui.common.remotePlace
+import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.wholeInView
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.episodes.DeviceOffset
@@ -195,8 +201,10 @@ data class DetailState(
     val resumeDurationMs: Long = 0,
     /** A live channel or a station ([isChannelPage]): one button that starts it, nothing of films and episodes. */
     val channel: Boolean = false,
+    /** A movie collection page: hides S01/episode list and renders collection movies directly. */
+    val isCollection: Boolean = false,
 ) {
-    val isSeries: Boolean get() = !channel && (episodes.isNotEmpty() || (meta != null && meta.defaultVideoId == null && meta.videos.isNotEmpty()))
+    val isSeries: Boolean get() = !channel && !isCollection && (episodes.isNotEmpty() || (meta != null && meta.defaultVideoId == null && meta.videos.isNotEmpty()))
 
     /** The episode the big button plays: the one in progress, else the one after the last watched, else the first of the shown season. */
     val primaryEpisode: Video? get() = if (!isSeries) null else meta?.videos?.firstOrNull { it.id == meta.resumeVideoId } ?: next ?: episodes.firstOrNull()
@@ -283,8 +291,10 @@ class DetailViewModel : ViewModel() {
         if (this.kind == kind && this.id == id) return
         this.kind = kind
         this.id = id
-        // Its new episodes were seen: no mark on its poster any more.
-        viewModelScope.launch(ioDispatcher) { runCatching { CoreProvider.await().seenNewEpisodes(id) } }
+        // Its new episodes were seen: no mark on its poster any more (skipped in Incognito).
+        if (!IncognitoState.isEnabled()) {
+            viewModelScope.launch(ioDispatcher) { runCatching { CoreProvider.await().seenNewEpisodes(id) } }
+        }
         // Offline the page is the saved copy of a download ([savedDetail]), which says so.
         val known = if (Platform.current.isOnline()) TitleCache.details(kind, id) else null
         if (known == null) {
@@ -373,14 +383,16 @@ class DetailViewModel : ViewModel() {
     private suspend fun show(meta: MetaDetail, fromDevice: Boolean, newSeason: Boolean = false, place: LibraryItem? = null) {
         val movieId = (meta.defaultVideoId ?: meta.id).takeIf { meta.videos.size <= 1 }
         val channel = isChannel(meta)
+        val collection = !channel && isCollectionMeta(meta)
         _state.update { old ->
-            val seasons = if (channel) emptyList() else meta.videos.mapNotNull { it.season }.distinct().sortedWith(compareBy({ it == 0 }, { it }))
+            val seasons = if (channel || collection) emptyList() else meta.videos.mapNotNull { it.season }.distinct().sortedWith(compareBy({ it == 0 }, { it }))
             val resumeSeason = meta.videos.firstOrNull { it.id == meta.resumeVideoId }?.season
             val nextSeason = if (resumeSeason == null) nextToWatch(meta.videos, Clock.System.now())?.season else null
             val season = old.season?.takeIf { it in seasons && !newSeason } ?: (resumeSeason ?: nextSeason)?.takeIf { it in seasons } ?: seasons.firstOrNull()
             old.copy(
                 loading = false, meta = meta, error = null, seasons = seasons, season = season,
-                episodes = episodesOf(meta, seasons, season, channel), inLibrary = meta.inLibrary, channel = channel,
+                episodes = if (collection) emptyList() else episodesOf(meta, seasons, season, channel), inLibrary = meta.inLibrary, channel = channel,
+                isCollection = collection,
                 movieWatched = movieId != null && (marks[movieId] ?: meta.watched),
                 fromDevice = fromDevice, backdrop = old.backdrop ?: meta.background,
                 resumeDurationMs = place?.takeIf { it.positionMs > 0 }?.durationMs ?: old.resumeDurationMs,
@@ -425,9 +437,11 @@ class DetailViewModel : ViewModel() {
                         resumeVideoId = inProgress, resumePositionMs = if (inProgress != null) item.positionMs else 0,
                     )
                     val channel = isChannel(updated)
+                    val collection = !channel && isCollectionMeta(updated)
                     s.copy(
                         channel = channel,
-                        meta = updated, episodes = episodesOf(updated, s.seasons, s.season, channel), inLibrary = if (s.libraryBusy) s.inLibrary else inLibrary,
+                        isCollection = collection,
+                        meta = updated, episodes = if (collection) emptyList() else episodesOf(updated, s.seasons, s.season, channel), inLibrary = if (s.libraryBusy) s.inLibrary else inLibrary,
                         resumeDurationMs = if (inProgress != null) item.durationMs else 0,
                     )
                 }
@@ -492,6 +506,10 @@ class DetailViewModel : ViewModel() {
 
     /** Marks an episode ([video]) or the movie (null) as watched or not. Shown at once, undone if it fails. */
     fun setWatched(video: Video?, watched: Boolean, onError: (String) -> Unit) {
+        if (IncognitoState.isEnabled()) {
+            onError("Incognito mode is on — watched marks are paused")
+            return
+        }
         val meta = _state.value.meta ?: return
         val videoId = video?.id ?: meta.defaultVideoId ?: meta.id
         val before = marks.put(videoId, watched)
@@ -510,6 +528,10 @@ class DetailViewModel : ViewModel() {
 
     /** Marks several episodes at once (`WatchedCheck`): a season, all up to one. Shown at once, undone if it fails. */
     fun setWatched(videos: List<Video>, watched: Boolean, onError: (String) -> Unit) {
+        if (IncognitoState.isEnabled()) {
+            onError("Incognito mode is on — watched marks are paused")
+            return
+        }
         val meta = _state.value.meta ?: return
         videos.singleOrNull()?.let { return setWatched(it, watched, onError) }
         val before = videos.associate { it.id to marks.put(it.id, watched) }
@@ -603,15 +625,27 @@ fun DetailScreen(
     val uriHandler = LocalUriHandler.current
     var similar by remember(id) { mutableStateOf<List<dev.streamdl.app.platform.SimilarItem>>(emptyList()) }
     var movieCollection by remember(id) { mutableStateOf<dev.streamdl.app.platform.MovieCollectionInfo?>(null) }
+    var watchedDialog by remember(id) { mutableStateOf(false) }
+    var libraryWatchedIds by remember(id) { mutableStateOf<Set<String>>(emptySet()) }
+    val offlineLib by app.offline.collectAsStateWithLifecycle()
+    LaunchedEffect(id) {
+        val core = runCatching { CoreProvider.await() }.getOrNull() ?: return@LaunchedEffect
+        suspend fun reloadWatched() {
+            val ids = runCatching {
+                withContext(ioDispatcher) { core.library().filter { it.timesWatched > 0 }.mapTo(HashSet()) { it.id } }
+            }.getOrDefault(emptySet())
+            libraryWatchedIds = ids
+        }
+        reloadWatched()
+        core.events.collect { ev ->
+            if (ev is CoreEvent.LibraryChanged) reloadWatched()
+        }
+    }
     LaunchedEffect(state.meta?.id, kind) {
         val m = state.meta ?: return@LaunchedEffect
         if (state.channel) return@LaunchedEffect
         val addonUrls = runCatching { withContext(ioDispatcher) { CoreProvider.await().addons().map { it.transportUrl } } }.getOrDefault(emptyList())
-        if (m.kind == "movie" && !state.fromDevice) {
-            movieCollection = runCatching {
-                Platform.current.fetchMovieCollection(m.id, m.name, addonUrls)
-            }.getOrNull()
-        } else if ((m.kind.contains("collection", ignoreCase = true) || m.id.contains("collection", ignoreCase = true)) && m.videos.isNotEmpty()) {
+        if (state.isCollection && m.videos.isNotEmpty()) {
             movieCollection = dev.streamdl.app.platform.MovieCollectionInfo(
                 name = m.name,
                 movies = m.videos.map { v ->
@@ -625,6 +659,10 @@ fun DetailScreen(
                     )
                 },
             )
+        } else if (m.kind == "movie" && !state.fromDevice) {
+            movieCollection = runCatching {
+                Platform.current.fetchMovieCollection(m.id, m.name, addonUrls)
+            }.getOrNull()
         }
         similar = runCatching {
             Platform.current.fetchSimilarTitles(m.id, m.kind, m.genres, m.year ?: m.releaseInfo?.take(4)?.toIntOrNull(), addonUrls)
@@ -729,7 +767,7 @@ fun DetailScreen(
                 )?.let { OfflineFile("local:${it.uri}", it.uri) }
             }
             val primaryQueued = primaryId?.let(queueByVideo::get)
-            val canPlay = ready && (!isSeries || primaryEpisode != null)
+            val canPlay = ready && !state.isCollection && (!isSeries || primaryEpisode != null)
             val starting = primaryId != null && streamsState.directVideoId == primaryId
             // A download plays from the device, and a video played before starts with the stream
             // it was played with. The streams sheet is then one tap further ("Other streams").
@@ -796,7 +834,7 @@ fun DetailScreen(
                     return@buildList
                 }
                 // A film has no episode row to carry its download and its mark.
-                if (!isSeries) {
+                if (!isSeries && !state.isCollection) {
                     if (canPlay && primaryId != null) add(
                         downloadAction(
                             arrowState(primaryQueued.takeIf { primaryOffline == null }, done = primaryOffline != null, starting = offlineKey(meta.id, primaryId) in picking),
@@ -814,6 +852,19 @@ fun DetailScreen(
                             "Watched", if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline, if (watched) Palette.Amber else Palette.TextDim,
                             state = if (watched) "Watched" else "Not watched", does = if (watched) "Mark as not watched" else "Mark as watched",
                         ) { vm.setWatched(null, !watched, app::say) },
+                    )
+                }
+                if (isSeries && meta.videos.isNotEmpty()) {
+                    val allReleased = meta.videos.filter { !it.notOutYet(meta.videos, now) }
+                    val showWatched = allReleased.isNotEmpty() && allReleased.all { it.watched }
+                    add(
+                        TitleAction(
+                            "Watched",
+                            if (showWatched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+                            if (showWatched) Palette.Amber else Palette.TextDim,
+                            state = if (showWatched) "All watched" else "Batch watch",
+                            does = "Mark season or whole show watched",
+                        ) { watchedDialog = true },
                     )
                 }
                 meta.trailerUrl?.let { trailer ->
@@ -951,6 +1002,28 @@ fun DetailScreen(
                             }
                             val curSeason = state.season
                             if (!fromDevice && curSeason != null && state.episodes.isNotEmpty()) {
+                                val seasonReleased = state.episodes.filter { it.id !in notOut }
+                                val seasonAllWatched = seasonReleased.isNotEmpty() && seasonReleased.all { it.watched }
+                                FilterChip(
+                                    selected = seasonAllWatched,
+                                    onClick = {
+                                        if (seasonAllWatched) {
+                                            vm.setWatched(state.episodes.filter { it.watched }, false, app::say)
+                                        } else {
+                                            val toMark = seasonReleased.filter { !it.watched }
+                                            if (toMark.isNotEmpty()) vm.setWatched(toMark, true, app::say)
+                                        }
+                                    },
+                                    label = {
+                                        Icon(
+                                            if (seasonAllWatched) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+                                            contentDescription = if (seasonAllWatched) "Mark season unwatched" else "Mark season watched",
+                                            tint = if (seasonAllWatched) Palette.Amber else Palette.TextDim,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    modifier = Modifier.padding(end = 6.dp),
+                                )
                                 val busy = "${meta.id}|S$curSeason" in seasonBusy
                                 FilterChip(
                                     selected = false,
@@ -995,15 +1068,23 @@ fun DetailScreen(
                     item(key = "collection", contentType = "collection") {
                         val allDownloads by app.downloads.collectAsStateWithLifecycle()
                         val queuedMetaIds = remember(allDownloads) { allDownloads.map { it.metaId }.toSet() }
+                        val watchedMetaIds = remember(libraryWatchedIds, offlineLib, state.movieWatched, meta.id) {
+                            buildSet {
+                                addAll(libraryWatchedIds)
+                                offlineLib?.movies?.forEach { if (it.watched) add(it.metaId) }
+                                if (state.movieWatched && !state.isCollection) add(meta.id)
+                            }
+                        }
                         MovieCollectionSection(
                             collection = activeCollection,
-                            currentMetaId = meta.id,
+                            currentMetaId = if (state.isCollection) "" else meta.id,
                             offlineFiles = offlineFiles,
                             localLibrary = localLibrary,
                             queuedMetaIds = queuedMetaIds,
+                            watchedMetaIds = watchedMetaIds,
                             busy = activeCollection.name in collectionBusy,
                             onOpenMovie = onOtherTitle,
-                            onDownloadCollection = { app.downloadCollection(activeCollection.name, activeCollection.movies) },
+                            onDownloadCollection = { selected -> app.downloadCollection(activeCollection.name, selected) },
                         )
                     }
                 }
@@ -1023,10 +1104,81 @@ fun DetailScreen(
         }
     }
 
+    val dMeta = state.meta
+    if (watchedDialog && dMeta != null && state.isSeries && !state.fromDevice) {
+        val dNow = remember(dMeta.id) { Clock.System.now() }
+        val seasonLabel = state.season?.let { if (it == 0) "Specials" else "Season $it" }
+        val seasonReleased = state.episodes.filter { !it.notOutYet(dMeta.videos, dNow) }
+        val seasonOpen = seasonReleased.filter { !it.watched }
+        val seasonDone = state.episodes.filter { it.watched }
+        val allReleased = dMeta.videos.filter { !it.notOutYet(dMeta.videos, dNow) }
+        val showOpen = allReleased.filter { !it.watched }
+        val showDone = dMeta.videos.filter { it.watched }
+        AlertDialog(
+            onDismissRequest = { watchedDialog = false },
+            containerColor = Palette.DialogSurface,
+            title = { Text("Watched status") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (seasonLabel != null && seasonOpen.isNotEmpty()) {
+                        BatchWatchedOption("Mark $seasonLabel as watched", "${seasonOpen.size} episodes") {
+                            watchedDialog = false
+                            vm.setWatched(seasonOpen, true, app::say)
+                        }
+                    }
+                    if (seasonLabel != null && seasonDone.isNotEmpty()) {
+                        BatchWatchedOption("Mark $seasonLabel as unwatched", "${seasonDone.size} episodes") {
+                            watchedDialog = false
+                            vm.setWatched(seasonDone, false, app::say)
+                        }
+                    }
+                    if (showOpen.isNotEmpty()) {
+                        BatchWatchedOption("Mark whole show as watched", "${showOpen.size} released episodes") {
+                            watchedDialog = false
+                            vm.setWatched(showOpen, true, app::say)
+                        }
+                    }
+                    if (showDone.isNotEmpty()) {
+                        BatchWatchedOption("Mark whole show as unwatched", "${showDone.size} episodes") {
+                            watchedDialog = false
+                            vm.setWatched(showDone, false, app::say)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { watchedDialog = false }) { Text("Close", color = shade(Palette.TextDim)) }
+            },
+        )
+    }
+
     StreamsSheet(app, streams, onOpenDownloads = {
         streams.close()
         onOpenDownloads()
     })
+}
+
+/** Detects collection pages so addons returning movie lists under S01 never render as TV seasons. */
+internal fun isCollectionMeta(meta: MetaDetail): Boolean =
+    meta.kind.contains("collection", ignoreCase = true) ||
+        meta.id.contains("collection", ignoreCase = true) ||
+        meta.id.startsWith("tmdb.col", ignoreCase = true) ||
+        meta.id.startsWith("col:", ignoreCase = true) ||
+        (!meta.kind.equals("series", ignoreCase = true) && meta.videos.size >= 2 && meta.videos.all { !it.id.contains(':') })
+
+@Composable
+private fun BatchWatchedOption(label: String, detail: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Palette.Text)
+        Text(detail, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+    }
 }
 
 /** What its title card says. A live channel: what is on now. */

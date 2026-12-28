@@ -783,6 +783,7 @@ impl Downloads {
             stream_key: stream_key(&e.stream),
             file_name,
             source_info,
+            collection: e.meta.collection.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()),
         }
     }
 

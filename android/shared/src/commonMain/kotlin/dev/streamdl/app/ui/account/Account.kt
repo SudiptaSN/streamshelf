@@ -22,6 +22,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -55,6 +57,7 @@ import dev.streamdl.app.bridge.User
 import dev.streamdl.app.core.CoreProvider
 import dev.streamdl.app.core.StreamCore
 import dev.streamdl.app.core.userMessage
+import dev.streamdl.app.platform.IncognitoState
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.ModalBottomSheet
@@ -68,6 +71,7 @@ import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.common.sheetHandle
 import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.icons.Person
+import dev.streamdl.app.ui.icons.VisibilityOff
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
@@ -213,11 +217,31 @@ private const val NO_BROWSER = "No browser found."
 fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
     val user by app.user.collectAsStateWithLifecycle()
     val known by app.userKnown.collectAsStateWithLifecycle()
+    val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     val current = user
     when {
         // The first moment of the app: neither is said before it is known.
         !known -> Spacer(Modifier.size(48.dp))
+        incognito -> {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Incognito mode active") { open = true }
+                    .semantics { contentDescription = "Incognito mode active" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(Palette.SlateHigh).border(1.2.dp, Palette.Amber, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(20.dp))
+                }
+            }
+            if (open) {
+                if (current != null) AccountSheet(app, current, onDismiss = { open = false })
+                else IncognitoGuestSheet(onSignIn = { open = false; onSignIn() }, onDismiss = { open = false })
+            }
+        }
         current != null -> {
             Box(
                 Modifier.size(48.dp).clip(CircleShape)
@@ -281,8 +305,72 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
                 Spacer(Modifier.width(14.dp))
                 Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
+            IncognitoToggleCard()
             AccountActions(app, user, onSignedOut = onDismiss)
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun IncognitoGuestSheet(onSignIn: () -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetGesturesEnabled = !onTv,
+        dragHandle = sheetHandle(),
+        containerColor = Palette.Night,
+    ) {
+        SheetTop()
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            IncognitoToggleCard()
+            OutlinedButton(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
+                Text("Sign in")
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncognitoToggleCard() {
+    val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (incognito) Palette.SlateHigh else Palette.Slate)
+            .border(0.75.dp, if (incognito) Palette.Amber.copy(alpha = 0.7f) else Palette.Outline, MaterialTheme.shapes.medium)
+            .clickable { IncognitoState.toggle() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            Icons.Rounded.VisibilityOff,
+            contentDescription = null,
+            tint = if (incognito) Palette.Amber else Palette.TextDim,
+            modifier = Modifier.size(22.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                if (incognito) "Anonymous browsing (On)" else "Anonymous browsing",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Palette.Text,
+            )
+            Text(
+                "All addons stay active · pauses history, progress, watched marks & searches",
+                style = MaterialTheme.typography.labelSmall,
+                color = Palette.TextDim,
+            )
+        }
+        Switch(
+            checked = incognito,
+            onCheckedChange = { IncognitoState.setEnabled(it) },
+            colors = SwitchDefaults.colors(checkedThumbColor = Palette.Ink, checkedTrackColor = Palette.Amber),
+        )
     }
 }
 

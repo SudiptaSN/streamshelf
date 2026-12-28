@@ -251,6 +251,7 @@ impl Offline {
                     duration_ms: row.duration_ms,
                     watched: row.watched,
                     completed_at: row.completed_at,
+                    collection: m.collection.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()),
                 });
             }
         }

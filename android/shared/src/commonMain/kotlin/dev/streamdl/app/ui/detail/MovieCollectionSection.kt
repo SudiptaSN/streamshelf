@@ -11,15 +11,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.streamdl.app.local.LocalLibraryState
+import dev.streamdl.app.local.MovieCollections
 import dev.streamdl.app.platform.CollectionMovie
 import dev.streamdl.app.platform.MovieCollectionInfo
 import dev.streamdl.app.ui.OfflineFile
@@ -42,6 +51,8 @@ import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.posterThumbUrl
 import dev.streamdl.app.ui.common.shade
+import dev.streamdl.app.ui.icons.CheckCircle
+import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.offlineKey
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.time.Clock
@@ -53,8 +64,9 @@ internal fun CollectionMovie.isReleased(nowYear: Int): Boolean {
 }
 
 /**
- * Movie collection shelf shown on movie detail pages with a one-tap **Download collection** button
- * (mirrors whole-season downloads, saving every movie into `Movies/<Collection Name>/<Movie (Year)>.<ext>`).
+ * Movie collection shelf shown on movie and collection pages with synced watched tags and a
+ * per-movie checkbox **Download collection** dialog saving into
+ * `Movies/<Collection Name>/<source filename>`.
  */
 @Composable
 fun MovieCollectionSection(
@@ -63,9 +75,10 @@ fun MovieCollectionSection(
     offlineFiles: Map<String, OfflineFile>,
     localLibrary: LocalLibraryState,
     queuedMetaIds: Set<String>,
+    watchedMetaIds: Set<String> = emptySet(),
     busy: Boolean,
     onOpenMovie: (kind: String, metaId: String) -> Unit,
-    onDownloadCollection: () -> Unit,
+    onDownloadCollection: (List<CollectionMovie>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (collection.movies.isEmpty()) return
@@ -82,6 +95,9 @@ fun MovieCollectionSection(
                 localLibrary.findMatch(metaId = m.id, title = m.name, isSeries = false, year = m.year) != null
         }
     }
+    val watchedCount = remember(collection.movies, watchedMetaIds) {
+        collection.movies.count { it.id in watchedMetaIds }
+    }
     val queuedCount = remember(collection.movies, queuedMetaIds) {
         collection.movies.count { it.id in queuedMetaIds }
     }
@@ -96,6 +112,7 @@ fun MovieCollectionSection(
     val unreleasedCount = remember(collection.movies, nowYear) {
         collection.movies.count { !it.isReleased(nowYear) }
     }
+    val safeFolderName = remember(collection.name) { MovieCollections.sanitizeSegment(collection.name) }
 
     Column(
         modifier = modifier.fillMaxWidth().padding(vertical = 14.dp),
@@ -117,6 +134,7 @@ fun MovieCollectionSection(
                 Text(
                     buildString {
                         append("${collection.movies.size} ${if (collection.movies.size == 1) "movie" else "movies"}")
+                        if (watchedCount > 0) append(" · $watchedCount watched")
                         if (downloadedCount > 0) append(" · $downloadedCount local")
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -148,6 +166,7 @@ fun MovieCollectionSection(
                 val isLocal = offlineKey(movie.id, movie.id) in offlineFiles ||
                     localLibrary.findMatch(metaId = movie.id, title = movie.name, isSeries = false, year = movie.year) != null
                 val isQueued = movie.id in queuedMetaIds
+                val isWatched = movie.id in watchedMetaIds
                 val isUnreleased = !movie.isReleased(nowYear)
                 Column(
                     modifier = Modifier.width(106.dp).clickable(enabled = !isCurrent) { onOpenMovie(movie.kind, movie.id) },
@@ -173,6 +192,23 @@ fun MovieCollectionSection(
                                 showTitle = false,
                                 fallbackSource = movie.poster,
                             )
+                        }
+                        if (isWatched) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(5.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Palette.BadgeBg)
+                                    .padding(3.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = "Watched",
+                                    tint = Palette.Mint,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                         val badge = when {
                             isLocal -> "LOCAL"
@@ -205,12 +241,19 @@ fun MovieCollectionSection(
                         )
                         movie.year?.let { yr ->
                             Text(
-                                "$yr",
+                                if (isWatched) "$yr · Watched" else "$yr",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Palette.TextDim,
+                                color = if (isWatched) Palette.Mint else Palette.TextDim,
                                 maxLines = 1,
                             )
-                        }
+                        } ?: if (isWatched) {
+                            Text(
+                                "Watched",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Palette.Mint,
+                                maxLines = 1,
+                            )
+                        } else Unit
                     }
                 }
             }
@@ -218,22 +261,101 @@ fun MovieCollectionSection(
     }
 
     if (showConfirm) {
+        val selectedIds = remember(collection.name, pendingMovies) {
+            mutableStateListOf<String>().apply { addAll(pendingMovies.map { it.id }) }
+        }
+        val chosenMovies = pendingMovies.filter { it.id in selectedIds }
+        val hasWatchedPending = pendingMovies.any { it.id in watchedMetaIds }
         AlertDialog(
             onDismissRequest = { showConfirm = false },
             containerColor = Palette.DialogSurface,
             title = { Text("Download collection?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Queues ${pendingMovies.size} ${if (pendingMovies.size == 1) "movie" else "movies"} using your Smart Download settings and saves them to:",
+                        "Pick the movies to queue. Saves directly to:",
                         style = MaterialTheme.typography.bodySmall,
                         color = Palette.TextDim,
                     )
                     Text(
-                        "Movies/${collection.name}/",
+                        "Movies/$safeFolderName/",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = Palette.Amber,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = selectedIds.size == pendingMovies.size,
+                            onClick = {
+                                selectedIds.clear()
+                                selectedIds.addAll(pendingMovies.map { it.id })
+                            },
+                            label = { Text("All", maxLines = 1) },
+                        )
+                        if (hasWatchedPending) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    selectedIds.clear()
+                                    selectedIds.addAll(pendingMovies.filter { it.id !in watchedMetaIds }.map { it.id })
+                                },
+                                label = { Text("Unwatched", maxLines = 1) },
+                            )
+                        }
+                        FilterChip(
+                            selected = selectedIds.isEmpty(),
+                            onClick = { selectedIds.clear() },
+                            label = { Text("None", maxLines = 1) },
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        pendingMovies.forEach { m ->
+                            val checked = m.id in selectedIds
+                            val watched = m.id in watchedMetaIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        if (checked) selectedIds.remove(m.id) else selectedIds.add(m.id)
+                                    }
+                                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { on ->
+                                        if (on && m.id !in selectedIds) selectedIds.add(m.id)
+                                        else if (!on) selectedIds.remove(m.id)
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = Palette.Amber),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        m.name,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = Palette.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sub = listOfNotNull(m.year?.toString(), if (watched) "Watched" else null).joinToString(" · ")
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (watched) Palette.Mint else Palette.TextDim,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     val skippedNotes = buildList {
                         if (downloadedCount > 0) add("$downloadedCount already downloaded")
                         if (queuedCount > 0) add("$queuedCount already queued")
@@ -241,7 +363,7 @@ fun MovieCollectionSection(
                     }
                     if (skippedNotes.isNotEmpty()) {
                         Text(
-                            "Skipping: ${skippedNotes.joinToString(", ")}.",
+                            "Already skipped: ${skippedNotes.joinToString(", ")}.",
                             style = MaterialTheme.typography.labelSmall,
                             color = Palette.TextFaint,
                         )
@@ -254,11 +376,14 @@ fun MovieCollectionSection(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    showConfirm = false
-                    onDownloadCollection()
-                }) {
-                    Text("Download ${pendingMovies.size}")
+                Button(
+                    enabled = chosenMovies.isNotEmpty(),
+                    onClick = {
+                        showConfirm = false
+                        onDownloadCollection(chosenMovies)
+                    },
+                ) {
+                    Text("Download ${chosenMovies.size}")
                 }
             },
         )

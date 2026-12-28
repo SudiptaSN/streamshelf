@@ -160,6 +160,9 @@ interface AppPlatform {
     /** Launches the SAF folder picker and returns a persisted tree URI string, or null if cancelled. */
     suspend fun pickLocalFolder(): String? = null
 
+    /** Opens Android's file picker for a `.torrent` file and returns `(displayName, bytes)`, or null if cancelled. */
+    suspend fun pickTorrentFile(): Pair<String, ByteArray>? = null
+
     /** Recursively scans a local path or SAF `content://` tree URI read-only for video files. */
     suspend fun scanLocalFolder(root: String): List<ScannedVideo> = emptyList()
 

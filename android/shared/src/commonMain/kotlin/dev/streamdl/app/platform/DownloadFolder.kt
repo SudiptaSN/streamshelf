@@ -8,7 +8,7 @@ interface DownloadFolder {
     enum class Usual { PUBLIC, APP_ONLY }
 
     data class Now(
-        /** "Download/StreamDL", "SD card/Films". */
+        /** "Download/VeloDL", "SD card/Films". */
         val name: String,
         /** Null: one the user picked. */
         val usual: Usual?,

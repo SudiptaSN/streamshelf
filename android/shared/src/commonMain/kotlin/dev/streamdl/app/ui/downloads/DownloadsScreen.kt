@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +68,7 @@ import dev.streamdl.app.ui.common.EpisodeArtwork
 import dev.streamdl.app.ui.common.IconButton
 import dev.streamdl.app.ui.common.LoadingBox
 import dev.streamdl.app.ui.common.MessageBox
+import dev.streamdl.app.ui.common.OutlinedButton
 import dev.streamdl.app.ui.common.PageSide
 import dev.streamdl.app.ui.common.RoundProgress
 import dev.streamdl.app.ui.common.RowAction
@@ -101,6 +104,7 @@ import dev.streamdl.app.ui.theme.royalCard
 import dev.streamdl.app.ui.tv.episodeWords
 import kotlin.coroutines.resume
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** What a confirmation dialog is about to delete. */
 private class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
@@ -137,13 +141,17 @@ fun DownloadsScreen(
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     var showMagnetDialog by remember { mutableStateOf(false) }
     var magnetInput by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
     val queueEntries = remember(downloads) { groupActiveDownloads(downloads) }
 
     val library = offline
     val shows = library?.shows.orEmpty()
     val movies = library?.movies.orEmpty()
+    val unifiedShows = remember(shows, localLib.shows) { unifyShows(shows, localLib.shows) }
+    val unifiedMovies = remember(movies, localLib.movies) { unifyMovies(movies, localLib.movies) }
     val hasOffline = shows.isNotEmpty() || movies.isNotEmpty()
+    val hasAnyMedia = unifiedShows.isNotEmpty() || unifiedMovies.isNotEmpty()
     LaunchedEffect(hasOffline) { if (!hasOffline) editing = false }
     LifecycleStartEffect(app) {
         app.refreshLibrary()
@@ -175,7 +183,7 @@ fun DownloadsScreen(
     }
     else Column(Modifier.fillMaxSize()) {
         ScreenHeader("Downloads") {
-            IconButton(onClick = { showMagnetDialog = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add magnet", tint = shade(Palette.Amber)) }
+            IconButton(onClick = { showMagnetDialog = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add magnet or .torrent", tint = shade(Palette.Amber)) }
             if (localLib.prefs.folders.isNotEmpty()) {
                 IconButton(onClick = { app.scanLocalLibrary() }) { Icon(Icons.Rounded.Refresh, contentDescription = "Rescan local library", tint = shade(Palette.TextDim)) }
             }
@@ -221,11 +229,11 @@ fun DownloadsScreen(
                             )
                         }
                         is QueueEntry.Group -> {
-                            val expanded = expandedGroups[entry.metaId] == true
+                            val expanded = expandedGroups[entry.key] == true
                             ShowDownloadGroupCard(
                                 group = entry,
                                 expanded = expanded,
-                                onToggleExpand = { expandedGroups[entry.metaId] = !expanded },
+                                onToggleExpand = { expandedGroups[entry.key] = !expanded },
                                 onOpenShow = { onOpenTitle(entry.kind, entry.metaId) },
                                 onPauseAll = {
                                     entry.items.filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
@@ -257,102 +265,192 @@ fun DownloadsScreen(
                     }
                 }
             }
-            if (hasOffline) {
-                item(key = "downloaded", contentType = "label") { SectionLabel("Downloaded") }
-                items(shows, key = { "show:${it.metaId}" }, contentType = { "title" }) { show ->
-                    TitleRow(
-                        poster = show.posterPath,
-                        name = show.name,
-                        line = "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}  ·  ${formatBytes(show.sizeBytes)}",
-                        editing = editing,
-                        progress = null,
-                        onClick = { onOpenShow(show.metaId) },
-                        onDelete = { deleteShow(show) },
-                        chevron = true,
-                    )
-                }
-                items(movies, key = { "movie:${it.downloadId}" }, contentType = { "title" }) { movie ->
-                    val delete = { deleteMovie(movie) }
-                    TitleRow(
-                        poster = movie.posterPath,
-                        name = movie.name,
-                        line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), if (movie.watched) "Watched" else null).joinToString("  ·  "),
-                        editing = editing,
-                        progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
-                        onClick = { PlayerLauncher.play(movie.playRequest()) },
-                        menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
-                        onDelete = delete,
-                        chevron = false,
-                    )
-                }
-            }
-            if (localLib.totalFiles > 0) {
-                item(key = "local_hdr", contentType = "label") {
-                    SectionLabel("Local Library (${localLib.totalFiles})") {
-                        TextButton(onClick = { app.scanLocalLibrary() }) { Text(if (localLib.scanning) "Scanning…" else "Rescan") }
+            if (hasAnyMedia) {
+                item(key = "downloaded", contentType = "label") {
+                    SectionLabel("Downloaded") {
+                        if (localLib.prefs.folders.isNotEmpty()) {
+                            TextButton(onClick = { app.scanLocalLibrary() }) { Text(if (localLib.scanning) "Scanning…" else "Rescan") }
+                        }
                     }
                 }
-                items(localLib.shows, key = { "locshow:${it.key}" }, contentType = { "title" }) { show ->
+                items(unifiedShows, key = { it.key }, contentType = { "title" }) { entry ->
+                    val offlineShow = entry.offlineShow
+                    val localShow = entry.localShow
+                    val line = buildString {
+                        append("${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}")
+                        append("  ·  ${formatBytes(entry.sizeBytes)}")
+                        if (offlineShow == null && localShow != null) append("  ·  Local")
+                        else if (entry.uniqueLocalCount > 0) append("  ·  +${entry.uniqueLocalCount} local")
+                    }
                     TitleRow(
-                        poster = show.poster,
-                        name = show.name,
-                        line = "${show.episodes.size} ${if (show.episodes.size == 1) "file" else "files"}  ·  ${formatBytes(show.totalBytes)}",
-                        editing = false,
+                        poster = entry.poster,
+                        name = entry.name,
+                        line = line,
+                        editing = editing && offlineShow != null,
                         progress = null,
                         onClick = {
-                            if (show.metaId != null) onOpenTitle("series", show.metaId)
-                            else {
-                                val first = show.episodes.first()
-                                PlayerLauncher.play(
-                                    PlayRequest(
-                                        url = first.uri,
-                                        title = show.name,
-                                        subtitle = first.fileName,
-                                        kind = "series",
-                                        metaId = show.metaId ?: show.key,
-                                        videoId = first.videoId,
-                                        poster = show.poster,
-                                        season = first.parsed.season,
-                                        episode = first.parsed.episode,
-                                    ),
-                                )
+                            when {
+                                offlineShow != null -> onOpenShow(offlineShow.metaId)
+                                localShow?.metaId != null -> onOpenTitle("series", localShow.metaId)
+                                localShow != null -> {
+                                    val first = localShow.episodes.first()
+                                    PlayerLauncher.play(
+                                        PlayRequest(
+                                            url = first.uri,
+                                            title = localShow.name,
+                                            subtitle = first.fileName,
+                                            kind = "series",
+                                            metaId = localShow.metaId ?: localShow.key,
+                                            videoId = first.videoId,
+                                            poster = localShow.poster,
+                                            season = first.parsed.season,
+                                            episode = first.parsed.episode,
+                                        ),
+                                    )
+                                }
                             }
                         },
-                        onDelete = {},
-                        chevron = show.metaId != null,
+                        onDelete = { offlineShow?.let(deleteShow) },
+                        chevron = offlineShow != null || localShow?.metaId != null,
                     )
                 }
-                items(localLib.movies, key = { "locmov:${it.uri}" }, contentType = { "title" }) { movie ->
-                    TitleRow(
-                        poster = movie.poster,
-                        name = movie.displayTitle,
-                        line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), "Local").joinToString("  ·  "),
-                        editing = false,
-                        progress = null,
-                        onClick = {
-                            PlayerLauncher.play(
-                                PlayRequest(
-                                    url = movie.uri,
-                                    title = movie.displayTitle,
-                                    subtitle = movie.year?.toString(),
-                                    kind = "movie",
-                                    metaId = movie.metaId ?: movie.uri,
-                                    videoId = movie.videoId,
-                                    poster = movie.poster,
-                                ),
+                items(unifiedMovies, key = { it.key }, contentType = { if (it is UnifiedMovieEntry.CollectionGroup) "collectionGroup" else "title" }) { entry ->
+                    when (entry) {
+                        is UnifiedMovieEntry.CollectionGroup -> {
+                            val expanded = expandedGroups[entry.key] == true
+                            val chevronAngle by animateFloatAsState(if (expanded) 90f else 0f, label = "colChevron")
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = PageSide, vertical = 6.dp)
+                                    .royalCard(RoundedCornerShape(20.dp)),
+                            ) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { expandedGroups[entry.key] = !expanded }
+                                        .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Artwork(
+                                        posterThumbUrl(entry.poster),
+                                        entry.name,
+                                        Modifier.width(50.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
+                                        showTitle = false,
+                                        fallbackSource = entry.poster,
+                                    )
+                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(entry.name, style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val info = buildList {
+                                            add("${entry.count} ${if (entry.count == 1) "movie" else "movies"}")
+                                            add(formatBytes(entry.sizeBytes))
+                                            if (entry.watchedCount > 0) add("${entry.watchedCount} watched")
+                                        }.joinToString("  ·  ")
+                                        Text(info, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = if (expanded) "Collapse" else "Expand",
+                                        tint = Palette.TextDim,
+                                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevronAngle },
+                                    )
+                                }
+                                AnimatedVisibility(visible = expanded) {
+                                    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                                        entry.movies.forEach { movie ->
+                                            val delete = { deleteMovie(movie) }
+                                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(0.6.dp).background(Palette.Line))
+                                            TitleRow(
+                                                poster = movie.posterPath,
+                                                name = movie.name,
+                                                line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), if (movie.watched) "Watched" else null).joinToString("  ·  "),
+                                                editing = editing,
+                                                progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
+                                                onClick = { PlayerLauncher.play(movie.playRequest()) },
+                                                menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
+                                                onDelete = delete,
+                                                chevron = false,
+                                            )
+                                        }
+                                        entry.localMovies.forEach { movie ->
+                                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(0.6.dp).background(Palette.Line))
+                                            TitleRow(
+                                                poster = movie.poster,
+                                                name = movie.displayTitle,
+                                                line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), "Local").joinToString("  ·  "),
+                                                editing = false,
+                                                progress = null,
+                                                onClick = {
+                                                    PlayerLauncher.play(
+                                                        PlayRequest(
+                                                            url = movie.uri,
+                                                            title = movie.displayTitle,
+                                                            subtitle = movie.year?.toString(),
+                                                            kind = "movie",
+                                                            metaId = movie.metaId ?: movie.uri,
+                                                            videoId = movie.videoId,
+                                                            poster = movie.poster,
+                                                        ),
+                                                    )
+                                                },
+                                                menu = rememberRowMenu(
+                                                    listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }),
+                                                ),
+                                                onDelete = {},
+                                                chevron = false,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        is UnifiedMovieEntry.Single -> {
+                            val movie = entry.movie
+                            val delete = { deleteMovie(movie) }
+                            TitleRow(
+                                poster = movie.posterPath,
+                                name = movie.name,
+                                line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), if (movie.watched) "Watched" else null).joinToString("  ·  "),
+                                editing = editing,
+                                progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
+                                onClick = { PlayerLauncher.play(movie.playRequest()) },
+                                menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
+                                onDelete = delete,
+                                chevron = false,
                             )
-                        },
-                        menu = rememberRowMenu(
-                            listOfNotNull(
-                                movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } },
-                            ),
-                        ),
-                        onDelete = {},
-                        chevron = false,
-                    )
+                        }
+                        is UnifiedMovieEntry.LocalSingle -> {
+                            val movie = entry.movie
+                            TitleRow(
+                                poster = movie.poster,
+                                name = movie.displayTitle,
+                                line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), "Local").joinToString("  ·  "),
+                                editing = false,
+                                progress = null,
+                                onClick = {
+                                    PlayerLauncher.play(
+                                        PlayRequest(
+                                            url = movie.uri,
+                                            title = movie.displayTitle,
+                                            subtitle = movie.year?.toString(),
+                                            kind = "movie",
+                                            metaId = movie.metaId ?: movie.uri,
+                                            videoId = movie.videoId,
+                                            poster = movie.poster,
+                                        ),
+                                    )
+                                },
+                                menu = rememberRowMenu(
+                                    listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }),
+                                ),
+                                onDelete = {},
+                                chevron = false,
+                            )
+                        }
+                    }
                 }
             }
-            if (!hasOffline && downloads.isEmpty() && localLib.totalFiles == 0) {
+            if (!hasAnyMedia && downloads.isEmpty()) {
                 item(key = "empty") {
                     MessageBox(
                         Icons.Rounded.Download, "No downloads yet",
@@ -367,16 +465,40 @@ fun DownloadsScreen(
         AlertDialog(
             onDismissRequest = { showMagnetDialog = false },
             containerColor = Palette.DialogSurface,
-            title = { Text("Add Magnet Link") },
+            title = { Text("Add Magnet or .torrent") },
             text = {
-                OutlinedTextField(
-                    value = magnetInput,
-                    onValueChange = { magnetInput = it },
-                    placeholder = { Text("magnet:?xt=urn:btih:...") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = magnetInput,
+                        onValueChange = { magnetInput = it },
+                        placeholder = { Text("magnet:?xt=urn:btih:...") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val picked = Platform.current.pickTorrentFile() ?: return@launch
+                                val (name, bytes) = picked
+                                val looksLikeTorrent = name.endsWith(".torrent", ignoreCase = true) ||
+                                    bytes.firstOrNull() == 'd'.code.toByte()
+                                if (looksLikeTorrent) {
+                                    magnetInput = ""
+                                    showMagnetDialog = false
+                                    AppLinks.openTorrentFile(name, bytes)
+                                } else {
+                                    app.say("Please choose a valid .torrent file")
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Choose .torrent file")
+                    }
+                }
             },
             dismissButton = { TextButton(onClick = { showMagnetDialog = false }) { Text("Cancel", color = shade(Palette.TextDim)) } },
             confirmButton = {
@@ -387,7 +509,7 @@ fun DownloadsScreen(
                         magnetInput = ""
                         showMagnetDialog = false
                     } else {
-                        app.say("Paste a valid magnet: link")
+                        app.say("Paste a valid magnet: link or choose a .torrent file")
                     }
                 }) { Text("Open") }
             },
@@ -463,25 +585,36 @@ internal sealed class QueueEntry(val key: String) {
 }
 
 /**
- * Groups multiple queued/active items sharing the same [DownloadItem.metaId] into a single
- * collapsible show card, keeping single movie/standalone downloads ungrouped.
+ * Groups multiple queued/active items sharing the same movie collection (or same [DownloadItem.metaId]
+ * for shows) into a single collapsible card, keeping standalone single downloads ungrouped.
  */
 internal fun groupActiveDownloads(downloads: List<DownloadItem>): List<QueueEntry> {
-    val counts = downloads.filter { it.metaId.isNotBlank() }.groupingBy { it.metaId }.eachCount()
-    val byMeta = downloads.filter { it.metaId.isNotBlank() }.groupBy { it.metaId }
+    fun groupIdOf(item: DownloadItem): String? {
+        val col = item.collection?.trim()?.takeIf { it.isNotEmpty() && item.kind != "series" }
+        return when {
+            col != null -> "col:$col"
+            item.metaId.isNotBlank() -> item.metaId
+            else -> null
+        }
+    }
+    val counts = downloads.mapNotNull(::groupIdOf).groupingBy { it }.eachCount()
+    val byGroup = downloads.mapNotNull { item -> groupIdOf(item)?.let { it to item } }.groupBy({ it.first }, { it.second })
     val emitted = mutableSetOf<String>()
     return buildList {
         for (item in downloads) {
-            val count = if (item.metaId.isBlank()) 1 else (counts[item.metaId] ?: 1)
-            if (count <= 1) {
+            val gid = groupIdOf(item)
+            val isExplicitCol = gid?.startsWith("col:") == true
+            val count = if (gid == null) 1 else (counts[gid] ?: 1)
+            if (count <= 1 && !isExplicitCol) {
                 add(QueueEntry.Single(item))
-            } else if (emitted.add(item.metaId)) {
-                val groupItems = byMeta[item.metaId].orEmpty()
+            } else if (gid != null && emitted.add(gid)) {
+                val groupItems = byGroup[gid].orEmpty()
+                val title = if (isExplicitCol) gid.removePrefix("col:") else groupItems.firstOrNull { it.title.isNotBlank() }?.title ?: item.metaId
                 add(
                     QueueEntry.Group(
-                        metaId = item.metaId,
-                        title = groupItems.firstOrNull { it.title.isNotBlank() }?.title ?: item.metaId,
-                        kind = item.kind,
+                        metaId = if (isExplicitCol) groupItems.first().metaId else gid,
+                        title = title,
+                        kind = if (isExplicitCol) "collection" else item.kind,
                         poster = groupItems.firstOrNull { !it.poster.isNullOrBlank() }?.poster,
                         items = groupItems,
                     ),
@@ -547,10 +680,10 @@ private fun ShowDownloadGroupCard(
         summary.anyRunning -> Palette.Amber
         else -> Palette.TextFaint
     }
-    val epLabel = if (group.kind == "series") {
-        "${group.items.size} episodes"
-    } else {
-        "${group.items.size} files"
+    val epLabel = when (group.kind) {
+        "series" -> "${group.items.size} episodes"
+        "collection" -> "${group.items.size} ${if (group.items.size == 1) "movie" else "movies"}"
+        else -> "${group.items.size} files"
     }
     val stateParts = buildList {
         add(epLabel)

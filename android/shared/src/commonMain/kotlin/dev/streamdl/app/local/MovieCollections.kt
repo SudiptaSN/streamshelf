@@ -16,6 +16,13 @@ object MovieCollections {
     private val TRAILING_NUMBER = Regex("""(?i)\s+(?:[2-9]|1[0-9]|ii|iii|iv|vi|vii|viii|ix)(?:\s*[:\-–].*)?$""")
     private val COLON_SUBTITLE = Regex("""\s*[:\-–]\s+.+$""")
     private val NON_ALNUM = Regex("""[^a-z0-9]+""")
+    private val NON_MOVIE_MARKERS = Regex(
+        """(?i)\b(?:anniversary|making\s+of|behind\s+the\s+scenes|history\s+of|return\s+to|tribute|documentary|parody|in\s+concert|live\s+at|soundtrack|featurette|bloopers?|deleted\s+scenes|retrospective|reunion|special|creating\s+the\s+world|a\s+journey\s+into|the\s+story\s+of)\b""",
+    )
+    private val STRICT_SEQUEL_SUFFIX = Regex(
+        """(?i)^(?:[2-9]|1[0-9]|20|ii|iii|iv|v|vi|vii|viii|ix|x)\b|^(?:part|pt|chapter|ch|vol|volume|book)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|i{1,3}|iv|v|vi{0,3}|ix|x)\b|^and\s+the\s+""",
+    )
+    private val BASE_DELIMITER_AFTER = Regex("""^\s*(?:[:\-–]|(?:\b(?:[2-9]|1[0-9]|20|ii|iii|iv|v|vi|vii|viii|ix|x|part|pt\.?|chapter|ch\.?|vol\.?|volume|book)\b))""", RegexOption.IGNORE_CASE)
 
     // Canonical unambiguous multi-movie franchises (matched on word boundaries at the start of a title).
     private val KNOWN_FRANCHISES: List<Pair<String, String>> = listOf(
@@ -252,14 +259,59 @@ object MovieCollections {
     fun searchQueryFor(collectionName: String): String =
         collectionName.removeSuffix(" Collection").removeSuffix(" Saga").trim()
 
-    /** True if [candidateTitle] plausibly belongs to [collectionName] (for Cinemeta fallback lists). */
+    /**
+     * Strict check for whether [candidateTitle] belongs to [collectionName] (for Cinemeta fallback
+     * lists). Rejects documentaries/specials/anniversaries and bare prefix collisions such as
+     * `"Dune Drifter"`, `"Frozen River"`, or `"Avatar: The Last Airbender"`.
+     */
     fun belongsTo(candidateTitle: String, collectionName: String): Boolean {
-        val candSingle = detectSingle(candidateTitle)
-        if (candSingle != null && candSingle.equals(collectionName, ignoreCase = true)) return true
-        val base = normalizeForMatch(searchQueryFor(collectionName))
+        val rawCand = candidateTitle.trim()
+        val rawBase = searchQueryFor(collectionName).trim()
+        val base = normalizeForMatch(rawBase)
         if (base.length < 3) return false
-        val cand = normalizeForMatch(candidateTitle)
-        return cand == base || cand.startsWith("$base ")
+        val cand = normalizeForMatch(rawCand)
+        if (cand == base) return true
+
+        // Reject documentaries, anniversary specials, making-ofs, parodies, etc. unless the collection itself uses them.
+        if (NON_MOVIE_MARKERS.containsMatchIn(rawCand) && !NON_MOVIE_MARKERS.containsMatchIn(rawBase)) {
+            return false
+        }
+
+        // Known franchise cross-titles (e.g. "Glass Onion" -> "Knives Out Collection", "Minions" -> "Despicable Me Collection").
+        val baseSingle = detectSingle(rawBase)
+        val candSingle = detectSingle(rawCand)
+        val sameKnown = candSingle != null && candSingle.equals(collectionName, ignoreCase = true)
+
+        if (cand.startsWith("$base ")) {
+            val restNorm = cand.removePrefix("$base ").trim()
+            if (STRICT_SEQUEL_SUFFIX.containsMatchIn(restNorm)) return true
+            // Allow colon/dash subtitle sequels (e.g. "Dune: Part Two", "John Wick: Chapter 4",
+            // "Avatar: The Way of Water") while rejecting unrelated titles like "Dune Drifter".
+            val rawLower = rawCand.lowercase()
+            val afterBase = if (rawLower.startsWith(rawBase.lowercase())) {
+                rawCand.substring(rawBase.length)
+            } else {
+                // Handle punctuation normalization differences cleanly (e.g. "Spider-Man" vs "Spider Man").
+                val normPrefix = Regex(
+                    "^" + base.split(' ').joinToString("""[^a-z0-9]+""") { Regex.escape(it) },
+                    RegexOption.IGNORE_CASE,
+                )
+                normPrefix.find(rawCand)?.let { rawCand.substring(it.range.last + 1) }.orEmpty()
+            }
+            if (BASE_DELIMITER_AFTER.containsMatchIn(afterBase)) {
+                // Guard against unrelated TV-series adaptations sharing a famous movie name.
+                if (base == "avatar" && restNorm.contains("last airbender")) return false
+                if (base == "harry potter" && restNorm.contains("hogwarts")) return false
+                return true
+            }
+            // Reject loose prefix collisions like "Dune Drifter" / "Frozen River" / "Top Gunner".
+            return false
+        }
+
+        // Allow alternate exact entries in the curated franchise list (e.g. "Minions" -> "Despicable Me Collection")
+        // only when they don't trip non-movie markers and aren't unrelated prefix matches.
+        if (sameKnown && baseSingle == null) return true
+        return false
     }
 
     /** Normalizes a movie or collection title for matching. */

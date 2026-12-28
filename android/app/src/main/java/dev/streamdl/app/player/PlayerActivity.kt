@@ -137,6 +137,7 @@ internal object ProgressReports {
     private val sending = AtomicBoolean(false)
 
     fun send(app: Context, report: ProgressReport) {
+        if (dev.streamdl.app.platform.IncognitoState.isEnabled()) return
         if (sending.compareAndSet(false, true)) {
             AppStartup.appScope.launch {
                 for (next in queue) {
@@ -564,6 +565,7 @@ class PlayerActivity : ComponentActivity() {
         val player = buildPlayer(
             this, headers, initialSubLang, subtitleLinks, failedDecoders, stream, keepMs,
             preferSoftware = prefs.preferSoftwareDecoder,
+            localFile = localFile,
             subtitleDelayMs = { ui.subtitleDelayMs },
         )
         this.player = player
@@ -1015,9 +1017,13 @@ class PlayerActivity : ComponentActivity() {
             // streams sheet and the title's page ask early).
             val fromAddons = AddonSubtitles.request(request.kind, request.videoId)
             val subtitlesJob = async { subtitlesAtStart(request, fromAddons) }
-            val resumeMs = if (startMs >= 0) startMs else runCatching {
-                withContext(Dispatchers.IO) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
-            }.getOrDefault(0L)
+            val resumeMs = when {
+                startMs >= 0 -> startMs
+                dev.streamdl.app.platform.IncognitoState.isEnabled() -> 0L
+                else -> runCatching {
+                    withContext(Dispatchers.IO) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
+                }.getOrDefault(0L)
+            }
             startProgress.resumes = resumeMs > 0
             val player = player ?: return@launch
             if (failed) return@launch
@@ -1033,15 +1039,20 @@ class PlayerActivity : ComponentActivity() {
             player.playWhenReady = foreground && !staysPaused
             staysPaused = false
             if (foreground) openVideo(player) else pendingPrepare = true
-            if (fromAddons != null) awaitLateSubtitles(request, fromAddons)
-            if (!ui.live && request.season != null && request.episode != null) {
+            // Fetch Skip Intro / credits in parallel BEFORE awaiting late subtitles so slow
+            // subtitle addons never delay intro markers past the opening sequence.
+            val epNums = resolveEpisodeNumbers(request.videoId, request.season, request.episode)
+            if (!ui.live && epNums != null) {
+                val (segSeason, segEpisode) = epNums
                 lifecycleScope.launch {
-                    val seg = fetchEpisodeSegments(request.metaId, request.season, request.episode) ?: return@launch
+                    val seg = fetchEpisodeSegments(request.metaId, segSeason, segEpisode) ?: return@launch
+                    Log.i(TAG, "player: segments loaded (intro=${seg.intro != null}, outro=${seg.outroStartMs != null})")
                     if (this@PlayerActivity.request !== request) return@launch
                     skipIntro.setExternalIntro(seg.intro)
                     nextUp.onCreditsAt(seg.outroStartMs)
                 }
             }
+            if (fromAddons != null) awaitLateSubtitles(request, fromAddons)
         }
     }
 
@@ -2422,7 +2433,7 @@ class PlayerActivity : ComponentActivity() {
      * a channel on a TV is noted: there "Watch" starts it at once, in the format it was left in.
      */
     private fun rememberStream() {
-        if (remembered) return
+        if (remembered || dev.streamdl.app.platform.IncognitoState.isEnabled()) return
         val request = request ?: return
         if (ui.live && !(Platform.current.isTv && Kinds.isOnAir(request.kind))) return
         val stream = request.stream ?: return
@@ -2684,6 +2695,20 @@ class PlayerActivity : ComponentActivity() {
             initializationDurationMs: Long,
         ) {
             Log.i(TAG, "player: audio decoder $decoderName")
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: androidx.media3.common.Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+        ) {
+            Log.i(TAG, "player: video format ${format.sampleMimeType} ${format.width}x${format.height} @${format.frameRate}fps (local=$localFile)")
+        }
+
+        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+            if (droppedFrames >= 5) {
+                Log.w(TAG, "player: dropped $droppedFrames video frames in ${elapsedMs}ms (local=$localFile)")
+            }
         }
 
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {

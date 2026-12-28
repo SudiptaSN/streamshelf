@@ -82,4 +82,20 @@ class SkipIntroTest {
         assertTrue(skip.offered)
         assertEquals(65_000L, skip.skip())
     }
+
+    @Test
+    fun parsesIntroHaterSegmentsAndFallbackEpisodeNumbers() {
+        val body = """[{"start":88.5,"end":127,"label":"Intro","confidence":0.99},{"start":1320,"end":1326.5,"label":"Credits"}]"""
+        val seg = parseIntroHaterSegments(body)
+        assertNotNull(seg)
+        assertEquals(88_500L..127_000L, seg.intro)
+        assertEquals(1_320_000L, seg.outroStartMs)
+
+        assertNull(parseIntroHaterSegments("[]"))
+        assertNull(parseIntroHaterSegments("""[{"start":10,"end":11,"label":"Intro"}]"""))
+
+        assertEquals(6 to 1, resolveEpisodeNumbers("tt0108778:6:1", null, null))
+        assertEquals(2 to 5, resolveEpisodeNumbers("tt0108778:9:9", 2, 5))
+        assertNull(resolveEpisodeNumbers("tt0108778", null, null))
+    }
 }

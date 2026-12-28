@@ -337,6 +337,7 @@ class ListenService : MediaSessionService() {
                 return
             }
             report(PlaybackEvent.STARTED)
+            if (dev.streamdl.app.platform.IncognitoState.isEnabled()) return
             val stream = request.stream ?: return
             if (keeper.live) return
             AppStartup.appScope.launch(Dispatchers.IO) {

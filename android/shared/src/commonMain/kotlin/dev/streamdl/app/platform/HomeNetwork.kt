@@ -58,7 +58,7 @@ object HomeNetwork {
 
     /** [problem] of [url], with what the user can do when Android is the reason. */
     fun explained(problem: String, url: String): String =
-        if (closed(url)) "$problem\n\nAllow it in the phone's Settings > Apps > StreamDL > Permissions > Nearby devices." else problem
+        if (closed(url)) "$problem\n\nAllow it in the phone's Settings > Apps > VeloDL > Permissions > Nearby devices." else problem
 }
 
 private val DASHED_IP = Regex("""(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})""")

@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -69,6 +71,7 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.platform.HomeNetwork
+import dev.streamdl.app.platform.IncognitoState
 import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.ui.AppViewModel
 import dev.streamdl.app.ui.Routes
@@ -156,6 +159,7 @@ data class HomeState(
     val filling: Boolean = false,
     val rows: List<CatalogRow> = emptyList(),
     val featured: MetaPreview? = null,
+    val featuredItems: List<MetaPreview> = emptyList(),
     val error: String? = null,
     val continueWatching: List<LibraryItem> = emptyList(),
     /** A pull-to-refresh is running (account sync, then the catalogs). */
@@ -308,9 +312,13 @@ class HomeViewModel : ViewModel() {
             // The picture stays, also while the first rows come in (it would change under the finger);
             // after a pull to refresh it is chosen anew.
             val keep = if (final && it.refreshing && error == null) null else it.featured
+            val keepList = if (final && it.refreshing && error == null) emptyList() else it.featuredItems
             it.copy(
                 loading = rows.isEmpty() && !final && !it.refreshing, updating = !final, filling = filling && !final,
-                rows = rows, featured = featuredOf(rows, keep, pictured = onTv), error = error,
+                rows = rows,
+                featured = featuredOf(rows, keep, pictured = onTv),
+                featuredItems = featuredListOf(rows, keepList, maxItems = 8, pictured = onTv),
+                error = error,
             )
         }
     }
@@ -371,7 +379,42 @@ fun HomeScreen(
 
     val remote = rememberRemotePlace()
     Column(Modifier.fillMaxSize()) {
-        if (!onTv) HomeBar(app, onSearch, onSignIn)
+        val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
+        if (!onTv) {
+            HomeBar(app, onSearch, onSignIn)
+            if (incognito) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = PageSide)
+                        .padding(bottom = 6.dp)
+                        .clip(CircleShape)
+                        .background(Palette.SlateHigh)
+                        .border(0.75.dp, Palette.Outline, CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Incognito mode · browsing privately",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Palette.Text,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "Turn off",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Palette.Amber,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { IncognitoState.setEnabled(false) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
         // Offline, or the catalogs failed: when the connection is there they load by themselves
         // (no second error screen that says to check a connection that is back). Also when the
         // rows of the last time are shown meanwhile.
@@ -409,12 +452,12 @@ fun HomeScreen(
                 )
                 onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
                 else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-                    val featured = state.featured
-                    if (featured != null) {
+                    val carouselItems = state.featuredItems.ifEmpty { listOfNotNull(state.featured) }
+                    if (carouselItems.isNotEmpty()) {
                         item(key = "featured", contentType = "featured") {
-                            Featured(featured, Modifier.remotePlace(remote, "featured", first = true), onClick = {
-                                TitleCache.tapped(featured)
-                                onOpen(featured.kind, featured.id)
+                            FeaturedCarousel(carouselItems, remote = remote, onOpen = { item ->
+                                TitleCache.tapped(item)
+                                onOpen(item.kind, item.id)
                             })
                         }
                     }
@@ -502,6 +545,61 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
         }
         Spacer(Modifier.width(6.dp))
         AccountButton(app, onSignIn)
+    }
+}
+
+@Composable
+private fun FeaturedCarousel(
+    items: List<MetaPreview>,
+    remote: RemotePlace,
+    onOpen: (MetaPreview) -> Unit,
+) {
+    if (items.size <= 1) {
+        val single = items.firstOrNull() ?: return
+        Featured(single, Modifier.remotePlace(remote, "featured", first = true), onClick = { onOpen(single) })
+        return
+    }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { items.size })
+    LaunchedEffect(pagerState, items.size) {
+        while (true) {
+            delay(7_000L)
+            if (!pagerState.isScrollInProgress && items.size > 1) {
+                val next = (pagerState.currentPage + 1) % items.size
+                pagerState.animateScrollToPage(next)
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth()) {
+        HorizontalPager(
+            state = pagerState,
+            key = { idx -> "${items[idx].kind}:${items[idx].id}" },
+            modifier = Modifier.fillMaxWidth(),
+        ) { page ->
+            val item = items[page]
+            Featured(
+                item = item,
+                modifier = if (page == 0) Modifier.remotePlace(remote, "featured", first = true) else Modifier,
+                onClick = { onOpen(item) },
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = PageSide + 14.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.indices.forEach { idx ->
+                val active = idx == pagerState.currentPage
+                Box(
+                    Modifier
+                        .height(5.dp)
+                        .width(if (active) 16.dp else 5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Color(0xFF9CD4FF) else Color.White.copy(alpha = 0.42f)),
+                )
+            }
+        }
     }
 }
 

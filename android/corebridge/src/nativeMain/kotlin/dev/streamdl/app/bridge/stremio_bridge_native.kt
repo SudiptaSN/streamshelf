@@ -3144,6 +3144,7 @@ public object FfiConverterTypeDownloadItem: FfiConverterRustBuffer<DownloadItem>
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -3164,7 +3165,8 @@ public object FfiConverterTypeDownloadItem: FfiConverterRustBuffer<DownloadItem>
             FfiConverterOptionalString.allocationSize(value.`error`) +
             FfiConverterString.allocationSize(value.`streamKey`) +
             FfiConverterOptionalString.allocationSize(value.`fileName`) +
-            FfiConverterOptionalString.allocationSize(value.`sourceInfo`)
+            FfiConverterOptionalString.allocationSize(value.`sourceInfo`) +
+            FfiConverterOptionalString.allocationSize(value.`collection`)
     )
 
     override fun write(value: DownloadItem, buf: ByteBuffer) {
@@ -3185,6 +3187,7 @@ public object FfiConverterTypeDownloadItem: FfiConverterRustBuffer<DownloadItem>
             FfiConverterString.write(value.`streamKey`, buf)
             FfiConverterOptionalString.write(value.`fileName`, buf)
             FfiConverterOptionalString.write(value.`sourceInfo`, buf)
+            FfiConverterOptionalString.write(value.`collection`, buf)
     }
 }
 
@@ -3588,6 +3591,7 @@ public object FfiConverterTypeOfflineMovie: FfiConverterRustBuffer<OfflineMovie>
             FfiConverterLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -3605,7 +3609,8 @@ public object FfiConverterTypeOfflineMovie: FfiConverterRustBuffer<OfflineMovie>
             FfiConverterLong.allocationSize(value.`positionMs`) +
             FfiConverterLong.allocationSize(value.`durationMs`) +
             FfiConverterBoolean.allocationSize(value.`watched`) +
-            FfiConverterLong.allocationSize(value.`completedAt`)
+            FfiConverterLong.allocationSize(value.`completedAt`) +
+            FfiConverterOptionalString.allocationSize(value.`collection`)
     )
 
     override fun write(value: OfflineMovie, buf: ByteBuffer) {
@@ -3623,6 +3628,7 @@ public object FfiConverterTypeOfflineMovie: FfiConverterRustBuffer<OfflineMovie>
             FfiConverterLong.write(value.`durationMs`, buf)
             FfiConverterBoolean.write(value.`watched`, buf)
             FfiConverterLong.write(value.`completedAt`, buf)
+            FfiConverterOptionalString.write(value.`collection`, buf)
     }
 }
 

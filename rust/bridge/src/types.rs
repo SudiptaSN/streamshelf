@@ -1006,6 +1006,9 @@ pub struct DownloadItem {
     /// Concise source metadata while actively downloading (e.g. `"Torrent · TorrentsDB"`).
     #[uniffi(default = None)]
     pub source_info: Option<String>,
+    /// Movie collection folder name (when downloaded as part of a collection).
+    #[uniffi(default = None)]
+    pub collection: Option<String>,
 }
 
 /// Small status badge for an episode row / a movie's page.
@@ -1091,6 +1094,9 @@ pub struct OfflineMovie {
     pub watched: bool,
     /// Unix time, seconds.
     pub completed_at: i64,
+    /// Movie collection name when saved under `Movies/<Collection Name>/`.
+    #[uniffi(default = None)]
+    pub collection: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

@@ -69,6 +69,7 @@ internal fun SmartCategorizeDialog(
     val showCount = remember(plans) { plans.sumOf { it.showCount } }
     val colCount = remember(plans) { plans.sumOf { it.collectionCount } }
     val movieCount = remember(plans) { plans.sumOf { it.movieCount } }
+    val packCount = remember(plans) { plans.sumOf { it.packCount } }
     val subCount = remember(plans) { plans.sumOf { it.subtitleCount } }
     val alreadyCount = remember(plans) { plans.sumOf { it.alreadyOrganized } }
     val skippedPacks = remember(plans) { plans.sumOf { it.skippedPacks } }
@@ -132,6 +133,7 @@ internal fun SmartCategorizeDialog(
                                     if (showCount > 0) add("$showCount show")
                                     if (colCount > 0) add("$colCount collection")
                                     if (movieCount > 0) add("$movieCount movie")
+                                    if (packCount > 0) add("$packCount pack")
                                     if (subCount > 0) add("$subCount subtitle")
                                 }
                                 append(parts.joinToString(" · "))
@@ -160,7 +162,7 @@ internal fun SmartCategorizeDialog(
                             }
                         }
                         Text(
-                            "Moves files into Shows/<Show>/Season XX/, Movies/<Collection>/, and Movies/<Movie>/. Existing files are never overwritten.",
+                            "Moves files into Shows/<Show>/Season XX/, Movies/<Collection>/, and Movies/<Movie>/. Multi-video packs move intact. Existing files are never overwritten.",
                             style = MaterialTheme.typography.labelSmall,
                             color = Palette.TextFaint,
                         )
@@ -206,10 +208,16 @@ internal fun SmartCategorizeDialog(
 
 @Composable
 private fun OrganizePreviewRow(item: OrganizeItem) {
-    val label = when (item.category) {
-        OrganizedCategory.SHOW -> "SHOW"
-        OrganizedCategory.COLLECTION -> "COLLECTION"
-        OrganizedCategory.MOVIE -> "MOVIE"
+    val label = when {
+        item.isPack -> "PACK"
+        item.category == OrganizedCategory.SHOW -> "SHOW"
+        item.category == OrganizedCategory.COLLECTION -> "COLLECTION"
+        else -> "MOVIE"
+    }
+    val displayName = if (item.isPack) {
+        item.folderLabel.substringAfterLast('/') + "/ (${item.packVideoCount} videos)"
+    } else {
+        item.videoMove.sourceRel.substringAfterLast('/')
     }
     Column(
         modifier = Modifier
@@ -231,7 +239,7 @@ private fun OrganizePreviewRow(item: OrganizeItem) {
                 color = Palette.Amber,
             )
             Text(
-                item.videoMove.sourceRel.substringAfterLast('/'),
+                displayName,
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                 color = Palette.Text,
                 maxLines = 1,
@@ -246,9 +254,16 @@ private fun OrganizePreviewRow(item: OrganizeItem) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (item.sidecarMoves.isNotEmpty()) {
+        if (!item.isPack && item.sidecarMoves.isNotEmpty()) {
             Text(
                 "+ ${item.sidecarMoves.size} subtitle ${if (item.sidecarMoves.size == 1) "file" else "files"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Palette.TextFaint,
+            )
+        } else if (item.isPack && item.totalMoves > item.packVideoCount) {
+            val extra = item.totalMoves - item.packVideoCount
+            Text(
+                "+ $extra companion ${if (extra == 1) "file" else "files"} moved together",
                 style = MaterialTheme.typography.labelSmall,
                 color = Palette.TextFaint,
             )

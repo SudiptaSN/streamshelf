@@ -79,3 +79,54 @@ fun featuredOf(rows: List<CatalogRow>, current: MetaPreview?, pictured: Boolean 
     val first = rows.firstOrNull()?.items.orEmpty()
     return first.firstOrNull { !it.background.isNullOrBlank() } ?: first.firstOrNull()
 }
+
+/**
+ * Picks up to [maxItems] unique titles for the auto-rotating Home featured hero carousel.
+ * Prefers backdrop-bearing films/series (excluding live/on-air channels) and falls back to
+ * any items if none have backdrops yet. Keeps [current] intact while incremental rows stream in.
+ */
+fun featuredListOf(
+    rows: List<CatalogRow>,
+    current: List<MetaPreview>,
+    maxItems: Int = 8,
+    pictured: Boolean = false,
+): List<MetaPreview> {
+    if (rows.isEmpty() || maxItems <= 0) return emptyList()
+    val pool = rows.asSequence().flatMap { it.items }
+    val picked = LinkedHashMap<Pair<String, String>, MetaPreview>()
+
+    // Preserve currently displayed slides when they still exist so the carousel never jumps mid-load.
+    if (current.isNotEmpty()) {
+        val lookup = HashMap<Pair<String, String>, MetaPreview>()
+        pool.forEach { lookup.putIfAbsent(it.kind to it.id, it) }
+        for (item in current) {
+            if (picked.size >= maxItems) break
+            lookup[item.kind to item.id]?.let { picked[it.kind to it.id] = it }
+        }
+    }
+
+    // Fill remaining slots round-robin across rows (with backdrops and non-live items first).
+    val wideRows = rows.map { row ->
+        row.items.filter { !it.background.isNullOrBlank() && !Kinds.isOnAir(it.kind) }
+    }.filter { it.isNotEmpty() }
+    var col = 0
+    while (picked.size < maxItems && wideRows.isNotEmpty()) {
+        var addedAny = false
+        for (r in wideRows) {
+            if (picked.size >= maxItems) break
+            val item = r.getOrNull(col) ?: continue
+            addedAny = true
+            picked.putIfAbsent(item.kind to item.id, item)
+        }
+        if (!addedAny) break
+        col++
+    }
+
+    if (picked.isEmpty() && !pictured) {
+        for (item in pool) {
+            if (picked.size >= maxItems) break
+            picked.putIfAbsent(item.kind to item.id, item)
+        }
+    }
+    return picked.values.toList()
+}

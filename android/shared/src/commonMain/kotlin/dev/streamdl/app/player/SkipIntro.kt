@@ -42,6 +42,10 @@ private val INTRO_BLOCK = Regex(""""intro"\s*:\s*\{([^}]*)\}""")
 private val OUTRO_BLOCK = Regex(""""outro"\s*:\s*\{([^}]*)\}""")
 private val START_MS = Regex(""""start_ms"\s*:\s*(\d+)""")
 private val END_MS = Regex(""""end_ms"\s*:\s*(\d+)""")
+private val IH_OBJECT = Regex("""\{([^}]*)\}""")
+private val IH_START = Regex(""""start"\s*:\s*(\d+(?:\.\d+)?)""")
+private val IH_END = Regex(""""end"\s*:\s*(\d+(?:\.\d+)?)""")
+private val IH_LABEL = Regex(""""label"\s*:\s*"([^"]*)"""")
 
 /** Parses IntroDB `/segments` JSON without adding a serialization dependency. */
 internal fun parseEpisodeSegments(body: String): EpisodeSegments? {
@@ -54,6 +58,46 @@ internal fun parseEpisodeSegments(body: String): EpisodeSegments? {
         START_MS.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
     }
     return if (intro == null && outroStart == null) null else EpisodeSegments(intro, outroStart)
+}
+
+/**
+ * Parses IntroHater `/api/v1/segments/{imdbId}:{season}:{episode}` JSON array
+ * (`[{"start":88,"end":127,"label":"Intro"}, {"start":1320,"end":1326,"label":"Credits"}]`).
+ */
+internal fun parseIntroHaterSegments(body: String): EpisodeSegments? {
+    var intro: LongRange? = null
+    var outroStartMs: Long? = null
+    for (match in IH_OBJECT.findAll(body)) {
+        val block = match.groupValues[1]
+        val label = IH_LABEL.find(block)?.groupValues?.getOrNull(1)?.lowercase() ?: continue
+        val startSec = IH_START.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: continue
+        val endSec = IH_END.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+        val startMs = (startSec * 1_000.0).toLong()
+        val endMs = endSec?.let { (it * 1_000.0).toLong() }
+        when {
+            intro == null && (label.contains("intro") || label.contains("opening") || label.contains("theme")) -> {
+                if (endMs != null && startMs >= 0L && endMs > startMs + 2_000L) {
+                    intro = startMs..endMs
+                }
+            }
+            outroStartMs == null && (label.contains("credit") || label.contains("outro") || label.contains("ending")) -> {
+                if (startMs > 0L) outroStartMs = startMs
+            }
+        }
+    }
+    return if (intro == null && outroStartMs == null) null else EpisodeSegments(intro, outroStartMs)
+}
+
+/** Resolves `(season, episode)` from explicit fields or a Stremio `tt1234567:season:episode` videoId. */
+fun resolveEpisodeNumbers(videoId: String, season: Int?, episode: Int?): Pair<Int, Int>? {
+    if (season != null && episode != null && season > 0 && episode > 0) return season to episode
+    val parts = videoId.split(':')
+    if (parts.size >= 3) {
+        val s = parts[parts.size - 2].toIntOrNull()
+        val e = parts[parts.size - 1].toIntOrNull()
+        if (s != null && e != null && s > 0 && e > 0) return s to e
+    }
+    return null
 }
 
 private const val INTRO_SEGMENTS_STORE = "intro_segments"
@@ -75,21 +119,36 @@ private fun deserializeSegments(raw: String): EpisodeSegments? {
 }
 
 /**
- * Fetches community intro/outro timestamps from IntroDB (`api.introdb.app`) for IMDb episodes,
- * backed by an app-private offline cache so downloaded/local episodes still get Skip Intro and
- * credits Next Episode markers when watching offline.
+ * Fetches community intro/outro timestamps from IntroDB (`api.introdb.app`) with an automatic
+ * IntroHater (`introhater.com`) fallback/merge for IMDb episodes, backed by an app-private
+ * offline cache so downloaded/local episodes still get Skip Intro and credits Next Episode markers.
  */
 suspend fun fetchEpisodeSegments(metaId: String, season: Int?, episode: Int?): EpisodeSegments? {
-    if (!metaId.startsWith("tt") || season == null || episode == null || season <= 0 || episode <= 0) return null
-    val key = "$metaId:$season:$episode"
+    val imdbId = metaId.substringBefore(':').trim()
+    if (!imdbId.startsWith("tt") || season == null || episode == null || season <= 0 || episode <= 0) return null
+    val key = "$imdbId:$season:$episode"
     val store = runCatching { Platform.current.settings(INTRO_SEGMENTS_STORE) }.getOrNull()
-    store?.getString(key)?.let(::deserializeSegments)?.let { return it }
-    if (!runCatching { Platform.current.isOnline() }.getOrDefault(true)) return null
-    val url = "https://api.introdb.app/segments?imdb_id=$metaId&season=$season&episode=$episode"
-    val body = runCatching { Platform.current.fetchText(url, timeoutMs = 5_000) }.getOrNull() ?: return null
-    val parsed = parseEpisodeSegments(body) ?: return null
-    store?.putString(key, serializeSegments(parsed))
-    return parsed
+    val cached = store?.getString(key)?.let(::deserializeSegments)
+    if (cached != null && cached.intro != null && cached.outroStartMs != null) return cached
+    if (!runCatching { Platform.current.isOnline() }.getOrDefault(true)) return cached
+
+    val dbUrl = "https://api.introdb.app/segments?imdb_id=$imdbId&season=$season&episode=$episode"
+    val dbParsed = runCatching { Platform.current.fetchText(dbUrl, timeoutMs = 9_000) }
+        .getOrNull()?.let(::parseEpisodeSegments)
+
+    val merged = if (dbParsed != null && dbParsed.intro != null && dbParsed.outroStartMs != null) {
+        dbParsed
+    } else {
+        val ihUrl = "https://introhater.com/api/v1/segments/$imdbId:$season:$episode"
+        val ihParsed = runCatching { Platform.current.fetchText(ihUrl, timeoutMs = 8_000) }
+            .getOrNull()?.let(::parseIntroHaterSegments)
+        val intro = dbParsed?.intro ?: ihParsed?.intro ?: cached?.intro
+        val outro = dbParsed?.outroStartMs ?: ihParsed?.outroStartMs ?: cached?.outroStartMs
+        if (intro == null && outro == null) null else EpisodeSegments(intro, outro)
+    } ?: return cached
+
+    store?.putString(key, serializeSegments(merged))
+    return merged
 }
 
 /**

@@ -86,13 +86,13 @@ class LocalOrganizerTest {
     }
 
     @Test
-    fun skipsPackFoldersAppManagedFoldersAlreadyOrganizedAndCollisions() {
+    fun movesPackFoldersIntactAndSkipsAppManagedAlreadyOrganizedAndCollisions() {
         val entries = listOf(
-            // Season pack folder with 2 episodes: must be skipped untouched.
+            // Season pack folder with 2 episodes: moved intact to Shows/Andor/Season 01/<pack folder>/.
             dir("Andor.S01.1080p.WEB-DL"),
             file("Andor.S01.1080p.WEB-DL/Andor.S01E01.mkv"),
             file("Andor.S01.1080p.WEB-DL/Andor.S01E02.mkv"),
-            // Trilogy pack folder with 2 movies: must be skipped untouched.
+            // Trilogy pack folder with 2 movies: moved intact to Movies/LOTR Trilogy/<pack folder>/.
             dir("LOTR.Trilogy.1080p.BluRay"),
             file("LOTR.Trilogy.1080p.BluRay/LOTR.1.mkv"),
             file("LOTR.Trilogy.1080p.BluRay/LOTR.2.mkv"),
@@ -114,10 +114,53 @@ class LocalOrganizerTest {
                 "Movies/Heat (1995)/Heat.1995.mkv" to CinemetaMatch("tt0113277", "movie", "Heat", 1995, null, null),
             ),
         )
-        assertTrue(plan.items.isEmpty())
-        assertEquals(4, plan.skippedPacks)
+        assertEquals(2, plan.packCount)
+        assertEquals(0, plan.skippedPacks)
         assertEquals(1, plan.skippedAppManaged)
         assertEquals(1, plan.alreadyOrganized)
         assertEquals(1, plan.skippedCollisions)
+
+        val showPack = plan.items.single { it.category == OrganizedCategory.SHOW }
+        assertTrue(showPack.isPack)
+        assertEquals("Shows/Andor/Season 01/Andor.S01.1080p.WEB-DL", showPack.folderLabel)
+        assertEquals(
+            setOf(
+                "Shows/Andor/Season 01/Andor.S01.1080p.WEB-DL/Andor.S01E01.mkv",
+                "Shows/Andor/Season 01/Andor.S01.1080p.WEB-DL/Andor.S01E02.mkv",
+            ),
+            (listOf(showPack.videoMove) + showPack.sidecarMoves).map { it.targetRel }.toSet(),
+        )
+
+        val colPack = plan.items.single { it.category == OrganizedCategory.COLLECTION }
+        assertTrue(colPack.isPack)
+        assertEquals("Movies/LOTR Trilogy/LOTR.Trilogy.1080p.BluRay", colPack.folderLabel)
+        assertEquals(
+            setOf(
+                "Movies/LOTR Trilogy/LOTR.Trilogy.1080p.BluRay/LOTR.1.mkv",
+                "Movies/LOTR Trilogy/LOTR.Trilogy.1080p.BluRay/LOTR.2.mkv",
+            ),
+            (listOf(colPack.videoMove) + colPack.sidecarMoves).map { it.targetRel }.toSet(),
+        )
+    }
+
+    @Test
+    fun belongsToRejectsRandomPrefixCollisionsAndDocumentaries() {
+        // Real sequels / franchise entries pass.
+        assertTrue(MovieCollections.belongsTo("Dune", "Dune Collection"))
+        assertTrue(MovieCollections.belongsTo("Dune: Part Two", "Dune Collection"))
+        assertTrue(MovieCollections.belongsTo("Dune: Messiah", "Dune Collection"))
+        assertTrue(MovieCollections.belongsTo("Harry Potter and the Chamber of Secrets", "Harry Potter Collection"))
+        assertTrue(MovieCollections.belongsTo("John Wick: Chapter 4", "John Wick Collection"))
+        assertTrue(MovieCollections.belongsTo("Frozen II", "Frozen Collection"))
+        assertTrue(MovieCollections.belongsTo("Avatar: The Way of Water", "Avatar Collection"))
+
+        // Random prefix collisions, TV adaptations, and docs/specials are rejected.
+        kotlin.test.assertFalse(MovieCollections.belongsTo("Dune Drifter", "Dune Collection"))
+        kotlin.test.assertFalse(MovieCollections.belongsTo("Frozen River", "Frozen Collection"))
+        kotlin.test.assertFalse(MovieCollections.belongsTo("Avatar: The Last Airbender", "Avatar Collection"))
+        kotlin.test.assertFalse(MovieCollections.belongsTo("Harry Potter 20th Anniversary: Return to Hogwarts", "Harry Potter Collection"))
+        kotlin.test.assertFalse(MovieCollections.belongsTo("Harry Potter: A History of Magic", "Harry Potter Collection"))
+        kotlin.test.assertFalse(MovieCollections.belongsTo("Creating the World of Harry Potter", "Harry Potter Collection"))
+        kotlin.test.assertFalse(MovieCollections.belongsTo("John Wick: The Making of a Legend", "John Wick Collection"))
     }
 }

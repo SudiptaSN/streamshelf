@@ -140,7 +140,7 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
         fun volumeOf(documentId: String): File =
             documentId.substringBefore(':').let { if (it == PRIMARY) Environment.getExternalStorageDirectory() else File("/storage/$it") }
 
-        /** "Download/StreamDL"; "SD card/Films". */
+        /** "Download/VeloDL"; "SD card/Films". */
         fun nameOf(documentId: String): String {
             val path = documentId.substringAfter(':')
             return if (documentId.substringBefore(':') == PRIMARY) path.ifEmpty { "Internal storage" } else listOf("SD card", path).filter { it.isNotEmpty() }.joinToString("/")

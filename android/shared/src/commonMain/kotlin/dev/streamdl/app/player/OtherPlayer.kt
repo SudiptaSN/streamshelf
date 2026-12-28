@@ -47,6 +47,7 @@ object OtherPlayer {
 
     /** The other app is closed and said where it stopped: kept as if it had been played here. */
     suspend fun stopped(request: PlayRequest, stop: OutsideStop) {
+        if (dev.streamdl.app.platform.IncognitoState.isEnabled()) return
         val core = CoreProvider.await()
         try {
             // The core marks an episode in the title's list of videos, and finds the next one there.

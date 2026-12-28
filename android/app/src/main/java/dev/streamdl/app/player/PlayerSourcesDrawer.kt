@@ -190,6 +190,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
     var selectedAddon by remember(req.videoId) { mutableStateOf<String?>(null) }
     var localCandidate by remember(req.metaId, req.videoId) { mutableStateOf<LocalCandidate?>(null) }
     val groups = remember(req.videoId, reloadTick) { mutableStateListOf<StreamGroup>() }
+    var addonOrder by remember(req.videoId, reloadTick) { mutableStateOf<List<String>>(emptyList()) }
 
     // Look up completed app downloads + scanned local library files for this video.
     LaunchedEffect(req.metaId, req.videoId) {
@@ -223,6 +224,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
             loading = false
             return@LaunchedEffect
         }
+        addonOrder = runCatching { withContext(ioDispatcher) { core.addons().map { it.transportUrl } } }.getOrDefault(emptyList())
         var finished = false
         try {
             withTimeoutOrNull(45_000L) {
@@ -253,12 +255,18 @@ internal fun BoxScope.PlayerSourcesDrawer(
         }
     }
 
-    val addonTabs = remember(groups.toList()) {
-        groups.filter { it.streams.isNotEmpty() }.map { it.addonUrl to "${it.addonName} (${it.streams.size})" }
+    val orderedGroups = remember(groups.toList(), addonOrder) {
+        val rank = addonOrder.withIndex().associate { (i, url) -> url to i }
+        groups.filter { it.streams.isNotEmpty() }.sortedWith(
+            compareBy({ rank[it.addonUrl] ?: Int.MAX_VALUE }, { it.addonName.lowercase() }),
+        )
     }
-    val shownGroups = remember(groups.toList(), selectedAddon) {
-        val active = selectedAddon?.takeIf { url -> groups.any { it.addonUrl == url && it.streams.isNotEmpty() } }
-        if (active == null) groups.filter { it.streams.isNotEmpty() } else groups.filter { it.addonUrl == active }
+    val addonTabs = remember(orderedGroups) {
+        orderedGroups.map { it.addonUrl to "${it.addonName} (${it.streams.size})" }
+    }
+    val shownGroups = remember(orderedGroups, selectedAddon) {
+        val active = selectedAddon?.takeIf { url -> orderedGroups.any { it.addonUrl == url } }
+        if (active == null) orderedGroups else orderedGroups.filter { it.addonUrl == active }
     }
     val allStreams = remember(shownGroups) {
         shownGroups.flatMap { g -> g.streams.filter { it.playable && it.source !is StreamSource.External }.map { g.addonName to it } }
