@@ -35,7 +35,7 @@ data class SmartPrefs(
     val skipWatchedInSeason: Boolean = true,
     /** Minimum seeders required for full uploader priority ranking. */
     val minPreferredSeeders: Int = 15,
-    /** Editable uploader preference order (EZTVx pinned #1 by default). */
+    /** Editable uploader preference order (empty = rank any uploader purely by seeders & quality). */
     val uploaderOrder: List<String> = DEFAULT_UPLOADER_ORDER,
 ) {
     fun wishFor(
@@ -83,13 +83,17 @@ class SmartPrefsStore(private val store: KeyValueStore) {
     fun load(): SmartPrefs {
         val usual = SmartPrefs()
         fun number(key: String, choices: List<Int>, default: Int) = store.getString(key)?.toIntOrNull()?.takeIf { it in choices } ?: default
-        val savedOrder = store.getString(KEY_UPLOADERS)
-            ?.split(',')
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?.distinct()
-            ?.takeIf { it.isNotEmpty() }
-            ?: usual.uploaderOrder
+        // Preserve an intentionally cleared empty list ("") separately from an unset key (null).
+        val rawUploaders = store.getString(KEY_UPLOADERS)
+        val savedOrder = if (rawUploaders == null) {
+            usual.uploaderOrder
+        } else {
+            rawUploaders
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+        }
         return SmartPrefs(
             episodeGb = number(KEY_EPISODE, SmartPrefs.EPISODE_CHOICES, usual.episodeGb),
             movieGb = number(KEY_MOVIE, SmartPrefs.MOVIE_CHOICES, usual.movieGb),

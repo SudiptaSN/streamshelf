@@ -5,7 +5,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 // bindings generated from UniFFI's JVM file by :bridgeapi:splitUniffiBindings
 // (stremio_bridge_native.kt). The API types come from :bridgeapi. docs/IOS_DESIGN.md 2.
 //
-// The Rust static library is built outside Gradle (CI: .github/workflows/ios.yml):
+// The Rust static library is built outside Gradle:
 //   cd rust && cargo rustc -p bridge --lib --profile android --target <triple> --crate-type staticlib
 // -> rust/target/<triple>/android/libstremio_bridge.a
 // Without it the Kotlin still compiles (a check off macOS); linking a test or a framework then

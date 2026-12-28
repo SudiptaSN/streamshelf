@@ -45,6 +45,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 import dev.streamdl.app.local.LocalMediaParser
 import dev.streamdl.app.local.MovieCollections
@@ -426,6 +427,94 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }.getOrNull()
     }
 
+    private data class SimilarCatalogSpec(val type: String, val catalogId: String, val extraName: String)
+    private data class AddonCaps(val servesMovieMeta: Boolean, val similarCatalogs: List<SimilarCatalogSpec>)
+
+    private val addonCapsCache = ConcurrentHashMap<String, AddonCaps>()
+
+    private fun manifestRootOf(addonUrl: String): String? =
+        addonUrl.trim()
+            .takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+            ?.substringBefore("/manifest.json")
+            ?.trimEnd('/')
+            ?.takeIf { it.isNotBlank() }
+
+    private suspend fun discoverAddonCaps(root: String): AddonCaps {
+        addonCapsCache[root]?.let { return it }
+        val body = fetchText("$root/manifest.json", 4_500) ?: return AddonCaps(false, emptyList()).also {
+            addonCapsCache[root] = it
+        }
+        val caps = runCatching {
+            val manifest = JSONObject(body)
+            val resources = manifest.optJSONArray("resources")
+            val topTypes = buildSet {
+                val arr = manifest.optJSONArray("types")
+                if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i).lowercase())
+            }
+            var servesMovieMeta = false
+            if (resources != null) {
+                for (i in 0 until resources.length()) {
+                    when (val r = resources.opt(i)) {
+                        is String -> if (r.equals("meta", ignoreCase = true) && (topTypes.isEmpty() || "movie" in topTypes)) {
+                            servesMovieMeta = true
+                        }
+                        is JSONObject -> if (r.optString("name").equals("meta", ignoreCase = true)) {
+                            val rTypes = r.optJSONArray("types")
+                            val hasMovie = if (rTypes == null || rTypes.length() == 0) {
+                                topTypes.isEmpty() || "movie" in topTypes
+                            } else {
+                                (0 until rTypes.length()).any { rTypes.optString(it).equals("movie", ignoreCase = true) }
+                            }
+                            if (hasMovie) servesMovieMeta = true
+                        }
+                    }
+                }
+            }
+            val similarCatalogs = ArrayList<SimilarCatalogSpec>()
+            val catalogs = manifest.optJSONArray("catalogs")
+            if (catalogs != null) {
+                for (i in 0 until catalogs.length()) {
+                    val cat = catalogs.optJSONObject(i) ?: continue
+                    val catType = cat.optString("type").lowercase().ifBlank { continue }
+                    val catId = cat.optString("id").ifBlank { continue }
+                    val catName = cat.optString("name").lowercase()
+                    val extras = cat.optJSONArray("extra")
+                    var extraName: String? = null
+                    if (extras != null) {
+                        for (j in 0 until extras.length()) {
+                            val exName = extras.optJSONObject(j)?.optString("name").orEmpty()
+                            if (exName.equals("similar", ignoreCase = true) ||
+                                exName.equals("recommendations", ignoreCase = true) ||
+                                exName.equals("recommend", ignoreCase = true)
+                            ) {
+                                extraName = exName
+                                break
+                            }
+                        }
+                    }
+                    if (extraName == null && (catId.contains("similar", ignoreCase = true) || catName.contains("similar") || catName.contains("recommend"))) {
+                        extraName = "similar"
+                    }
+                    if (extraName != null) {
+                        similarCatalogs += SimilarCatalogSpec(catType, catId, extraName)
+                    }
+                }
+            }
+            AddonCaps(servesMovieMeta, similarCatalogs)
+        }.getOrDefault(AddonCaps(false, emptyList()))
+        addonCapsCache[root] = caps
+        return caps
+    }
+
+    private fun addonPriorityHint(root: String): Int {
+        val low = root.lowercase()
+        return when {
+            low.contains("aiometadata") || low.contains("tmdb") -> 0
+            low.contains("metadata") || low.contains("meta") || low.contains("trakt") || low.contains("imdb") -> 1
+            else -> 2
+        }
+    }
+
     override suspend fun fetchSimilarTitles(
         metaId: String,
         kind: String,
@@ -434,16 +523,23 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         addonUrls: List<String>,
     ): List<SimilarItem> = withContext(Dispatchers.IO) {
         val type = if (kind == "series") "series" else "movie"
-        // 1. Auto-detect installed AIO Metadata addon (zero hardcoded private URLs in repo).
-        val aiomRoot = addonUrls
-            .firstOrNull { it.contains("aiometadata", ignoreCase = true) }
-            ?.substringBefore("/manifest.json")
-            ?.trimEnd('/')
-        if (!aiomRoot.isNullOrBlank() && metaId.startsWith("tt")) {
-            val aiomBody = fetchText("$aiomRoot/catalog/$type/aiom.similar/similar=${URLEncoder.encode(metaId, "UTF-8")}.json", 10_000)
-            if (!aiomBody.isNullOrBlank()) {
-                val parsed = parseCatalogSimilar(aiomBody, type, metaId, limit = 24)
-                if (parsed.isNotEmpty()) return@withContext parsed
+        // 1. Dynamically discover similar/recommendation catalogs on ANY installed addon (no hardcoded addon URLs/names).
+        val roots = addonUrls
+            .mapNotNull(::manifestRootOf)
+            .filter { !it.contains("v3-cinemeta.strem.io", ignoreCase = true) }
+            .distinct()
+            .sortedBy(::addonPriorityHint)
+            .take(5)
+        val encId = URLEncoder.encode(metaId, "UTF-8")
+        for (root in roots) {
+            val caps = discoverAddonCaps(root)
+            for (spec in caps.similarCatalogs) {
+                if (spec.type != type) continue
+                val body = fetchText("$root/catalog/$type/${spec.catalogId}/${spec.extraName}=$encId.json", 6_500)
+                if (!body.isNullOrBlank()) {
+                    val parsed = parseCatalogSimilar(body, type, metaId, limit = 24)
+                    if (parsed.isNotEmpty()) return@withContext parsed
+                }
             }
         }
         // 2. Universal zero-key Cinemeta fallback ranked by genre overlap + rating + year closeness.
@@ -498,7 +594,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             for (i in 0 until metas.length()) {
                 if (out.size >= limit) break
                 val m = metas.optJSONObject(i) ?: continue
-                val id = m.optString("id").takeIf { it.startsWith("tt") && it != excludeId } ?: continue
+                val id = m.optString("id").trim().takeIf { it.isNotEmpty() && it != excludeId } ?: continue
                 out += SimilarItem(
                     id = id,
                     kind = m.optString("type").ifBlank { fallbackType },
@@ -520,15 +616,19 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         var authoritativeParts = false
         val movies = LinkedHashMap<String, CollectionMovie>()
 
-        // 1. Check installed metadata addons (AIO Metadata / TMDB) for authoritative collection info.
+        // 1. Dynamically query ANY installed addon that serves movie metadata (prioritizing metadata addons first).
         val metaRoots = addonUrls
-            .filter { it.contains("aiometadata", ignoreCase = true) || it.contains("tmdb", ignoreCase = true) }
-            .distinctBy { it.substringBefore("/manifest.json").trimEnd('/') }
-            .take(2)
-            .map { it.substringBefore("/manifest.json").trimEnd('/') }
+            .mapNotNull(::manifestRootOf)
+            .filter { !it.contains("v3-cinemeta.strem.io", ignoreCase = true) }
+            .distinct()
+            .sortedBy(::addonPriorityHint)
+            .take(5)
+        var probed = 0
         for (root in metaRoots) {
-            if (authoritativeParts) break
-            val body = fetchText("$root/meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json", 6_000) ?: continue
+            if (authoritativeParts || probed >= 3) break
+            if (!discoverAddonCaps(root).servesMovieMeta) continue
+            probed++
+            val body = fetchText("$root/meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json", 5_500) ?: continue
             runCatching {
                 val meta = JSONObject(body).optJSONObject("meta") ?: return@runCatching
                 val colObj = meta.optJSONObject("belongs_to_collection") ?: meta.optJSONObject("collection")

@@ -281,4 +281,42 @@ class SmartPickTest {
         )
         assertEquals(2, trackers.size)
     }
+
+    @Test
+    fun customAndNeutralUploaderPreferencesWorkForAnySetup() {
+        val hash = "abcdef0123456789abcdef0123456789abcdef01"
+        fun torrent(desc: String, file: String) =
+            stream("1080p", desc, filename = file).copy(source = StreamSource.Torrent(hash, 0, emptyList()))
+
+        val ntb = torrent("Some.Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-NTb\n👤 40 💾 2.0 GB", "Some.Show.S01E01.1080p.WEB-DL-NTb.mkv")
+        val eztv = torrent("Some.Show.S01E01.1080p.WEB.x264-EZTVx\n👤 40 💾 2.0 GB", "Some.Show.S01E01.1080p.WEB.x264-EZTVx.mkv")
+        val popular = torrent("Some.Show.S01E01.1080p.WEB-DL.x265-AnonGrp\n👤 250 💾 2.0 GB", "Some.Show.S01E01.1080p.WEB-DL.mkv")
+
+        // Custom uploader list prioritizes user-added group NTb and displays it in describePick.
+        val customOrder = listOf("NTb", "FLUX")
+        val customWish = SmartWish("Some Show", movie = false, limitBytes = 5 * gb, maxHeight = 1080, minutes = 45, uploaderOrder = customOrder)
+        assertEquals("NTb", uploaderOf(ntb, customOrder))
+        assertEquals(ntb, pickStream(listOf(eztv, ntb), customWish))
+        assertTrue(describePick(ntb, "Some Show", customOrder).contains("NTb"))
+
+        // Empty (neutral) uploader list ranks purely by quality & seeders so any setup works cleanly.
+        val neutralWish = customWish.copy(uploaderOrder = emptyList())
+        assertEquals(popular, pickStream(listOf(eztv, ntb, popular), neutralWish))
+
+        // SmartPrefsStore preserves an intentionally cleared empty uploader list ("" != unset null).
+        val mem = HashMap<String, String>()
+        val bools = HashMap<String, Boolean>()
+        val fakeStore = object : dev.streamdl.app.platform.KeyValueStore {
+            override fun getString(key: String) = mem[key]
+            override fun putString(key: String, value: String?) {
+                if (value == null) mem.remove(key) else mem[key] = value
+            }
+            override fun getBoolean(key: String, default: Boolean) = bools[key] ?: default
+            override fun putBoolean(key: String, value: Boolean) { bools[key] = value }
+        }
+        val prefStore = SmartPrefsStore(fakeStore)
+        assertEquals(DEFAULT_UPLOADER_ORDER, prefStore.load().uploaderOrder)
+        prefStore.save(SmartPrefs(uploaderOrder = emptyList()))
+        assertTrue(prefStore.load().uploaderOrder.isEmpty())
+    }
 }

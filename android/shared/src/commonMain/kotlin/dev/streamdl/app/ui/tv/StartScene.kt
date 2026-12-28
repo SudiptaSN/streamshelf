@@ -44,7 +44,7 @@ object Start {
     var hurried by mutableStateOf(false)
 }
 
-private const val WORD = "StreamDL"
+private const val WORD = "VeloDL"
 private const val OPENS_MS = 1_000L
 
 /** The most it waits for the first picture; then the page says itself what is wrong. */

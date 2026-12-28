@@ -68,8 +68,10 @@ import dev.streamdl.app.ui.common.onTv
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.downloads.FolderSettings
 import dev.streamdl.app.ui.downloads.MoveQuestion
+import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.DeleteOutline
 import dev.streamdl.app.ui.icons.Icons
+import dev.streamdl.app.ui.streams.DEFAULT_UPLOADER_ORDER
 import dev.streamdl.app.ui.streams.SmartPrefs
 import dev.streamdl.app.ui.theme.AppearanceMode
 import dev.streamdl.app.ui.theme.Palette
@@ -357,7 +359,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     SwitchRow("Prefer season packs", smart.preferSeasonPack) { app.setSmartPrefs(smart.copy(preferSeasonPack = it)) }
                     SwitchRow("Skip watched in season download", smart.skipWatchedInSeason) { app.setSmartPrefs(smart.copy(skipWatchedInSeason = it)) }
                     ChoiceRow("Min preferred seeders", SmartPrefs.SEEDER_CHOICES, smart.minPreferredSeeders, { "$it+" }) { app.setSmartPrefs(smart.copy(minPreferredSeeders = it)) }
-                    PageRow("Uploader priority order", value = smart.uploaderOrder.take(3).joinToString(" > ")) { showUploaders = true }
+                    PageRow(
+                        "Uploader priority order",
+                        value = if (smart.uploaderOrder.isEmpty()) "Any (by seeders)" else smart.uploaderOrder.take(3).joinToString(" > "),
+                    ) { showUploaders = true }
                 }
             }
 
@@ -531,7 +536,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     if (showSmartCategorize) {
         SmartCategorizeDialog(
             app = app,
-            addonUrls = installed.map { it.transportUrl },
+            addonUrls = installed.filter { "meta" in it.resources }.map { it.transportUrl },
             onDismiss = { showSmartCategorize = false },
         )
     }
@@ -562,13 +567,39 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     }
     if (showUploaders) {
         val list = smart.uploaderOrder
+        var newTag by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showUploaders = false },
             containerColor = Palette.DialogSurface,
             title = { Text("Uploader Priority Order") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Highest priority first (when seeders >= ${smart.minPreferredSeeders}).", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (list.isEmpty()) "Any uploader — ranked purely by quality & seeders."
+                        else "Highest priority first (when seeders >= ${smart.minPreferredSeeders}).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.TextDim,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newTag,
+                            onValueChange = { newTag = it },
+                            placeholder = { Text("Add group (e.g. NTb, FLUX)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            val clean = newTag.trim().replace(",", "")
+                            if (clean.isNotEmpty() && list.none { it.equals(clean, ignoreCase = true) }) {
+                                app.setSmartPrefs(smart.copy(uploaderOrder = list + clean))
+                                newTag = ""
+                            }
+                        }) { Text("Add") }
+                    }
                     list.forEachIndexed { idx, tag ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.Night).padding(start = 12.dp),
@@ -583,9 +614,28 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                                 val next = list.toMutableList().apply { val tmp = this[idx + 1]; this[idx + 1] = this[idx]; this[idx] = tmp }
                                 app.setSmartPrefs(smart.copy(uploaderOrder = next))
                             }) { Text("↓") }
+                            IconButton(onClick = {
+                                app.setSmartPrefs(smart.copy(uploaderOrder = list.filterIndexed { i, _ -> i != idx }))
+                            }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Remove $tag", tint = shade(Palette.TextDim), modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
-                    Spacer(Modifier.size(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (list.isNotEmpty()) {
+                            TextButton(onClick = { app.setSmartPrefs(smart.copy(uploaderOrder = emptyList())) }) {
+                                Text("Any (Clear)", color = shade(Palette.TextDim))
+                            }
+                        }
+                        if (list != DEFAULT_UPLOADER_ORDER) {
+                            TextButton(onClick = { app.setSmartPrefs(smart.copy(uploaderOrder = DEFAULT_UPLOADER_ORDER)) }) {
+                                Text("Reset preset")
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showUploaders = false }) { Text("Done") } },

@@ -568,7 +568,7 @@ class AppViewModel : ViewModel() {
                     val colKey = cached?.id ?: normTitle
                     if (localStore.hasCachedCollection(colKey)) {
                         localStore.getCachedCollection(colKey)?.let { colByTitle[normTitle] = it }
-                    } else if (cached != null && addonUrls.any { it.contains("aiometadata", ignoreCase = true) }) {
+                    } else if (cached != null && addonUrls.isNotEmpty()) {
                         val found = runCatching {
                             Platform.current.fetchMovieCollection(cached.id, title, addonUrls)?.name
                         }.getOrNull()
@@ -806,7 +806,9 @@ class AppViewModel : ViewModel() {
             return if (cached != null) meta.copy(collection = cached) else meta
         }
         val detected = runCatching {
-            val urls = withContext(ioDispatcher) { core.addons().map { it.transportUrl } }
+            val urls = withContext(ioDispatcher) {
+                core.addons().filter { "meta" in it.resources }.map { it.transportUrl }
+            }
             Platform.current.fetchMovieCollection(meta.metaId, meta.name, urls)?.name
         }.getOrNull() ?: MovieCollections.detectSingle(meta.name)
         if (meta.metaId.startsWith("tt")) {
@@ -949,7 +951,7 @@ class AppViewModel : ViewModel() {
                 val id = queue(core) { startBestDownload(picked, enriched) }
                 _picking.update { it - key }
                 val what = if (Torrents.gate.waitsForWifi(stream)) "$name waits for Wi-Fi" else "Downloading $name"
-                say(listOf(what, describePick(stream, enriched.name)).filter { it.isNotEmpty() }.joinToString(": "))
+                say(listOf(what, describePick(stream, enriched.name, wish.uploaderOrder)).filter { it.isNotEmpty() }.joinToString(": "))
                 saveSubtitles(core, id, stream, enriched)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t

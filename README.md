@@ -1,14 +1,16 @@
 # VeloDL
 
-A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader built with Rust (`librqbit` + `fastdl` + `stremio-core`) and Jetpack Compose.
+A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader built with Rust (`librqbit` + `fastdl` + `stremio-core`) and Jetpack Compose. Works out of the box with **any** Stremio addon setup (debrid, P2P, HTTP, or custom metadata/catalog addons) with zero hardcoded private URLs or account assumptions.
 
 > **Attribution:** **VeloDL** is based on [StreamDL](https://github.com/AdamCelermajer/streamdl) (`v0.7.5`) by **Adam Celermajer**. All credit for the original architecture, UI foundation, player, and core download engines goes to the upstream StreamDL project and its contributors. Licensed under [GPL-3.0](LICENSE).
 
 ## Key Features
 
-- **Pre-downloaded Local Media Library (read-only)**
-  - Recursively scans existing plain video folders you pick via the system folder picker (or optional **All files access** for direct scanning of folders such as `Download/Movies`) without requiring `.streamdl.json` or writing anything into your folders.
-  - Parses movie and episode filenames (`S01E01`, `1x02`, `Season X`, `YYYY`), matches IMDb IDs/posters via Cinemeta (cached in app-private storage), shows items under **Downloads → Local Library**, and plays matching local files directly from title detail pages.
+- **Unified Deduplicated Downloads & Local Media Library**
+  - Recursively scans existing plain video folders you pick via the system folder picker (or optional **All files access**) without requiring `.streamdl.json` or writing anything into your folders.
+  - Parses movie and episode filenames (`S01E01`, `1x02`, `Season X`, `YYYY`), matches metadata/posters via Cinemeta (cached in app-private storage), and merges **Downloaded** and **Local Library** into one deduplicated **Downloads** view with expandable Show and Collection cards.
+  - **Smart categorize** sorts loose files into `Shows/<Show (Year)>/Season XX/`, `Movies/<Collection Name>/`, and `Movies/<Movie (Year)>/` while moving multi-video torrent packs intact (preview before moving).
+  - Default download folder is `Download/VeloDL` (legacy `Download/StreamDL` remains discoverable), and custom folders are used directly without nesting extra subfolders.
 - **Starry Night & Noctalia Themes (Dark, Light & True Black AMOLED)**
   - Switch live in **Settings → Appearance** between **8 curated high-contrast palettes** inspired by **Spicetify StarryNight** and **Noctalia** official/community palettes: *Starry Night* (default), *Rosey AMOLED*, *Noctalia Classic*, *Tokyo Night Storm*, *Catppuccin Lavender*, *Rosé Pine Moon*, *Lilac AMOLED*, and *Aura*.
   - Every palette ships WCAG-verified **Dark** and **Light** variants (plus **System** mode), a **True black (AMOLED)** toggle that snaps near-black surfaces to pure `#000000`, floating frosted glass navigation, and a matching Starry Night platinum-blue adaptive icon.
@@ -22,17 +24,19 @@ A fast, power-user Android Stremio-addon client & BitTorrent/HTTP downloader bui
   - Master **`Inject curated trackers`** toggle (skipped automatically for private torrents).
   - Multi-select chip + dropdown source picker with **6 built-in curated lists** (`ngosang/trackerslist`, `XIU2/TrackersListCollection`, `DeSireFire/animeTrackerList` — Direct & CDN; 3 Direct lists ON by default) plus custom remote `.txt` list URLs and individual custom trackers.
   - **`Effective`** and **`Blacklist`** tabs with search, live TCP/UDP reachability/latency (`ms`) checks, health indicators, source labels, daily auto-sync, and manual **Sync Now**.
-- **Default `magnet:` & `.torrent` File Handler**
+- **`magnet:` & `.torrent` File Support**
   - Handles `magnet:` URIs and `.torrent` files (`content://` / `file://`) via an **Add Torrent** sheet showing parsed metadata, file checkboxes, tracker boost count, auto-categorized save folder, and **Download** or **Stream** actions.
-  - Quick paste-magnet button in **Downloads** and a system defaults shortcut in **Settings**.
+  - The `+` button in **Downloads** supports both pasting `magnet:` links and picking a `.torrent` file directly.
 - **Maxed-Out Ultra Fast Defaults (configurable in Settings)**
   - **Torrents (`librqbit`):** TCP + uTP listening with UPnP enabled for public torrents, `concurrent_init_limit = 8`, `max_request_window = 256` (4 MB/peer), `peer_limit = 250` (configurable up to `500`), `max_parallel = 6` (up to `12`), `max_trackers = 100` (up to `200`), `connect_timeout = 3s`, unlimited upload/download by default, DHT enabled, optional **Seed after finish**.
   - **HTTP (`fastdl`):** Adaptive auto-tuning enabled by default, with `Ultra Fast` / `Fast` / `Balanced` / `Custom` speed profiles.
-- **Whole-Season Downloads & Smart Uploader Priority**
-  - **`↓ SXX`** button beside the season selector queues episodes into categorized folders (`Shows/<Show (Year)>/Season XX/` and `Movies/<Title (Year)>/`).
-  - Prefers torrents over HTTP (with optional HTTP fallback), checks for **season packs** first, then selects the highest-priority consistent uploader across the season with per-episode fallback (`EZTVx` → `QxR` → `NeoNoir` → `KONTRAST` → `ELiTE` → `TGx` → `YTS` → `DHT`, editable order + configurable min seeders).
-- **More Like This**
-  - Balanced Netflix-style 2:3 poster grid below title details; automatically uses an installed AIO Metadata addon (`aiom.similar`) if present, otherwise falls back to public Cinemeta genre/rating similarity (no hardcoded private URLs or API keys).
+- **Whole-Season, Collection & Smart Downloads**
+  - **`↓ SXX`** beside the season selector and **Download collection** (with per-movie checkboxes and synced watched badges) queue organized downloads into `Shows/<Show (Year)>/Season XX/` and `Movies/<Collection Name>/`.
+  - Prefers torrents over HTTP (with automatic HTTP fallback for HTTP-only addon setups), checks for **season packs** first, and includes a fully editable **Uploader priority order** (add/remove/reorder any release group, clear to **Any** to rank purely by quality & seeders, or restore the built-in preset: `EZTVx` → `QxR` → `NeoNoir` → `KONTRAST` → `ELiTE` → `TGx` → `YTS` → `DHT`).
+- **Addon-Agnostic "More Like This" & Collections**
+  - Dynamically discovers similar/recommendation catalogs and movie collection metadata from **any** installed Stremio addon manifest (AIO Metadata, TMDB, Trakt, custom addons, etc.), and falls back cleanly to zero-key public Cinemeta when none are installed.
+- **Auto-Rotating Home Hero & Incognito Mode**
+  - Cycles through unique backdrop titles on Home, supports batch **Mark season / whole show watched or unwatched**, and includes a Reddit-style **Incognito / Anonymous browsing** toggle that keeps all addons active while pausing history, progress, watched marks, and recent searches.
 - **Side-by-Side Install**
   - Uses application ID suffix `.plus` (app label **VeloDL**) so it installs cleanly alongside official StreamDL.
 

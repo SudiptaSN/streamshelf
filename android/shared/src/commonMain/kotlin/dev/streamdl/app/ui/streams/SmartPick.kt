@@ -9,7 +9,7 @@ import dev.streamdl.app.ui.common.formatBytes
 // Addons describe a stream in free text ("Examplio\n1080p", "Some.Show.S01E02.1080p.WEB-DL...",
 // "👤 120 💾 4.1 GB"): everything here is read from that, and what is not said counts as unknown.
 
-/** Default uploader ranking locked to user preference (EZTVx pinned #1). */
+/** Default uploader priority preset (editable/clearable in Settings → Smart & Season Downloads). */
 val DEFAULT_UPLOADER_ORDER = listOf(
     "EZTVx",
     "QxR",
@@ -56,7 +56,7 @@ fun pickStream(streams: List<StreamItem>, wish: SmartWish): StreamItem? = pickSt
  */
 fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
     val ranked = streams.mapNotNull { stream ->
-        val facts = factsOf(stream, wish.title)
+        val facts = factsOf(stream, wish.title, wish.uploaderOrder)
         if (!isAcceptable(stream, facts, wish)) return@mapNotNull null
         val isTorrent = needsPeople(stream)
         if (!isTorrent && wish.preferTorrents && !wish.allowHttpFallback) return@mapNotNull null
@@ -82,7 +82,7 @@ fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
 }
 
 /** True if [stream] may be downloaded for [wish] at all. */
-fun isAcceptable(stream: StreamItem, wish: SmartWish): Boolean = isAcceptable(stream, factsOf(stream, wish.title), wish)
+fun isAcceptable(stream: StreamItem, wish: SmartWish): Boolean = isAcceptable(stream, factsOf(stream, wish.title, wish.uploaderOrder), wish)
 
 /** Detects which preferred uploader matches a stream (e.g. "EZTVx", "QxR", "TGx", "YTS", "DHT"). */
 fun uploaderOf(stream: StreamItem, order: List<String> = DEFAULT_UPLOADER_ORDER): String? {
@@ -151,18 +151,18 @@ fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: Strin
         return "No torrent streams found (HTTP fallback is off)."
     }
     val limit = wish.limitBytes
-    if (limit != null && usable.none { s -> factsOf(s, wish.title).sizeBytes.let { it != null && it <= limit } }) {
+    if (limit != null && usable.none { s -> factsOf(s, wish.title, wish.uploaderOrder).sizeBytes.let { it != null && it <= limit } }) {
         return "No stream under ${(limit + GB / 2) / GB}\u00A0GB. Pick one yourself."
     }
-    if (usable.any { needsPeople(it) && isAcceptable(it, factsOf(it, wish.title), wish, evenAlone = true) }) {
+    if (usable.any { needsPeople(it) && isAcceptable(it, factsOf(it, wish.title, wish.uploaderOrder), wish, evenAlone = true) }) {
         return "No stream with seeders fits your settings. Pick one yourself."
     }
     return "No stream fits your settings. Pick one yourself."
 }
 
 /** "1080p · QxR · 3.2 GB": what was picked, for the message. */
-fun describePick(stream: StreamItem, title: String): String {
-    val facts = factsOf(stream, title)
+fun describePick(stream: StreamItem, title: String, uploaderOrder: List<String> = DEFAULT_UPLOADER_ORDER): String {
+    val facts = factsOf(stream, title, uploaderOrder)
     return listOfNotNull(
         facts.height?.let { if (it == 2160) "4K" else "${it}p" },
         facts.uploader,
@@ -301,7 +301,7 @@ internal class StreamFacts(
     }
 }
 
-internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
+internal fun factsOf(stream: StreamItem, title: String, uploaderOrder: List<String> = DEFAULT_UPLOADER_ORDER): StreamFacts {
     val name = stream.name.orEmpty()
     val description = stream.description.orEmpty()
     val titleWords = words(title)
@@ -327,7 +327,7 @@ internal fun factsOf(stream: StreamItem, title: String): StreamFacts {
         burntInSubtitles = BURNT_IN.any { " $it " in text },
         audio = flagsIn(description) + flagsIn(name) + LANGUAGE_WORDS.filterKeys { " $it " in text }.values,
         severalLanguages = says("multi", "dual", "dual audio", "multi audio", "multi5", "multi6"),
-        uploader = uploaderOf(stream),
+        uploader = uploaderOf(stream, uploaderOrder),
     )
 }
 

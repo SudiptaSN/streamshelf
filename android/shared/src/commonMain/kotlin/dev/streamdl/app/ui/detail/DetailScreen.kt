@@ -644,7 +644,13 @@ fun DetailScreen(
     LaunchedEffect(state.meta?.id, kind) {
         val m = state.meta ?: return@LaunchedEffect
         if (state.channel) return@LaunchedEffect
-        val addonUrls = runCatching { withContext(ioDispatcher) { CoreProvider.await().addons().map { it.transportUrl } } }.getOrDefault(emptyList())
+        val addonUrls = runCatching {
+            withContext(ioDispatcher) {
+                CoreProvider.await().addons()
+                    .filter { "meta" in it.resources || "catalog" in it.resources }
+                    .map { it.transportUrl }
+            }
+        }.getOrDefault(emptyList())
         if (state.isCollection && m.videos.isNotEmpty()) {
             movieCollection = dev.streamdl.app.platform.MovieCollectionInfo(
                 name = m.name,

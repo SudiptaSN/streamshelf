@@ -155,7 +155,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
 
     Box(Modifier.fillMaxSize()) {
         SmallScene(44.dp, 408.dp, 1.5f)
-        Text("StreamDL ${Platform.current.appVersion}", Modifier.padding(start = 142.dp, top = 477.dp), style = MaterialTheme.typography.bodySmall, color = Stage.Mid, maxLines = 1)
+        Text("VeloDL ${Platform.current.appVersion}", Modifier.padding(start = 142.dp, top = 477.dp), style = MaterialTheme.typography.bodySmall, color = Stage.Mid, maxLines = 1)
         Text("Settings", Modifier.padding(start = TvSide, top = 79.dp), style = MaterialTheme.typography.displayMedium, maxLines = 1)
         Column(Modifier.padding(start = 40.dp, top = 150.dp).width(220.dp).focusProperties { onEnter = { runCatching { places.getValue(here).requestFocus() } } }.focusGroup()) {
             Part.entries.forEach { part ->

@@ -279,7 +279,7 @@ private fun Fault(text: String?) {
 
 @Composable
 private fun Welcome(onSignIn: () -> Unit, onGuest: () -> Unit) {
-    Words(if (onTv) "StreamDL" else "Watch now,\nor save it for later", if (onTv) "Watch now, or save it for later." else null) {
+    Words(if (onTv) "VeloDL" else "Watch now,\nor save it for later", if (onTv) "Watch now, or save it for later." else null) {
         MainButton(if (onTv) "Sign in with your phone" else "Sign in with Stremio", onSignIn, modifier = Modifier.remotePlace(rememberRemotePlace(), "sign in", first = true))
         Spacer(Modifier.height(10.dp))
         OtherButton(if (onTv) "Continue without an account" else "Continue as guest", onGuest)
