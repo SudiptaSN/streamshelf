@@ -248,6 +248,43 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }
     }
 
+    override suspend fun postJson(url: String, jsonBody: String, timeoutMs: Int): Pair<Int, String>? = withContext(Dispatchers.IO) {
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return@withContext null
+        val conn = (URL(url).openConnection() as? HttpURLConnection) ?: return@withContext null
+        try {
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "VeloDL/${BuildConfig.VERSION_NAME} (Android)")
+            val payload = jsonBody.toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { reader ->
+                    val sb = StringBuilder()
+                    val buf = CharArray(8192)
+                    val maxChars = 1024 * 1024
+                    while (sb.length < maxChars) {
+                        val n = reader.read(buf)
+                        if (n <= 0) break
+                        sb.append(buf, 0, n)
+                    }
+                    sb.toString()
+                }
+            }.orEmpty()
+            code to body
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     override suspend fun probeTrackerLatencyMs(trackerUrl: String): Int? = withContext(Dispatchers.IO) {
         val parsed = runCatching { Uri.parse(trackerUrl) }.getOrNull() ?: return@withContext -1
         val host = parsed.host?.takeIf { it.isNotBlank() } ?: return@withContext -1

@@ -95,6 +95,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var showCustomTrackers by remember { mutableStateOf(false) }
     var showUploaders by remember { mutableStateOf(false) }
     var showSmartCategorize by remember { mutableStateOf(false) }
+    var showAioPreset by remember { mutableStateOf(false) }
+    var showFontSizeInput by remember { mutableStateOf(false) }
+    val playerPrefs = remember { PlayerPrefs(Platform.current.settings("player")) }
+    var subtitleStyleState by remember { mutableStateOf(playerPrefs.subtitleStyle) }
 
     if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
     else Column(Modifier.fillMaxSize()) {
@@ -111,6 +115,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     if (current != null) PageRow(current.email, start = { Avatar(current, 32.dp) }) { account = true }
                     else PageRow("Sign in", onClick = onSignIn)
                     PageRow("Addons", value = installed.size.takeIf { it > 0 }?.let { "$it installed" }) { AppLinks.browseAddons() }
+                    PageRow("AIOStreams Auto Preset", value = "New config") { showAioPreset = true }
                 }
             }
 
@@ -214,10 +219,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         app.setTorrentPrefs(torrentPrefs.copy(httpAutoTune = it, speedProfile = SpeedProfile.CUSTOM))
                     }
                     if (!torrentPrefs.httpAutoTune) {
-                        ChoiceRow("HTTP parallel files", TorrentPrefs.HTTP_PARALLEL_CHOICES, torrentPrefs.httpParallelFiles, { "$it" }) {
+                        IntChoiceRow("HTTP parallel files", TorrentPrefs.HTTP_PARALLEL_CHOICES, torrentPrefs.httpParallelFiles, { "$it" }, min = 1, max = 16) {
                             app.setTorrentPrefs(torrentPrefs.copy(httpParallelFiles = it, speedProfile = SpeedProfile.CUSTOM))
                         }
-                        ChoiceRow("HTTP connections / file", TorrentPrefs.HTTP_CONNS_CHOICES, torrentPrefs.httpConnsPerFile, { "$it" }) {
+                        IntChoiceRow("HTTP connections / file", TorrentPrefs.HTTP_CONNS_CHOICES, torrentPrefs.httpConnsPerFile, { "$it" }, min = 1, max = 32) {
                             app.setTorrentPrefs(torrentPrefs.copy(httpConnsPerFile = it, speedProfile = SpeedProfile.CUSTOM))
                         }
                     }
@@ -240,22 +245,29 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         "Custom extra trackers",
                         value = torrentPrefs.customTrackers.lines().count { it.isNotBlank() }.takeIf { it > 0 }?.let { "$it added" } ?: "None",
                     ) { showCustomTrackers = true }
-                    ChoiceRow("Max peers per torrent", TorrentPrefs.PEER_CHOICES, torrentPrefs.peerLimit, { "$it" }) {
+                    IntChoiceRow("Max peers per torrent", TorrentPrefs.PEER_CHOICES, torrentPrefs.peerLimit, { "$it" }, min = 10, max = 500) {
                         app.setTorrentPrefs(torrentPrefs.copy(peerLimit = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    ChoiceRow("Parallel torrent files", TorrentPrefs.PARALLEL_CHOICES, torrentPrefs.maxParallelTorrents, { "$it" }) {
+                    IntChoiceRow("Parallel torrent files", TorrentPrefs.PARALLEL_CHOICES, torrentPrefs.maxParallelTorrents, { "$it" }, min = 1, max = 12) {
                         app.setTorrentPrefs(torrentPrefs.copy(maxParallelTorrents = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    ChoiceRow("Peer connect timeout", TorrentPrefs.TIMEOUT_CHOICES, torrentPrefs.connectTimeoutSecs, { "${it}s" }) {
+                    IntChoiceRow("Peer connect timeout", TorrentPrefs.TIMEOUT_CHOICES, torrentPrefs.connectTimeoutSecs, { "${it}s" }, min = 1, max = 15, unit = "s") {
                         app.setTorrentPrefs(torrentPrefs.copy(connectTimeoutSecs = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    ChoiceRow("Upload speed limit", TorrentPrefs.UPLOAD_KBPS_CHOICES, torrentPrefs.uploadLimitKbps, { if (it == 0) "Unlimited" else "$it KB/s" }) {
+                    IntChoiceRow(
+                        "Upload speed limit", TorrentPrefs.UPLOAD_KBPS_CHOICES, torrentPrefs.uploadLimitKbps,
+                        { if (it == 0) "Unlimited" else "$it KB/s" }, min = 0, max = null, unit = "KB/s", zeroNote = "0 = Unlimited",
+                    ) {
                         app.setTorrentPrefs(torrentPrefs.copy(uploadLimitKbps = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    ChoiceRow("Download speed limit", TorrentPrefs.DOWNLOAD_KBPS_CHOICES, torrentPrefs.downloadLimitKbps, { if (it == 0) "Unlimited" else "${it / 1024} MB/s" }) {
+                    IntChoiceRow(
+                        "Download speed limit", TorrentPrefs.DOWNLOAD_KBPS_CHOICES, torrentPrefs.downloadLimitKbps,
+                        { if (it == 0) "Unlimited" else if (it % 1024 == 0) "${it / 1024} MB/s" else "$it KB/s" },
+                        min = 0, max = null, unit = "KB/s", zeroNote = "0 = Unlimited",
+                    ) {
                         app.setTorrentPrefs(torrentPrefs.copy(downloadLimitKbps = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    ChoiceRow("Max trackers / torrent", TorrentPrefs.TRACKER_CAP_CHOICES, torrentPrefs.maxTrackers, { "$it" }) {
+                    IntChoiceRow("Max trackers / torrent", TorrentPrefs.TRACKER_CAP_CHOICES, torrentPrefs.maxTrackers, { "$it" }, min = 10, max = 200) {
                         app.setTorrentPrefs(torrentPrefs.copy(maxTrackers = it, speedProfile = SpeedProfile.CUSTOM))
                     }
                     SwitchRow("Enable DHT", torrentPrefs.dhtEnabled) {
@@ -349,8 +361,8 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                 Card("Smart & Season Downloads") {
                     Platform.current.downloadFolder?.let { FolderSettings(app, it, storage) }
                     val gigabytes = { gb: Int -> if (gb == 0) "No limit" else "$gb\u00A0GB" }
-                    ChoiceRow("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, gigabytes) { app.setSmartPrefs(smart.copy(episodeGb = it)) }
-                    ChoiceRow("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, gigabytes) { app.setSmartPrefs(smart.copy(movieGb = it)) }
+                    IntChoiceRow("Largest episode", SmartPrefs.EPISODE_CHOICES, smart.episodeGb, gigabytes, min = 0, max = null, unit = "GB", zeroNote = "0 = No limit") { app.setSmartPrefs(smart.copy(episodeGb = it)) }
+                    IntChoiceRow("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, gigabytes, min = 0, max = null, unit = "GB", zeroNote = "0 = No limit") { app.setSmartPrefs(smart.copy(movieGb = it)) }
                     ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, { if (it == 2160) "4K" else "${it}p" }) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
                     val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
                     ChoiceRow("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) }
@@ -358,7 +370,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     SwitchRow("Allow HTTP fallback", smart.allowHttpFallback) { app.setSmartPrefs(smart.copy(allowHttpFallback = it)) }
                     SwitchRow("Prefer season packs", smart.preferSeasonPack) { app.setSmartPrefs(smart.copy(preferSeasonPack = it)) }
                     SwitchRow("Skip watched in season download", smart.skipWatchedInSeason) { app.setSmartPrefs(smart.copy(skipWatchedInSeason = it)) }
-                    ChoiceRow("Min preferred seeders", SmartPrefs.SEEDER_CHOICES, smart.minPreferredSeeders, { "$it+" }) { app.setSmartPrefs(smart.copy(minPreferredSeeders = it)) }
+                    IntChoiceRow("Min preferred seeders", SmartPrefs.SEEDER_CHOICES, smart.minPreferredSeeders, { "$it+" }, min = 0, max = null) { app.setSmartPrefs(smart.copy(minPreferredSeeders = it)) }
                     PageRow(
                         "Uploader priority order",
                         value = if (smart.uploaderOrder.isEmpty()) "Any (by seeders)" else smart.uploaderOrder.take(3).joinToString(" > "),
@@ -368,17 +380,16 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
 
             item(key = "player") {
                 Card("Player & Subtitles") {
-                    val prefs = remember { PlayerPrefs(Platform.current.settings("player")) }
-                    var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
-                    var subsOff by remember { mutableStateOf(prefs.subtitlesOffByDefault) }
-                    var swDecoder by remember { mutableStateOf(prefs.preferSoftwareDecoder) }
-                    var showVisualizer by remember { mutableStateOf(prefs.showSourceVisualizer) }
-                    var resizeOrd by remember { mutableStateOf(prefs.resizeModeOrdinal) }
-                    var style by remember { mutableStateOf(prefs.subtitleStyle) }
+                    var swDecoder by remember { mutableStateOf(playerPrefs.preferSoftwareDecoder) }
+                    var showVisualizer by remember { mutableStateOf(playerPrefs.showSourceVisualizer) }
+                    var resizeOrd by remember { mutableStateOf(playerPrefs.resizeModeOrdinal) }
+                    val style = subtitleStyleState
+                    var autoplay by remember { mutableStateOf(playerPrefs.autoplayNext) }
+                    var subsOff by remember { mutableStateOf(playerPrefs.subtitlesOffByDefault) }
 
                     SwitchRow("Play next episode automatically", autoplay) {
                         autoplay = it
-                        prefs.autoplayNext = it
+                        playerPrefs.autoplayNext = it
                     }
                     Text(
                         "Tries local files first, then streams #1 → #2 → #3 automatically. Tap Choose source anytime to pick manually.",
@@ -388,7 +399,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     )
                     SwitchRow("Subtitles off by default", subsOff) {
                         subsOff = it
-                        prefs.subtitlesOffByDefault = it
+                        playerPrefs.subtitlesOffByDefault = it
                     }
                     Text(
                         "Keeps subtitles off until you pick one in the player menu (never disables the picker).",
@@ -398,7 +409,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     )
                     SwitchRow("Source switching visualizer", showVisualizer) {
                         showVisualizer = it
-                        prefs.showSourceVisualizer = it
+                        playerPrefs.showSourceVisualizer = it
                     }
                     Text(
                         "Shows an animated wave visualizer in the player while checking local files and trying fallback streams.",
@@ -408,7 +419,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     )
                     SwitchRow("Prefer software decoder (FFmpeg)", swDecoder) {
                         swDecoder = it
-                        prefs.preferSoftwareDecoder = it
+                        playerPrefs.preferSoftwareDecoder = it
                     }
                     ChoiceRow(
                         "Default video fit",
@@ -417,7 +428,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         { it.words },
                     ) {
                         resizeOrd = it.ordinal
-                        prefs.resizeModeOrdinal = it.ordinal
+                        playerPrefs.resizeModeOrdinal = it.ordinal
                     }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                         Row(
@@ -430,6 +441,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                                 "${style.fontSizeSp} sp",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Palette.Amber,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { showFontSizeInput = true }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
                         }
                         Row(
@@ -441,16 +456,18 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                                 enabled = style.fontSizeSp > SubtitleStyle.MIN_FONT_SP,
                                 onClick = {
                                     val next = (style.fontSizeSp - 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
-                                    style = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
-                                    prefs.subtitleStyle = style
+                                    val updated = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                                    subtitleStyleState = updated
+                                    playerPrefs.subtitleStyle = updated
                                 },
                             ) { Text("−", style = MaterialTheme.typography.titleMedium) }
                             Slider(
                                 value = style.fontSizeSp.toFloat(),
                                 onValueChange = { raw ->
                                     val next = raw.roundToInt().coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
-                                    style = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
-                                    prefs.subtitleStyle = style
+                                    val updated = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                                    subtitleStyleState = updated
+                                    playerPrefs.subtitleStyle = updated
                                 },
                                 valueRange = SubtitleStyle.MIN_FONT_SP.toFloat()..SubtitleStyle.MAX_FONT_SP.toFloat(),
                                 steps = SubtitleStyle.MAX_FONT_SP - SubtitleStyle.MIN_FONT_SP - 1,
@@ -465,32 +482,40 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                                 enabled = style.fontSizeSp < SubtitleStyle.MAX_FONT_SP,
                                 onClick = {
                                     val next = (style.fontSizeSp + 1).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
-                                    style = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
-                                    prefs.subtitleStyle = style
+                                    val updated = style.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                                    subtitleStyleState = updated
+                                    playerPrefs.subtitleStyle = updated
                                 },
                             ) { Text("+", style = MaterialTheme.typography.titleMedium) }
                         }
                     }
                     ChoiceRow("Subtitle color", SubtitleColor.entries, style.color, { it.label }) {
-                        style = style.copy(color = it)
-                        prefs.subtitleStyle = style
+                        val updated = style.copy(color = it)
+                        subtitleStyleState = updated
+                        playerPrefs.subtitleStyle = updated
                     }
                     ChoiceRow("Subtitle background", SubtitleBgStyle.entries, style.bgStyle, { it.label }) {
-                        style = style.copy(bgStyle = it, background = it != SubtitleBgStyle.OUTLINE)
-                        prefs.subtitleStyle = style
+                        val updated = style.copy(bgStyle = it, background = it != SubtitleBgStyle.OUTLINE)
+                        subtitleStyleState = updated
+                        playerPrefs.subtitleStyle = updated
                     }
-                    ChoiceRow(
+                    IntChoiceRow(
                         "Subtitle position",
                         listOf(0, 5, 10, 15, 20, 25),
                         style.bottomOffsetPct,
                         { "$it%" },
+                        min = 0,
+                        max = 50,
+                        unit = "%",
                     ) {
-                        style = style.copy(bottomOffsetPct = it)
-                        prefs.subtitleStyle = style
+                        val updated = style.copy(bottomOffsetPct = it)
+                        subtitleStyleState = updated
+                        playerPrefs.subtitleStyle = updated
                     }
                     SwitchRow("Bold subtitles", style.bold) {
-                        style = style.copy(bold = it)
-                        prefs.subtitleStyle = style
+                        val updated = style.copy(bold = it)
+                        subtitleStyleState = updated
+                        playerPrefs.subtitleStyle = updated
                     }
                 }
             }
@@ -532,6 +557,23 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     Platform.current.downloadFolder?.let { MoveQuestion(app, it, storage) }
     val current = user
     if (account && current != null) AccountSheet(app, current, onDismiss = { account = false })
+    if (showAioPreset) AioStreamsPresetDialog(app) { showAioPreset = false }
+    if (showFontSizeInput) {
+        IntInputDialog(
+            title = "Subtitle font size",
+            initialValue = subtitleStyleState.fontSizeSp,
+            min = SubtitleStyle.MIN_FONT_SP,
+            max = SubtitleStyle.MAX_FONT_SP,
+            unit = "sp",
+            onDismiss = { showFontSizeInput = false },
+            onConfirm = { next ->
+                showFontSizeInput = false
+                val updated = subtitleStyleState.copy(size = SubtitleSize.nearest(next), fontSizeSp = next)
+                subtitleStyleState = updated
+                playerPrefs.subtitleStyle = updated
+            },
+        )
+    }
     if (showTrackers) TrackersSheet(app) { showTrackers = false }
     if (showSmartCategorize) {
         SmartCategorizeDialog(

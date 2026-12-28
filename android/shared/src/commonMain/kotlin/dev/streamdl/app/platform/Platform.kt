@@ -145,6 +145,9 @@ interface AppPlatform {
     /** Plain HTTP GET returning UTF-8 response body, or null on failure. */
     suspend fun fetchText(url: String, timeoutMs: Int = 12_000): String? = null
 
+    /** Plain HTTP POST with JSON body, returning `(statusCode, responseBody)`, or null on network error. */
+    suspend fun postJson(url: String, jsonBody: String, timeoutMs: Int = 15_000): Pair<Int, String>? = null
+
     /** Quick reachability/latency probe for a tracker URL (returns ms, -1 on failure, null if unsupported). */
     suspend fun probeTrackerLatencyMs(trackerUrl: String): Int? = null
 

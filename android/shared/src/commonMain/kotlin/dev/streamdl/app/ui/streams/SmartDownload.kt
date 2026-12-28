@@ -82,7 +82,8 @@ data class SmartPrefs(
 class SmartPrefsStore(private val store: KeyValueStore) {
     fun load(): SmartPrefs {
         val usual = SmartPrefs()
-        fun number(key: String, choices: List<Int>, default: Int) = store.getString(key)?.toIntOrNull()?.takeIf { it in choices } ?: default
+        fun number(key: String, min: Int, default: Int) = store.getString(key)?.toIntOrNull()?.takeIf { it >= min } ?: default
+        fun exact(key: String, choices: List<Int>, default: Int) = store.getString(key)?.toIntOrNull()?.takeIf { it in choices } ?: default
         // Preserve an intentionally cleared empty list ("") separately from an unset key (null).
         val rawUploaders = store.getString(KEY_UPLOADERS)
         val savedOrder = if (rawUploaders == null) {
@@ -95,15 +96,15 @@ class SmartPrefsStore(private val store: KeyValueStore) {
                 .distinct()
         }
         return SmartPrefs(
-            episodeGb = number(KEY_EPISODE, SmartPrefs.EPISODE_CHOICES, usual.episodeGb),
-            movieGb = number(KEY_MOVIE, SmartPrefs.MOVIE_CHOICES, usual.movieGb),
-            maxHeight = number(KEY_HEIGHT, SmartPrefs.HEIGHT_CHOICES, usual.maxHeight),
+            episodeGb = number(KEY_EPISODE, 0, usual.episodeGb),
+            movieGb = number(KEY_MOVIE, 0, usual.movieGb),
+            maxHeight = exact(KEY_HEIGHT, SmartPrefs.HEIGHT_CHOICES, usual.maxHeight),
             subtitles = store.getString(KEY_SUBTITLES)?.takeIf { saved -> SmartPrefs.SUBTITLE_CHOICES.any { it.first == saved } } ?: usual.subtitles,
             preferTorrents = store.getBoolean(KEY_PREFER_TORRENTS, usual.preferTorrents),
             allowHttpFallback = store.getBoolean(KEY_HTTP_FALLBACK, usual.allowHttpFallback),
             preferSeasonPack = store.getBoolean(KEY_SEASON_PACK, usual.preferSeasonPack),
             skipWatchedInSeason = store.getBoolean(KEY_SKIP_WATCHED, usual.skipWatchedInSeason),
-            minPreferredSeeders = number(KEY_MIN_SEEDERS, SmartPrefs.SEEDER_CHOICES, usual.minPreferredSeeders),
+            minPreferredSeeders = number(KEY_MIN_SEEDERS, 0, usual.minPreferredSeeders),
             uploaderOrder = savedOrder,
         )
     }

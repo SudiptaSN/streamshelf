@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,12 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.ui.common.AlertDialog
 import dev.streamdl.app.ui.common.Button
 import dev.streamdl.app.ui.common.DropdownMenuItem
 import dev.streamdl.app.ui.common.Menu
+import dev.streamdl.app.ui.common.TextButton
 import dev.streamdl.app.ui.common.markIn
 import dev.streamdl.app.ui.common.shade
 import dev.streamdl.app.ui.icons.Icons
@@ -110,6 +115,102 @@ internal fun MenuRow(name: String, value: String, items: List<MenuItem>) {
 @Composable
 internal fun <T> ChoiceRow(name: String, choices: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) =
     MenuRow(name, label(chosen), choices.map { choice -> MenuItem(label(choice), chosen = choice == chosen) { onChoose(choice) } })
+
+/** Integer preset row with a `"Custom…"` keyboard input dialog that shows limits (or allows any integer when [max] is null). */
+@Composable
+internal fun IntChoiceRow(
+    name: String,
+    choices: List<Int>,
+    chosen: Int,
+    label: (Int) -> String,
+    min: Int = 0,
+    max: Int? = null,
+    unit: String = "",
+    zeroNote: String? = null,
+    onChoose: (Int) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    val customChosen = chosen !in choices
+    val items = choices.map { choice ->
+        MenuItem(label(choice), chosen = choice == chosen) { onChoose(choice) }
+    } + MenuItem(
+        if (customChosen) "Custom (${label(chosen)})…" else "Custom…",
+        chosen = customChosen,
+    ) { editing = true }
+    MenuRow(name, label(chosen), items)
+    if (editing) {
+        IntInputDialog(
+            title = name,
+            initialValue = chosen,
+            min = min,
+            max = max,
+            unit = unit,
+            zeroNote = zeroNote,
+            onDismiss = { editing = false },
+            onConfirm = {
+                editing = false
+                onChoose(it)
+            },
+        )
+    }
+}
+
+@Composable
+internal fun IntInputDialog(
+    title: String,
+    initialValue: Int,
+    min: Int = 0,
+    max: Int? = null,
+    unit: String = "",
+    zeroNote: String? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var draft by remember(initialValue) { mutableStateOf(initialValue.toString()) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val unitSuffix = if (unit.isNotBlank()) " $unit" else ""
+    val hint = buildString {
+        if (max != null) append("Limit: $min–$max$unitSuffix.")
+        else append("No upper limit — enter any integer ≥ $min$unitSuffix.")
+        if (!zeroNote.isNullOrBlank()) append(" ($zeroNote)")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.DialogSurface,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { raw ->
+                        draft = raw.filter { it.isDigit() }
+                        err = null
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    suffix = if (unit.isNotBlank()) ({ Text(unit) }) else null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                err?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Rose) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = shade(Palette.TextDim)) }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val parsed = draft.toIntOrNull()
+                when {
+                    parsed == null -> err = "Enter a valid whole number."
+                    parsed < min -> err = "Minimum is $min$unitSuffix."
+                    max != null && parsed > max -> err = "Maximum is $max$unitSuffix."
+                    else -> onConfirm(parsed)
+                }
+            }) { Text("Save") }
+        },
+    )
+}
 
 /** On or off: the whole row is the switch. */
 @Composable

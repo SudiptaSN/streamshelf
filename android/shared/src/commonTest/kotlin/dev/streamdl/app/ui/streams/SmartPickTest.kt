@@ -231,6 +231,8 @@ class SmartPickTest {
         prefs.save(mine)
         assertEquals(mine, prefs.load())
         store.values["smart_episode_gb"] = "77"
+        assertEquals(77, prefs.load().episodeGb)
+        store.values["smart_episode_gb"] = "-5"
         assertEquals(5, prefs.load().episodeGb)
 
         val episode = MetaSnapshot("tt1", "series", "Some Show", null, null, null, null, "tt1:1:2", 1, 2, null, null, null)
