@@ -51,22 +51,26 @@ object AioStreamsPreset {
         includeFamilyVariant: Boolean = true,
     ): String {
         val presets = buildList {
-            add("""{"type":"torrents-db","enabled":true,"options":{"name":"TorrentsDB","timeout":5000,"resources":["stream"],"mediaTypes":[]}}""")
-            add("""{"type":"meteor","enabled":true,"options":{"name":"Meteor","timeout":5000,"resources":["stream"],"mediaTypes":[]}}""")
-            add("""{"type":"stremthruTorz","enabled":true,"options":{"name":"STorz","timeout":5000,"resources":["stream"],"mediaTypes":[]}}""")
-            add("""{"type":"mediafusion","enabled":true,"options":{"name":"MediaFusion","timeout":5000,"resources":["stream"],"mediaTypes":[]}}""")
+            add("""{"type":"torrents-db","instanceId":"a15","enabled":true,"options":{"name":"TorrentsDB","timeout":5000,"resources":["stream"],"mediaTypes":[],"providers":[],"includeP2P":true,"useMultipleInstances":false}}""")
+            add("""{"type":"meteor","instanceId":"064","enabled":true,"options":{"name":"Meteor","timeout":5000,"resources":["stream"],"includeP2P":true,"removeTrash":true,"useMultipleInstances":false,"mediaTypes":[]}}""")
+            add("""{"type":"stremthruTorz","instanceId":"bb9","enabled":true,"options":{"name":"STorz","timeout":5000,"resources":["stream"],"mediaTypes":[],"includeP2P":true,"useMultipleInstances":false}}""")
+            add("""{"type":"mediafusion","instanceId":"276","enabled":true,"options":{"name":"MediaFusion","timeout":5000,"resources":["stream"],"useCachedResultsOnly":false,"enableWatchlistCatalogs":false,"downloadViaBrowser":false,"contributorStreams":false,"certificationLevelsFilter":[],"nudityFilter":[],"mediaTypes":[]}}""")
             if (includeHttpFallback) {
-                add("""{"type":"hdhub","enabled":true,"options":{"name":"HdHub","timeout":5000,"resources":["stream"],"mediaTypes":[]}}""")
+                add("""{"type":"hdhub","instanceId":"29a","enabled":true,"options":{"name":"HdHub","timeout":5000,"resources":["stream"],"mediaTypes":[],"tb_only":false}}""")
             }
-            add("""{"type":"opensubtitles-v3-plus","enabled":true,"options":{"name":"OpenSubtitles V3+","timeout":5000,"resources":["subtitles"]}}""")
-            add("""{"type":"cinemeta","enabled":true,"options":{"name":"Cinemeta","timeout":15000,"resources":["meta"]}}""")
-            add("""{"type":"tmdb-addon","enabled":true,"options":{"name":"The Movie Database","timeout":20000,"resources":["catalog","meta"]}}""")
-            add("""{"type":"tmdb-collections","enabled":true,"options":{"name":"TMDB Collections","timeout":20000,"resources":["catalog","meta"]}}""")
-            add("""{"type":"streaming-catalogs","enabled":true,"options":{"name":"Streaming Catalogs","timeout":20000,"resources":["catalog"],"catalogs":["nfx","hbm","dnp","amp","atp"]}}""")
+            add("""{"type":"opensubtitles-v3-plus","instanceId":"262","enabled":true,"options":{"name":"OpenSubtitles V3+","timeout":5000,"resources":["subtitles"],"language":["en"],"sources":"all","includeAiTranslated":false,"movieHashPlusAutoAdjustment":true}}""")
+            add("""{"type":"cinemeta","instanceId":"c3e","enabled":true,"options":{"name":"Cinemeta","timeout":15000,"resources":["meta"]}}""")
+            add("""{"type":"tmdb-addon","instanceId":"529","enabled":true,"options":{"name":"The Movie Database","timeout":20000,"resources":["catalog","meta"],"Enable Adult Content":false,"hideEpisodeThumbnails":false,"provideImdbId":true,"language":"en-US"}}""")
+            add("""{"type":"tmdb-collections","instanceId":"b6c","enabled":true,"options":{"name":"TMDB Collections","timeout":20000,"resources":["catalog","meta","stream"],"enableAdultContent":false,"enableSearch":true,"enableCollectionFromMovie":false,"moveStreamLinkToTop":true,"language":"en"}}""")
+            add("""{"type":"streaming-catalogs","instanceId":"0b6","enabled":true,"options":{"name":"Streaming Catalogs","timeout":20000,"resources":["catalog"],"catalogs":["nfx","hbm","dnp","amp","atp"]}}""")
         }.joinToString(",")
 
         val variantsJson = if (includeFamilyVariant) {
-            """[{"id":"family","name":"Family (Hindi/Bengali)","enabled":true,"description":"Hindi, Bengali & Dual Audio streams without Home clutter."}]"""
+            val familyScript = "# Hindi, Bengali & Dual Audio streams without Home clutter.\n" +
+                "set addonName = \"VeloDL Family\"\n" +
+                "set preferredLanguages = [\"Hindi\", \"Bengali\", \"Dual Audio\", \"Multi\", \"English\", \"Original\", \"Unknown\"]\n" +
+                "set excludedLanguages = []"
+            """[{"id":"family","name":"Family (Hindi/Bengali)","script":${jsonStr(familyScript)}}]"""
         } else {
             "[]"
         }
@@ -142,7 +146,7 @@ object AioStreamsPreset {
     private val UUID_REGEX = Regex(""""uuid"\s*:\s*"([^"]+)"""")
     private val ENC_PASS_REGEX = Regex(""""encryptedPassword"\s*:\s*"([^"]+)"""")
     private val MANIFEST_REGEX = Regex(""""manifest(?:Url)?"\s*:\s*"([^"]+)"""")
-    private val ERROR_MSG_REGEX = Regex(""""(?:message|error|detail)"\s*:\s*"([^"]+)"""")
+    private val ERROR_MSG_REGEX = Regex(""""(?:message|error|detail)"\s*:\s*"((?:\\.|[^"\\])*)"""")
 
     /** Parses the `POST /api/v1/user` JSON response without extra serialization deps. */
     fun parseCreateUserResponse(instanceUrl: String, responseBody: String): CreatedAccount? {
@@ -163,8 +167,31 @@ object AioStreamsPreset {
         )
     }
 
+    private fun unescapeJson(s: String): String = buildString(s.length) {
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch == '\\' && i + 1 < s.length) {
+                when (val next = s[i + 1]) {
+                    'n' -> append('\n')
+                    'r' -> append('\r')
+                    't' -> append(' ')
+                    '"' -> append('"')
+                    '\\' -> append('\\')
+                    '/' -> append('/')
+                    else -> append(next)
+                }
+                i += 2
+            } else {
+                append(ch)
+                i++
+            }
+        }
+    }
+
     fun parseErrorMessage(responseBody: String, statusCode: Int): String {
-        val detail = ERROR_MSG_REGEX.find(responseBody)?.groupValues?.getOrNull(1)?.take(180)
+        val raw = ERROR_MSG_REGEX.find(responseBody)?.groupValues?.getOrNull(1)
+        val detail = raw?.let(::unescapeJson)?.trim()?.take(600)
         return if (!detail.isNullOrBlank()) "$detail (HTTP $statusCode)" else "Server returned HTTP $statusCode"
     }
 }

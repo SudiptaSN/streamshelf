@@ -23,6 +23,10 @@ class AioStreamsPresetTest {
         assertTrue("tmdb-addon" in low)
         assertTrue("streaming-catalogs" in low)
         assertTrue("family" in low)
+        assertTrue(""""instanceid":""" in low)
+        assertTrue(""""includep2p":true""" in low)
+        assertTrue(""""script":""" in low)
+        assertFalse(""""description":"hindi""" in low)
 
         // Explicitly excluded from the preset + zero personal leakage.
         assertFalse("f1" in low)
@@ -62,6 +66,10 @@ class AioStreamsPresetTest {
         assertEquals(
             "Signups disabled (HTTP 403)",
             AioStreamsPreset.parseErrorMessage("""{"error":"Signups disabled"}""", 403),
+        )
+        assertEquals(
+            "line 1\nline \"2\" (HTTP 400)",
+            AioStreamsPreset.parseErrorMessage("""{"error":{"message":"line 1\nline \"2\""}}""", 400),
         )
     }
 

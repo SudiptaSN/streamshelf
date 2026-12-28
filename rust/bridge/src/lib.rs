@@ -626,7 +626,8 @@ impl Bridge {
     /// start before completion. Torrents share the running local torrent session; HTTP URLs stream
     /// progressively without touching the staging folder.
     pub async fn open_download(&self, download_id: String) -> Result<PlayableStream, CoreError> {
-        self.downloads.open_active(download_id).await
+        let d = self.downloads.clone();
+        on_runtime_or_stop(async move { d.open_active(download_id).await }).await
     }
 
     /// Download state of a title's videos (queued, downloading, downloaded), for the small
