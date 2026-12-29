@@ -115,6 +115,8 @@ import dev.streamdl.app.ui.common.remotePlace
 import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.settings.FeedState
+import dev.streamdl.app.ui.settings.applyFeedPrefs
 import dev.streamdl.app.ui.episodes.NewMark
 import dev.streamdl.app.ui.icons.Close
 import dev.streamdl.app.ui.icons.CloudOff
@@ -308,6 +310,7 @@ class HomeViewModel : ViewModel() {
     /** Puts the board's rows on screen. [final]: the load is over. */
     private fun showBoard(final: Boolean, filling: Boolean = false, error: String? = null) {
         val rows = board.rows
+        if (rows.isNotEmpty()) FeedState.recordHomeRows(rows)
         _state.update {
             // The picture stays, also while the first rows come in (it would change under the finger);
             // after a pull to refresh it is chosen anew.
@@ -357,6 +360,11 @@ fun HomeScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
+    FeedState.ensureLoaded()
+    val feedPrefs by FeedState.prefs.collectAsStateWithLifecycle()
+    val shownRows = remember(state.rows, feedPrefs.hiddenHomeRows, feedPrefs.homeRowOrder) {
+        applyFeedPrefs(state.rows, feedPrefs)
+    }
 
     val listState = rememberLazyListState()
     // A tap on the Home tab while Home is shown: back to the top.
@@ -452,7 +460,7 @@ fun HomeScreen(
                 )
                 onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
                 else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-                    val carouselItems = state.featuredItems.ifEmpty { listOfNotNull(state.featured) }
+                    val carouselItems = if (feedPrefs.showFeatured) state.featuredItems.ifEmpty { listOfNotNull(state.featured) } else emptyList()
                     if (carouselItems.isNotEmpty()) {
                         item(key = "featured", contentType = "featured") {
                             FeaturedCarousel(carouselItems, remote = remote, onOpen = { item ->
@@ -461,7 +469,7 @@ fun HomeScreen(
                             })
                         }
                     }
-                    if (state.continueWatching.isNotEmpty()) {
+                    if (feedPrefs.showContinueWatching && state.continueWatching.isNotEmpty()) {
                         item(key = "continue", contentType = "continue") {
                             Titled {
                                 SectionLabel("Continue watching")
@@ -469,7 +477,7 @@ fun HomeScreen(
                             }
                         }
                     }
-                    items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
+                    items(shownRows, key = { it.id }, contentType = { "row" }) { row ->
                         Titled {
                             SectionLabel(row.title) {
                                 val query = row.discover
@@ -484,7 +492,7 @@ fun HomeScreen(
                                             TitleCache.tapped(item)
                                             onOpen(item.kind, item.id)
                                         },
-                                        modifier = Modifier.remotePlace(remote, "${row.id}:${item.id}", first = state.featured == null && row === state.rows.first() && item === row.items.first()),
+                                        modifier = Modifier.remotePlace(remote, "${row.id}:${item.id}", first = state.featured == null && row === shownRows.first() && item === row.items.first()),
                                     )
                                 }
                             }

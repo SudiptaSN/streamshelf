@@ -576,13 +576,17 @@ class PlayerActivity : ComponentActivity() {
             preferSoftware = prefs.preferSoftwareDecoder,
             localFile = localFile,
             subtitleDelayMs = { ui.subtitleDelayMs },
+            preferredAudioLanguage = prefs.preferredAudioLanguage,
+            seekStepMs = prefs.seekStepSecs * 1_000L,
+            tunnelingEnabled = prefs.tunnelingEnabled,
         )
         this.player = player
         live?.release()
         live = LiveKeeper(player, request.kind, LIVE_RETRY_MS, liveOwner).also(player::addListener)
         player.addListener(listener)
         player.addAnalyticsListener(decoderLog)
-        if (choices.speed != 1f) player.setPlaybackSpeed(choices.speed)
+        val initialSpeed = if (choices.speed != 1f) choices.speed else prefs.defaultSpeed
+        if (initialSpeed != 1f) player.setPlaybackSpeed(initialSpeed)
         return player
     }
 
@@ -651,7 +655,7 @@ class PlayerActivity : ComponentActivity() {
             }
             view.findViewById<View>(androidx.media3.ui.R.id.exo_subtitle)?.setOnClickListener { openMenu(PlayerMenu.SUBTITLES) }
             view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.setOnClickListener { openMenu(PlayerMenu.SETTINGS) }
-            val step = (SEEK_STEP_MS / 1000).toInt()
+            val step = prefs?.seekStepSecs ?: (SEEK_STEP_MS / 1000).toInt()
             speakAs(view.findViewById(androidx.media3.ui.R.id.exo_rew_with_amount), "Rewind $step seconds")
             speakAs(view.findViewById(androidx.media3.ui.R.id.exo_ffwd_with_amount), "Forward $step seconds")
             speakAs(view.findViewById(androidx.media3.ui.R.id.exo_subtitle), "Subtitles")
@@ -922,7 +926,7 @@ class PlayerActivity : ComponentActivity() {
                     val player = player ?: return false
                     if (!loaded || failed || ui.inPip) return false
                     val seeks = live?.let { !it.live || it.window } != false
-                    val stepSec = (SEEK_STEP_MS / 1000).toInt()
+                    val stepSec = prefs?.seekStepSecs ?: (SEEK_STEP_MS / 1000).toInt()
                     when {
                         !seeks -> if (player.playWhenReady) player.pause() else player.play()
                         e.x < view.width * 0.4f -> {

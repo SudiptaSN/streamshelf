@@ -45,8 +45,11 @@ import dev.streamdl.app.bridge.StreamItem
 import dev.streamdl.app.bridge.StreamSource
 import dev.streamdl.app.platform.IncognitoState
 import dev.streamdl.app.platform.Platform
+import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.PictureFit
 import dev.streamdl.app.player.PlayerPrefs
+import dev.streamdl.app.player.speedLabel
+import dev.streamdl.app.ui.detail.TitleCache
 import dev.streamdl.app.player.SubtitleBgStyle
 import dev.streamdl.app.player.SubtitleColor
 import dev.streamdl.app.player.SubtitleSize
@@ -97,6 +100,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var showSmartCategorize by remember { mutableStateOf(false) }
     var showAioPreset by remember { mutableStateOf(false) }
     var showFontSizeInput by remember { mutableStateOf(false) }
+    var showHomeFeed by remember { mutableStateOf(false) }
+    var showDiscoverFeed by remember { mutableStateOf(false) }
+    FeedState.ensureLoaded()
+    val feedPrefs by FeedState.prefs.collectAsStateWithLifecycle()
     val playerPrefs = remember { PlayerPrefs(Platform.current.settings("player")) }
     var subtitleStyleState by remember { mutableStateOf(playerPrefs.subtitleStyle) }
 
@@ -204,6 +211,28 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         }
                     }
                     Spacer(Modifier.size(4.dp))
+                }
+            }
+
+            item(key = "feed") {
+                Card("Home & Discover Feed") {
+                    SwitchRow("Featured hero carousel", feedPrefs.showFeatured) {
+                        FeedState.update(feedPrefs.copy(showFeatured = it))
+                    }
+                    SwitchRow("Continue watching on Home", feedPrefs.showContinueWatching) {
+                        FeedState.update(feedPrefs.copy(showContinueWatching = it))
+                    }
+                    SwitchRow("Blur unwatched episode thumbnails", feedPrefs.blurUnwatchedThumbs) {
+                        FeedState.update(feedPrefs.copy(blurUnwatchedThumbs = it))
+                    }
+                    val homeSummary = when {
+                        feedPrefs.hiddenHomeRows.isNotEmpty() -> "${feedPrefs.hiddenHomeRows.size} hidden"
+                        feedPrefs.homeRowOrder.isNotEmpty() -> "Custom order"
+                        else -> "Default"
+                    }
+                    PageRow("Customize Home rows", value = homeSummary) { showHomeFeed = true }
+                    val discoverSummary = if (feedPrefs.hiddenDiscoverCatalogs.isNotEmpty()) "${feedPrefs.hiddenDiscoverCatalogs.size} hidden" else "All shown"
+                    PageRow("Customize Discover catalogs", value = discoverSummary) { showDiscoverFeed = true }
                 }
             }
 
@@ -386,6 +415,13 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     val style = subtitleStyleState
                     var autoplay by remember { mutableStateOf(playerPrefs.autoplayNext) }
                     var subsOff by remember { mutableStateOf(playerPrefs.subtitlesOffByDefault) }
+                    var audioLang by remember { mutableStateOf(playerPrefs.preferredAudioLanguage) }
+                    var subLang by remember { mutableStateOf(playerPrefs.subtitleLanguage.orEmpty()) }
+                    var seekStep by remember { mutableStateOf(playerPrefs.seekStepSecs) }
+                    var defaultSpeed by remember { mutableStateOf(playerPrefs.defaultSpeed) }
+                    var tunneling by remember { mutableStateOf(playerPrefs.tunnelingEnabled) }
+                    var alwaysExternal by remember { mutableStateOf(playerPrefs.alwaysExternalPlayer) }
+                    val langLabels = remember { PlayerPrefs.LANGUAGE_CHOICES.toMap() }
 
                     SwitchRow("Play next episode automatically", autoplay) {
                         autoplay = it
@@ -397,9 +433,29 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         color = Palette.TextFaint,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                     )
+                    ChoiceRow(
+                        "Preferred audio language",
+                        PlayerPrefs.LANGUAGE_CHOICES.map { it.first },
+                        audioLang,
+                        { langLabels[it] ?: it },
+                    ) {
+                        audioLang = it
+                        playerPrefs.preferredAudioLanguage = it
+                    }
                     SwitchRow("Subtitles off by default", subsOff) {
                         subsOff = it
                         playerPrefs.subtitlesOffByDefault = it
+                    }
+                    if (!subsOff) {
+                        ChoiceRow(
+                            "Preferred subtitle language",
+                            PlayerPrefs.LANGUAGE_CHOICES.map { it.first },
+                            subLang,
+                            { langLabels[it] ?: it },
+                        ) {
+                            subLang = it
+                            playerPrefs.subtitleLanguage = it
+                        }
                     }
                     Text(
                         "Keeps subtitles off until you pick one in the player menu (never disables the picker).",
@@ -407,6 +463,35 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         color = Palette.TextFaint,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                     )
+                    IntChoiceRow(
+                        "Seek step (double-tap / buttons)",
+                        PlayerPrefs.SEEK_STEP_CHOICES,
+                        seekStep,
+                        { "${it}s" },
+                        min = 1,
+                        max = 120,
+                        unit = "s",
+                    ) {
+                        seekStep = it
+                        playerPrefs.seekStepSecs = it
+                    }
+                    ChoiceRow(
+                        "Default playback speed",
+                        PlayerPrefs.SPEED_CHOICES,
+                        defaultSpeed,
+                        ::speedLabel,
+                    ) {
+                        defaultSpeed = it
+                        playerPrefs.defaultSpeed = it
+                    }
+                    SwitchRow("Hardware tunneling (4K/HDR)", tunneling) {
+                        tunneling = it
+                        playerPrefs.tunnelingEnabled = it
+                    }
+                    SwitchRow("Always open in external player", alwaysExternal) {
+                        alwaysExternal = it
+                        playerPrefs.alwaysExternalPlayer = it
+                    }
                     SwitchRow("Source switching visualizer", showVisualizer) {
                         showVisualizer = it
                         playerPrefs.showSourceVisualizer = it
@@ -520,6 +605,23 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                 }
             }
 
+            item(key = "cache") {
+                Card("Cache & Maintenance") {
+                    PageRow("Clear image & metadata cache", value = "Free memory/disk") {
+                        TitleCache.clear()
+                        AddonSubtitles.clear()
+                        Platform.current.clearMediaCache()
+                        app.say("Cache cleared")
+                    }
+                    Text(
+                        "Clears cached posters, title details, and subtitle lookups without affecting downloads or watch history.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+            }
+
             item(key = "about") {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("VeloDL ${Platform.current.appVersion}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
@@ -558,6 +660,8 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     val current = user
     if (account && current != null) AccountSheet(app, current, onDismiss = { account = false })
     if (showAioPreset) AioStreamsPresetDialog(app) { showAioPreset = false }
+    if (showHomeFeed) HomeFeedCustomizeDialog(feedPrefs, onChange = FeedState::update) { showHomeFeed = false }
+    if (showDiscoverFeed) DiscoverCustomizeDialog(feedPrefs, onChange = FeedState::update) { showDiscoverFeed = false }
     if (showFontSizeInput) {
         IntInputDialog(
             title = "Subtitle font size",

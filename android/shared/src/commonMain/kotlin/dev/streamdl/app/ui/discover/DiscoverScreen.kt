@@ -72,6 +72,8 @@ import dev.streamdl.app.ui.common.retryOnReconnect
 import dev.streamdl.app.ui.common.showsAsText
 import dev.streamdl.app.ui.common.windowDp
 import dev.streamdl.app.ui.detail.TitleCache
+import dev.streamdl.app.ui.settings.FeedState
+import dev.streamdl.app.ui.settings.applyDiscoverPrefs
 import dev.streamdl.app.ui.icons.CloudOff
 import dev.streamdl.app.ui.icons.Extension
 import dev.streamdl.app.ui.icons.House
@@ -167,7 +169,11 @@ class DiscoverViewModel(private val takes: (kind: String) -> Boolean = { true },
         viewModelScope.launch {
             try {
                 val core = CoreProvider.await()
-                val catalogs = withContext(ioDispatcher) { core.discoverCatalogs().filter { takes(it.kind) }.distinctBy { it.key() } }
+                val allCatalogs = withContext(ioDispatcher) { core.discoverCatalogs().filter { takes(it.kind) }.distinctBy { it.key() } }
+                val allLabels = chipLabels(allCatalogs)
+                FeedState.recordDiscoverCatalogs(allCatalogs.map { c -> c.key() to "${Kinds.label(c.kind)} · ${allLabels[c.key()] ?: c.name}" })
+                FeedState.ensureLoaded()
+                val catalogs = applyDiscoverPrefs(allCatalogs, FeedState.prefs.value, DiscoverCatalog::key)
                 val kinds = catalogs.map { it.kind }.distinct()
                 val old = _state.value
                 _state.update { it.copy(ready = true, catalogs = catalogs, kinds = kinds, error = null) }
@@ -277,6 +283,11 @@ fun DiscoverScreen(
     vm: DiscoverViewModel = viewModel { DiscoverViewModel(takes = { !onTv || !isTelevision(it) }) },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    FeedState.ensureLoaded()
+    val feedPrefs by FeedState.prefs.collectAsStateWithLifecycle()
+    LaunchedEffect(feedPrefs.hiddenDiscoverCatalogs) {
+        if (state.ready) vm.loadCatalogs()
+    }
     val pending by app.pendingDiscover.collectAsStateWithLifecycle()
     LaunchedEffect(pending) {
         pending?.let {

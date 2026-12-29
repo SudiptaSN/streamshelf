@@ -46,11 +46,20 @@ enum class LibrarySort(val label: String) {
 }
 
 /** What the Library shows of the user's titles. [kind] null: every type. [watched] null: both. */
-data class LibraryFilter(val kind: String? = null, val watched: Boolean? = null, val sort: LibrarySort = LibrarySort.LastWatched) {
+data class LibraryFilter(
+    val kind: String? = null,
+    val watched: Boolean? = null,
+    val sort: LibrarySort = LibrarySort.LastWatched,
+    val inProgress: Boolean = false,
+) {
 
     /** [items] as the core gives them: the one watched (or added) last first. */
     fun of(items: List<LibraryItem>): List<LibraryItem> {
-        val shown = items.filter { (kind == null || it.kind == kind) && (watched == null || (it.timesWatched > 0) == watched) }
+        val shown = items.filter {
+            (kind == null || it.kind == kind) &&
+                (watched == null || (it.timesWatched > 0) == watched) &&
+                (!inProgress || (it.progress > 0f && it.timesWatched == 0))
+        }
         return when (sort) {
             LibrarySort.LastWatched -> shown
             LibrarySort.Name -> shown.sortedBy { it.name.trim().lowercase() }
@@ -75,12 +84,14 @@ class LibraryFilterStore(private val store: KeyValueStore) {
     fun load() = LibraryFilter(
         kind = store.getString("kind"),
         watched = store.getString("watched")?.toBooleanStrictOrNull(),
+        inProgress = store.getBoolean("in_progress", false),
         sort = LibrarySort.entries.firstOrNull { it.name == store.getString("sort") } ?: LibrarySort.LastWatched,
     )
 
     fun save(filter: LibraryFilter) {
         store.putString("kind", filter.kind)
         store.putString("watched", filter.watched?.toString())
+        store.putBoolean("in_progress", filter.inProgress)
         store.putString("sort", filter.sort.name)
     }
 }
@@ -109,11 +120,19 @@ fun LibraryFilterBar(filter: LibraryFilter, kinds: List<String>, onChange: (Libr
                     FilterChip(selected = filter.kind == kind, onClick = { onChange(filter.copy(kind = kind)) }, label = { Text(kindPlural(kind)) }, colors = colors)
                 }
             }
+            item(key = "in_progress") {
+                FilterChip(
+                    selected = filter.inProgress,
+                    onClick = { onChange(filter.copy(inProgress = !filter.inProgress, watched = if (!filter.inProgress) null else filter.watched)) },
+                    label = { Text("In progress") },
+                    colors = colors,
+                )
+            }
             // Either or none of them: a second tap takes it off.
             for ((label, watched) in listOf("Not watched" to false, "Watched" to true)) {
                 item(key = label) {
                     val selected = filter.watched == watched
-                    FilterChip(selected = selected, onClick = { onChange(filter.copy(watched = if (selected) null else watched)) }, label = { Text(label) }, colors = colors)
+                    FilterChip(selected = selected, onClick = { onChange(filter.copy(watched = if (selected) null else watched, inProgress = if (!selected) false else filter.inProgress)) }, label = { Text(label) }, colors = colors)
                 }
             }
         }

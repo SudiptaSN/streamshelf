@@ -136,19 +136,77 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_SOURCE_VISUALIZER, value)
         }
 
-    private companion object {
-        const val KEY_AUTOPLAY = "autoplay_next"
-        const val KEY_SIZE = "subtitle_size"
-        const val KEY_FONT_SIZE_SP = "subtitle_font_size_sp"
-        const val KEY_BACKGROUND = "subtitle_background"
-        const val KEY_BG_STYLE = "subtitle_bg_style"
-        const val KEY_COLOR = "subtitle_color"
-        const val KEY_BOLD = "subtitle_bold"
-        const val KEY_OFFSET = "subtitle_offset_pct"
-        const val KEY_SUBS_OFF_DEFAULT = "subtitles_off_by_default"
-        const val KEY_LANGUAGE = "subtitle_language"
-        const val KEY_SW_DECODER = "prefer_software_decoder"
-        const val KEY_RESIZE = "resize_mode_ordinal"
-        const val KEY_SOURCE_VISUALIZER = "show_source_visualizer"
+    /** Preferred audio language ISO-639 code (`""` = device default). */
+    var preferredAudioLanguage: String
+        get() = prefs.getString(KEY_AUDIO_LANG).orEmpty()
+        set(value) {
+            prefs.putString(KEY_AUDIO_LANG, value)
+        }
+
+    /** Rewind / fast-forward step in seconds (`5`, `10`, `15`, `20`, `30`, or custom `1..120`). */
+    var seekStepSecs: Int
+        get() = (prefs.getString(KEY_SEEK_STEP)?.toIntOrNull() ?: 10).coerceIn(1, 120)
+        set(value) {
+            prefs.putString(KEY_SEEK_STEP, value.coerceIn(1, 120).toString())
+        }
+
+    /** Default playback speed applied when opening a video. */
+    var defaultSpeed: Float
+        get() = (prefs.getString(KEY_DEFAULT_SPEED)?.toFloatOrNull() ?: 1f).coerceIn(0.5f, 2f)
+        set(value) {
+            prefs.putString(KEY_DEFAULT_SPEED, value.coerceIn(0.5f, 2f).toString())
+        }
+
+    /** Hardware-tunneled playback for 4K/HDR smoothness on supported devices (off by default). */
+    var tunnelingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TUNNELING, false)
+        set(value) {
+            prefs.putBoolean(KEY_TUNNELING, value)
+        }
+
+    /** Always hand playback off to an external player when one is available. */
+    var alwaysExternalPlayer: Boolean
+        get() = prefs.getBoolean(KEY_ALWAYS_EXTERNAL, false)
+        set(value) {
+            prefs.putBoolean(KEY_ALWAYS_EXTERNAL, value)
+        }
+
+    companion object {
+        val SEEK_STEP_CHOICES = listOf(5, 10, 15, 20, 30)
+        val SPEED_CHOICES = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        val LANGUAGE_CHOICES = listOf(
+            "" to "Device default",
+            "en" to "English",
+            "hi" to "Hindi",
+            "bn" to "Bengali",
+            "es" to "Spanish",
+            "fr" to "French",
+            "de" to "German",
+            "ja" to "Japanese",
+            "ko" to "Korean",
+            "pt" to "Portuguese",
+            "it" to "Italian",
+            "ru" to "Russian",
+            "ar" to "Arabic",
+        )
+
+        private const val KEY_AUTOPLAY = "autoplay_next"
+        private const val KEY_SIZE = "subtitle_size"
+        private const val KEY_FONT_SIZE_SP = "subtitle_font_size_sp"
+        private const val KEY_BACKGROUND = "subtitle_background"
+        private const val KEY_BG_STYLE = "subtitle_bg_style"
+        private const val KEY_COLOR = "subtitle_color"
+        private const val KEY_BOLD = "subtitle_bold"
+        private const val KEY_OFFSET = "subtitle_offset_pct"
+        private const val KEY_SUBS_OFF_DEFAULT = "subtitles_off_by_default"
+        private const val KEY_LANGUAGE = "subtitle_language"
+        private const val KEY_SW_DECODER = "prefer_software_decoder"
+        private const val KEY_RESIZE = "resize_mode_ordinal"
+        private const val KEY_SOURCE_VISUALIZER = "show_source_visualizer"
+        private const val KEY_AUDIO_LANG = "preferred_audio_language"
+        private const val KEY_SEEK_STEP = "seek_step_secs"
+        private const val KEY_DEFAULT_SPEED = "default_speed"
+        private const val KEY_TUNNELING = "tunneling_enabled"
+        private const val KEY_ALWAYS_EXTERNAL = "always_external_player"
     }
 }

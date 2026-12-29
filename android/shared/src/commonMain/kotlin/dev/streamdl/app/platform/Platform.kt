@@ -44,6 +44,9 @@ interface AppPlatform {
     /** The time of day as the device writes it. */
     fun clock(millis: Long): String = ""
 
+    /** Clears cached poster/backdrop images from memory and disk. */
+    fun clearMediaCache() {}
+
     /** Inside a dialog: what is behind it stays as bright as it is. */
     @Composable
     fun Undimmed() {}

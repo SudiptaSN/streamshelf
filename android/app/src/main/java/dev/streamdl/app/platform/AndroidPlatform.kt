@@ -23,6 +23,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.datastore.preferences.core.edit
 import coil3.ComponentRegistry
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
@@ -91,6 +92,15 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8).apply { copyPixelsFromBuffer(ByteBuffer.wrap(alpha)) }.asImageBitmap()
 
     override fun clock(millis: Long): String = android.text.format.DateFormat.getTimeFormat(app).format(java.util.Date(millis))
+
+    @OptIn(ExperimentalCoilApi::class)
+    override fun clearMediaCache() {
+        runCatching {
+            val loader = SingletonImageLoader.get(app)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+    }
 
     @Composable
     override fun Undimmed() {

@@ -34,6 +34,9 @@ object AddonSubtitles {
      */
     fun request(kind: String, videoId: String): Deferred<List<SubtitleTrack>>? =
         if (kind.isBlank() || videoId.isBlank() || !Platform.current.isOnline()) null else asked.request(kind, videoId)
+
+    /** Drops cached subtitle track lists from memory. */
+    fun clear() = asked.clear()
 }
 
 /** The requests of [AddonSubtitles]: the last [maxEntries] videos, each asked again after a while. */
@@ -60,6 +63,8 @@ internal class SubtitleRequests(
         while (entries.size > maxEntries) entries.remove(entries.keys.first())
         entry.tracks
     }
+
+    fun clear() = synchronized(lock) { entries.clear() }
 
     /** Links can expire, and an empty answer may be an addon that did not answer in time. */
     private fun isFresh(entry: Entry): Boolean {

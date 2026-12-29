@@ -229,6 +229,9 @@ internal fun buildPlayer(
     preferSoftware: Boolean = false,
     localFile: Boolean = false,
     subtitleDelayMs: () -> Long = { 0L },
+    preferredAudioLanguage: String = "",
+    seekStepMs: Long = SEEK_STEP_MS,
+    tunnelingEnabled: Boolean = false,
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -248,8 +251,15 @@ internal fun buildPlayer(
     ).setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
     val languages = deviceLanguages(context).toTypedArray()
+    val audioLanguages = if (preferredAudioLanguage.isNotBlank()) {
+        (listOf(preferredAudioLanguage) + languages.filter { it != preferredAudioLanguage }).toTypedArray()
+    } else {
+        languages
+    }
     val selector = DefaultTrackSelector(context)
-    val parameters = selector.buildUponParameters().setPreferredAudioLanguages(*languages)
+    val parameters = selector.buildUponParameters()
+        .setPreferredAudioLanguages(*audioLanguages)
+        .setTunnelingEnabled(tunnelingEnabled)
     when (subtitleLanguage) {
         // Exactly what "None" in the controller's subtitle menu sets.
         "" -> parameters.setPreferredTextLanguages().setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
@@ -291,8 +301,8 @@ internal fun buildPlayer(
         .setHandleAudioBecomingNoisy(true)
         // A jump may end at a key frame close by: the picture is there without decoding all the way to the exact place.
         .setSeekParameters(SeekParameters(SEEK_TOLERANCE_US, SEEK_TOLERANCE_US))
-        .setSeekBackIncrementMs(SEEK_STEP_MS)
-        .setSeekForwardIncrementMs(SEEK_STEP_MS)
+        .setSeekBackIncrementMs(seekStepMs)
+        .setSeekForwardIncrementMs(seekStepMs)
         .build()
 }
 

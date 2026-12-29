@@ -14,9 +14,11 @@ import dev.streamdl.app.core.ioDispatcher
 import dev.streamdl.app.core.newRequestId
 import dev.streamdl.app.core.userMessage
 import dev.streamdl.app.live.Kinds
+import dev.streamdl.app.platform.Platform
 import dev.streamdl.app.player.AddonSubtitles
 import dev.streamdl.app.player.OtherPlayer
 import dev.streamdl.app.player.PlayRequest
+import dev.streamdl.app.player.PlayerPrefs
 import dev.streamdl.app.player.openStream
 import dev.streamdl.app.player.opensAtOnce
 import dev.streamdl.app.torrents.Torrents
@@ -265,9 +267,17 @@ class StreamsViewModel : ViewModel() {
                 if (!Torrents.gate.before(stream, watching = true)) return@launch
                 _state.update { it.copy(resolvingId = stream.id, notice = null) }
                 val core = ready.await()
-                if (elsewhere) {
+                val openExternally = elsewhere || (
+                    !target.channel &&
+                        OtherPlayer.labelFor(stream) != null &&
+                        runCatching { PlayerPrefs(Platform.current.settings("player")).alwaysExternalPlayer }.getOrDefault(false)
+                    )
+                if (openExternally) {
                     val playable = core.openStream(stream)
-                    OtherPlayer.open(playRequest(target, stream, playable))?.let(::notice)
+                    val err = OtherPlayer.open(playRequest(target, stream, playable))
+                    if (err != null) {
+                        if (elsewhere) notice(err) else plays.send(playRequest(target, stream, playable))
+                    }
                 } else {
                     start(core, target, stream)
                 }

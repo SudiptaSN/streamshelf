@@ -68,4 +68,10 @@ object TitleCache {
     /** The details as they were loaded last, if that was not long ago. */
     fun details(kind: String, id: String): MetaDetail? =
         details[key(kind, id)]?.takeIf { monotonicMillis() - it.at < DETAILS_MS }?.meta
+
+    /** Drops all in-memory hints and cached title details. */
+    fun clear() {
+        hints.clear()
+        details.clear()
+    }
 }

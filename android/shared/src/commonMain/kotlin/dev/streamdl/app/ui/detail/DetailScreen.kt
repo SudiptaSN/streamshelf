@@ -41,7 +41,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
@@ -140,6 +142,7 @@ import dev.streamdl.app.ui.icons.List
 import dev.streamdl.app.ui.icons.Movie
 import dev.streamdl.app.ui.icons.PlayArrow
 import dev.streamdl.app.ui.offlineKey
+import dev.streamdl.app.ui.settings.FeedState
 import dev.streamdl.app.ui.streams.DownloadArrow
 import dev.streamdl.app.ui.streams.StreamsSheet
 import dev.streamdl.app.ui.streams.StreamsTarget
@@ -646,6 +649,8 @@ fun DetailScreen(
     val seasonBusy by app.seasonBusy.collectAsStateWithLifecycle()
     val collectionBusy by app.collectionBusy.collectAsStateWithLifecycle()
     val picking by app.picking.collectAsStateWithLifecycle()
+    FeedState.ensureLoaded()
+    val feedPrefs by FeedState.prefs.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     var similar by remember(id) { mutableStateOf<List<dev.streamdl.app.platform.SimilarItem>>(emptyList()) }
     var movieCollection by remember(id) { mutableStateOf<dev.streamdl.app.platform.MovieCollectionInfo?>(null) }
@@ -1127,6 +1132,7 @@ fun DetailScreen(
                         watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, { videos, watched -> vm.setWatched(videos, watched, app::say) }, size = 36.dp) }),
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
+                        blurSpoiler = feedPrefs.blurUnwatchedThumbs && !video.watched,
                     )
                 }
                 val activeCollection = movieCollection
@@ -1394,6 +1400,7 @@ private fun EpisodeRow(
     watchedCheck: (@Composable () -> Unit)?,
     picking: Boolean,
     onDownload: (() -> Unit)?,
+    blurSpoiler: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = PageSide, end = PageSide - 6.dp, top = 8.dp, bottom = 8.dp),
@@ -1402,7 +1409,21 @@ private fun EpisodeRow(
     ) {
         Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small)) {
             val number = video.episode?.toString().orEmpty()
-            EpisodeArtwork(video.thumbnail, showPicture, number, Modifier.fillMaxSize(), number = number)
+            EpisodeArtwork(
+                video.thumbnail,
+                showPicture,
+                number,
+                if (blurSpoiler) Modifier.fillMaxSize().blur(16.dp) else Modifier.fillMaxSize(),
+                number = number,
+            )
+            if (blurSpoiler) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Spoiler", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.9f))
+                }
+            }
             if (video.progress > 0f && !video.watched) ThinProgress(video.progress, Modifier.align(Alignment.BottomCenter))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
