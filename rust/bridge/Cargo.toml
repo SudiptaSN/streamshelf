@@ -2,7 +2,7 @@
 name = "bridge"
 version = "0.1.0"
 edition = "2021"
-description = "StreamDL core: the one Rust library behind the Android app (UniFFI)"
+description = "StremShelf core: the one Rust library behind the Android app (UniFFI)"
 
 [lib]
 # libstremio_bridge.so on Android. `lib` too, so host tests and examples can link it.

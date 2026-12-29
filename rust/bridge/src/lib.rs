@@ -1,4 +1,4 @@
-//! StreamDL core: the one Rust library behind the Android app.
+//! StremShelf core: the one Rust library behind the Android app.
 //!
 //! This file is the whole exported API: the `Bridge` object,
 //! the `EventListener` callback and two free functions. It only delegates:
@@ -41,7 +41,7 @@ pub fn bridge_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Sends Rust's `log` output to logcat (tag "streamdl") on Android, to stderr on iOS. Safe to
+/// Sends Rust's `log` output to logcat (tag "stremshelf") on Android, to stderr on iOS. Safe to
 /// call more than once.
 /// `verbose` turns on debug lines of the app's own crates only. Other crates (reqwest, hyper,
 /// rustls...) stay at warnings: their debug lines print request URLs, and URLs here can carry
@@ -56,7 +56,7 @@ pub fn init_logging(verbose: bool) {
             android_logger::Config::default()
                 .with_max_level(log::LevelFilter::Debug)
                 .with_filter(android_logger::FilterBuilder::new().parse(filter).build())
-                .with_tag("streamdl"),
+                .with_tag("stremshelf"),
         );
     }
     #[cfg(target_os = "ios")]
@@ -74,7 +74,7 @@ pub fn init_logging(verbose: bool) {
             }
             fn log(&self, r: &log::Record) {
                 if self.enabled(r.metadata()) {
-                    eprintln!("streamdl {} {}: {}", r.level(), r.target(), r.args());
+                    eprintln!("stremshelf {} {}: {}", r.level(), r.target(), r.args());
                 }
             }
             fn flush(&self) {}

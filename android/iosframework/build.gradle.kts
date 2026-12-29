@@ -15,9 +15,9 @@ kotlin {
 
     targets.withType<KotlinNativeTarget>().configureEach {
         binaries.framework {
-            // Imported in Swift as `import StreamDLShared`. Dynamic: Kotlin, Compose and the Rust
+            // Imported in Swift as `import StremShelfShared`. Dynamic: Kotlin, Compose and the Rust
             // library (through :corebridge's cinterop) are linked into it; the app embeds it.
-            baseName = "StreamDLShared"
+            baseName = "StremShelfShared"
             isStatic = false
             // Swift implements :shared's platform interfaces (the VLCKit player) and calls its
             // entry points, so they are in the framework's header.

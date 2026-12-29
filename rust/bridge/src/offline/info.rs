@@ -1,4 +1,4 @@
-//! What a title's folder says about its videos: `.streamdl.json` next to the poster. With it the
+//! What a title's folder says about its videos: `.stremshelf.json` next to the poster. With it the
 //! downloads are found again when the folder was moved or renamed, or the app was installed anew
 //! (its database is gone then).
 //!
@@ -14,17 +14,17 @@ use serde::{Deserialize, Serialize};
 use super::place::join;
 use crate::types::MetaSnapshot;
 
-pub const FILE: &str = ".streamdl.json";
+pub const FILE: &str = ".stremshelf.json";
 
-/// `.streamdl.json`, or `.streamdl-2.json`: beside one that an earlier installation of the app
-/// wrote, and this one may not touch.
+/// `.stremshelf.json` (or legacy `.velodl*.json` / `.streamdl*.json`): beside one that an earlier
+/// installation of the app wrote, and this one may not touch.
 pub fn is_info(name: &str) -> bool {
-    name.starts_with(".streamdl") && name.ends_with(".json")
+    (name.starts_with(".stremshelf") || name.starts_with(".velodl") || name.starts_with(".streamdl")) && name.ends_with(".json")
 }
 
 /// The names to try for a new one.
 pub fn names() -> impl Iterator<Item = String> {
-    std::iter::once(FILE.to_owned()).chain((2..=9).map(|i| format!(".streamdl-{i}.json")))
+    std::iter::once(FILE.to_owned()).chain((2..=9).map(|i| format!(".stremshelf-{i}.json")))
 }
 
 const VERSION: u32 = 1;
@@ -307,10 +307,10 @@ mod tests {
         let film = snapshot("tt2", "movie", "Film", Some(2008), None, None);
         let one = with_video(None, "Season 01/S01E01 - One.mkv", 3, 10, &e1).unwrap();
         let both = with_video(Some(&one), "Season 01/S01E02 - Two.mkv", 4, 11, &e2).unwrap();
-        put(root, "Shows/Show (2019)/.streamdl.json", &both);
+        put(root, "Shows/Show (2019)/.stremshelf.json", &both);
         put(root, "Shows/Show (2019)/Season 01/S01E01 - One.mkv", b"abc");
         put(root, "Shows/Show (2019)/Season 01/S01E02 - Two.mkv", b"abcd");
-        put(root, "Movies/Film (2008)/.streamdl.json", &with_video(None, "Film (2008).mp4", 5, 12, &film).unwrap());
+        put(root, "Movies/Film (2008)/.stremshelf.json", &with_video(None, "Film (2008).mp4", 5, 12, &film).unwrap());
         put(root, "Movies/Film (2008)/Film (2008).mp4", b"abcde");
         put(root, "Movies/Film (2008)/poster.jpg", b"jpg");
         put(root, "Movies/Own/holiday.mp4", b"mine");
@@ -343,7 +343,7 @@ mod tests {
         let e = |n| snapshot("tt1", "series", "Show", None, Some((1, n)), None);
         let bytes = with_video(None, "a.mkv", 3, 1, &e(1)).unwrap();
         let bytes = with_video(Some(&bytes), "b.mkv", 3, 1, &e(2)).unwrap();
-        put(tmp.path(), "Show/.streamdl.json", &bytes);
+        put(tmp.path(), "Show/.stremshelf.json", &bytes);
         put(tmp.path(), "Show/x.mkv", b"abc");
         put(tmp.path(), "Show/y.mkv", b"abc");
         assert_eq!(found(tmp.path()), vec![]);
@@ -363,14 +363,14 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         put(tmp.path(), "outside.mp4", b"abcde");
-        put(tmp.path(), "dl/Film/.streamdl.json", &with_video(None, "../../outside.mp4", 5, 1, &m).unwrap());
+        put(tmp.path(), "dl/Film/.stremshelf.json", &with_video(None, "../../outside.mp4", 5, 1, &m).unwrap());
         assert_eq!(found(&tmp.path().join("dl")), vec![]);
         for junk in [&b"not json"[..], b"{}", b"{\"version\":99,\"videos\":[]}", b"[]", b""] {
-            put(tmp.path(), "dl/Film/.streamdl.json", junk);
+            put(tmp.path(), "dl/Film/.stremshelf.json", junk);
             assert_eq!(found(&tmp.path().join("dl")), vec![]);
         }
         m.name = "  ".into();
-        put(tmp.path(), "dl/Film/.streamdl.json", &with_video(None, "Film.mp4", 5, 1, &m).unwrap());
+        put(tmp.path(), "dl/Film/.stremshelf.json", &with_video(None, "Film.mp4", 5, 1, &m).unwrap());
         put(tmp.path(), "dl/Film/Film.mp4", b"abcde");
         assert_eq!(found(&tmp.path().join("dl")), vec![]);
     }
@@ -398,7 +398,7 @@ mod tests {
         m2.collection = Some("Dune Collection".into());
         let bytes = with_video(None, "Dune (2021).mkv", 4, 10, &m1).unwrap();
         let bytes = with_video(Some(&bytes), "Dune Part Two (2024).mkv", 5, 11, &m2).unwrap();
-        put(root, "Movies/Dune Collection/.streamdl.json", &bytes);
+        put(root, "Movies/Dune Collection/.stremshelf.json", &bytes);
         put(root, "Movies/Dune Collection/Dune (2021).mkv", b"dune");
         put(root, "Movies/Dune Collection/Dune Part Two (2024).mkv", b"dune2");
 

@@ -1,4 +1,4 @@
-# Building StreamDL
+# Building StremShelf
 
 Everything below was run on Windows 11 with Git Bash. The API between Rust and Kotlin is in
 [CONTRACT.md](CONTRACT.md).
@@ -78,7 +78,7 @@ What the full build does (`android/app/build.gradle.kts`):
    -> `android/app/src/main/jniLibs/<abi>/libstremio_bridge.so` (gitignored).
 2. `generateUniffiBindings`:
    `cargo run -q -p uniffi-bindgen -- generate target/<triple>/android/libstremio_bridge.so --language kotlin --no-format --out-dir android/app/src/main/java`
-   -> `android/app/src/main/java/dev/streamdl/app/bridge/stremio_bridge.kt` (**committed**, so
+   -> `android/app/src/main/java/io/github/sudiptasn/stremshelf/bridge/stremio_bridge.kt` (**committed**, so
    `-PskipRust` builds compile with no Rust toolchain). Package and library name come from
    `rust/bridge/uniffi.toml`.
 3. The normal Android build. Both tasks run before `preBuild` unless `-PskipRust` is given.
@@ -114,7 +114,7 @@ Differences from the debug build:
   build of it takes about 1.5 minutes per ABI. `panic` must stay `unwind`:
   UniFFI turns a Rust panic into a Kotlin exception, `abort` would kill the app.
 - **R8** minification and resource shrinking, with `android/app/proguard-rules.pro`. The rules
-  keep everything in `com.sun.jna`, `dev.streamdl.app.bridge` (the UniFFI bindings) and
+  keep everything in `com.sun.jna`, `io.github.sudiptasn.stremshelf.bridge` (the UniFFI bindings) and
   `io.github.anilbeesetti.nextlib.media3ext` (the player's FFmpeg decoders): these are reached
   by name from native code or by reflection. The JNA AAR ships no rules of its own, and the
   decoder AAR's rules keep only its native method names. Media3 itself ships its own rules. A
@@ -201,7 +201,7 @@ framework.
 | `android/bridgeapi` | The bridge's types (common), the JNA bindings (Android). Split from UniFFI's Kotlin file by `:bridgeapi:splitUniffiBindings` (run by `preBuild`). | yes |
 | `android/corebridge` | Kotlin/Native binding: cinterop on UniFFI's C header (`src/nativeInterop/cinterop/stremio_bridgeFFI.h`, committed) and the generated `Bridge`. | linuxX64 only |
 | `android/shared` | The UI, view models and player rules (Compose Multiplatform); `iosMain`: the iOS platform (Keychain, NSUserDefaults, NWPathMonitor, background URLSession) and the player screen. | yes (iOS klibs) |
-| `android/iosframework` | `StreamDLShared.framework` = `:shared` + `:corebridge` + the Rust static library; the Swift app's entry points. | no (macOS) |
+| `android/iosframework` | `StremShelfShared.framework` = `:shared` + `:corebridge` + the Rust static library; the Swift app's entry points. | no (macOS) |
 | `ios/` | XcodeGen project, `AppDelegate.swift`, `VlcEngine.swift` (MobileVLCKit), the UI tests. | no (macOS) |
 
 ### Checks that run here (Windows) and on the Linux CI job
@@ -239,11 +239,11 @@ cd rust && for t in aarch64-apple-ios aarch64-apple-ios-sim; do
 cd ../android && ./gradlew -PiosOnly :iosframework:linkReleaseFrameworkIosArm64 :iosframework:linkDebugFrameworkIosSimulatorArm64
 ./gradlew -PiosOnly -PiosSimulator="iPhone 17" :corebridge:iosSimulatorArm64Test :shared:iosSimulatorArm64Test
 cd .. && mkdir -p ios/Frameworks ios/Vendor
-cp -R android/iosframework/build/bin/iosSimulatorArm64/debugFramework/StreamDLShared.framework ios/Frameworks/
+cp -R android/iosframework/build/bin/iosSimulatorArm64/debugFramework/StremShelfShared.framework ios/Frameworks/
 # MobileVLCKit 3.7.5 (VideoLAN, LGPL), sha256 a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be
 curl -LO https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
 tar -xf MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz && mv MobileVLCKit-binary/MobileVLCKit.xcframework ios/Vendor/
-xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
+xcodegen generate --spec ios/project.yml && open ios/StremShelf.xcodeproj
 ```
 
 ### CI (`.github/workflows/ios.yml`)
@@ -258,33 +258,33 @@ xcodegen generate --spec ios/project.yml && open ios/StreamDL.xcodeproj
 - **Release job:** only for a version's tag. When everything passed it adds
   `StreamDL-ios-<version>.ipa` to the release of that tag (create the release with the APK; that
   makes the tag). The tag must be the version in `ios/project.yml`.
-- **Artifacts:** `StreamDL-ipa` (`StreamDL.ipa`: unsigned, `Payload/StreamDL.app`, release Kotlin
+- **Artifacts:** `StreamDL-ipa` (`StremShelf.ipa`: unsigned, `Payload/StremShelf.app`, release Kotlin
   framework), `ios-screenshots-iPhone` and `-iPad` (each main screen, and the test-clip download and
   offline playback),
-  and `ios-build-logs-…` (xcodebuild logs and `StreamDLShared.h`, also after a failure).
+  and `ios-build-logs-…` (xcodebuild logs and `StremShelfShared.h`, also after a failure).
 
 ## Emulator
 
-AVD `streamdl_api37`: Pixel 9 profile, `system-images;android-37.0;google_apis_playstore;x86_64`,
+AVD `stremshelf_api37`: Pixel 9 profile, `system-images;android-37.0;google_apis_playstore;x86_64`,
 4 GB RAM (created with
-`avdmanager create avd -n streamdl_api37 -k "system-images;android-37.0;google_apis_playstore;x86_64" -d pixel_9`,
+`avdmanager create avd -n stremshelf_api37 -k "system-images;android-37.0;google_apis_playstore;x86_64" -d pixel_9`,
 then `hw.ramSize=4096`, `hw.gpu.enabled=yes`, `hw.keyboard=yes` in
-`~/.android/avd/streamdl_api37.avd/config.ini`). Acceleration: WHPX.
+`~/.android/avd/stremshelf_api37.avd/config.ini`). Acceleration: WHPX.
 
 ```bash
 SDK="$LOCALAPPDATA/Android/Sdk"
 
 # With a window
-"$SDK/emulator/emulator.exe" -avd streamdl_api37 &
+"$SDK/emulator/emulator.exe" -avd stremshelf_api37 &
 
 # Headless
-"$SDK/emulator/emulator.exe" -avd streamdl_api37 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
+"$SDK/emulator/emulator.exe" -avd stremshelf_api37 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
 
 # Wait for boot, install, start
 "$SDK/platform-tools/adb.exe" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done'
 "$SDK/platform-tools/adb.exe" install -r android/app/build/outputs/apk/debug/app-debug.apk
-"$SDK/platform-tools/adb.exe" shell am start -n io.github.adamcelermajer.streamdl/dev.streamdl.app.MainActivity
-"$SDK/platform-tools/adb.exe" logcat -s StreamDL streamdl
+"$SDK/platform-tools/adb.exe" shell am start -n io.github.sudiptasn.stremshelf/io.github.sudiptasn.stremshelf.MainActivity
+"$SDK/platform-tools/adb.exe" logcat -s StremShelf stremshelf
 
 # Stop
 "$SDK/platform-tools/adb.exe" emu kill
@@ -301,7 +301,7 @@ rust/
   librqbit/             the torrent engine (a changed copy, Android only); librqbit-sha1/: its hashing; librqbit-trackers/: its tracker client
   uniffi-bindgen/       host tool for the Kotlin bindings
 android/
-  app/src/main/java/dev/streamdl/app/
+  app/src/main/java/io/github/sudiptasn/stremshelf/
     bridge/             generated UniFFI bindings (committed)
     core/               StreamCore, RustCore, FakeCore, CoreProvider
     ui/ player/ work/ data/

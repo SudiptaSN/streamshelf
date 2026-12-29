@@ -22,7 +22,7 @@ for n,p in icons.items():
     K.append(f'    val {n if n not in("in","is") else n+"_"}: ImageVector by lazy {{ drawn("{n}") {{ '+'; '.join(p).replace('{; ','{ ').replace('; }',' }')+' } }')
 used=[(m,h) for m,h in M.items() if h in icons]
 print(len(icons),'icons; not there yet:',[h for h in M.values() if h and h not in icons])
-open(out,'w',encoding='utf-8',newline='\n').write('''package dev.streamdl.app.ui.icons
+open(out,'w',encoding='utf-8',newline='\n').write('''package io.github.sudiptasn.stremshelf.ui.icons
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType

@@ -431,7 +431,7 @@ pub enum AppLink {
     Addons,
     Settings,
     Home,
-    /// Nothing that StreamDL can open; `reason` can be shown.
+    /// Nothing that StremShelf can open; `reason` can be shown.
     Unsupported { reason: String },
 }
 

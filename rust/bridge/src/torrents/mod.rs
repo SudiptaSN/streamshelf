@@ -1,5 +1,5 @@
 //! The torrent engine: plain torrents (an info hash from an addon). The
-//! work with other people's devices is done by `rust/librqbit`; here is what StreamDL needs
+//! work with other people's devices is done by `rust/librqbit`; here is what StremShelf needs
 //! around it. Android only (docs/CONTRACT.md 5.4).
 //!
 //! - `mod.rs`: which torrents are open. A torrent is opened for its first user (somebody watches

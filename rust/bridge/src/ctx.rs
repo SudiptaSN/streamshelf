@@ -19,7 +19,7 @@ pub fn runtime() -> &'static Runtime {
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
-            .thread_name("streamdl-rt")
+            .thread_name("stremshelf-rt")
             .enable_all()
             .build()
             .expect("cannot start the tokio runtime")
@@ -70,7 +70,7 @@ where
 }
 
 /// First bytes of everything `Ctx::seal` makes (format 1). Plain JSON never starts with them.
-pub const SEAL_MAGIC: &[u8] = b"SDL1";
+pub const SEAL_MAGIC: &[u8] = b"SSF1";
 
 /// True if `data` was made by `Ctx::seal`: tells an encrypted file from a plain one of an older
 /// version (which is read once, then written back sealed).
@@ -99,7 +99,7 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> CoreResult<Arc<Ctx>> {
         let http = fastdl::net::client_builder_h2()
-            .user_agent(format!("StreamDL/{} ({})", config.app_version, if cfg!(target_os = "ios") { "iOS" } else { "Android" }))
+            .user_agent(format!("StremShelf/{} ({})", config.app_version, if cfg!(target_os = "ios") { "iOS" } else { "Android" }))
             .connect_timeout(std::time::Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 // A server on the internet does not send the app to the router. (A server at home may.)

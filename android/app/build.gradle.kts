@@ -31,21 +31,21 @@ val signing = rootProject.file("signing.properties").takeIf { it.isFile }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
-    namespace = "dev.streamdl.app"
+    namespace = "io.github.sudiptasn.stremshelf"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
     ndkVersion = providers.gradleProperty("ndkVersion").orNull ?: "29.0.14206865"
 
     defaultConfig {
-        applicationId = "io.github.adamcelermajer.streamdl"
-        // -PtvBuild: a build for TV boxes beside the official app, never in its place (other key).
-        applicationIdSuffix = if (providers.gradleProperty("tvBuild").isPresent) ".tv" else ".plus"
+        applicationId = "io.github.sudiptasn.stremshelf"
+        // -PtvBuild: a separate TV applicationId suffix when building TV boxes side-by-side.
+        applicationIdSuffix = if (providers.gradleProperty("tvBuild").isPresent) ".tv" else ""
         minSdk = 26
         targetSdk = 37
-        versionCode = 41
-        versionName = "0.7.8.0"
-        versionNameSuffix = if (providers.gradleProperty("tvBuild").isPresent) "-tv" else "-plus"
+        versionCode = 42
+        versionName = "1.0.0"
+        versionNameSuffix = if (providers.gradleProperty("tvBuild").isPresent) "-tv" else ""
         ndk {
             // What the Rust library is built for: an app without it for the phone's ABI cannot
             // start. Also the FFmpeg decoders' and JNA's libraries.

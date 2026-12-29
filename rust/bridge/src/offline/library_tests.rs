@@ -70,7 +70,7 @@ fn episode(n: i32) -> MetaSnapshot {
 #[test]
 fn a_new_installation_finds_the_downloads_of_the_old_one() {
     let tmp = tempfile::tempdir().unwrap();
-    let public = tmp.path().join("Download/StreamDL");
+    let public = tmp.path().join("Download/StremShelf");
     let public = public.to_str().unwrap();
     let old = app(tmp.path(), "old", Some(public), &[], None);
     let file = old.finish("d1", &film(), b"film");
@@ -93,7 +93,7 @@ fn a_new_installation_finds_the_downloads_of_the_old_one() {
 #[test]
 fn what_is_done_outside_the_app_is_noticed() {
     let tmp = tempfile::tempdir().unwrap();
-    let public = tmp.path().join("StreamDL");
+    let public = tmp.path().join("StremShelf");
     let a = app(tmp.path(), "a", public.to_str(), &[], None);
     a.finish("d1", &film(), b"film");
     a.finish("d2", &episode(1), b"one");
@@ -131,7 +131,7 @@ fn a_picked_folder_whose_card_is_taken_out() {
     let a = app(tmp.path(), "a", Some(ROOT), &[], Some(&card));
     let on_card = a.finish("d1", &film(), b"film");
     assert!(on_card.starts_with(ROOT) && on_card.ends_with("%2FMovies%2FFilm%20(2008)%2FFilm%20(2008).mkv"), "{on_card}");
-    assert!(card.dir.join("Movies/Film (2008)/.streamdl.json").exists() && card.dir.join("Movies/Film (2008)/poster.jpg").exists());
+    assert!(card.dir.join("Movies/Film (2008)/.stremshelf.json").exists() && card.dir.join("Movies/Film (2008)/poster.jpg").exists());
     assert_eq!(a.ids(), ["tt1"]);
     assert_eq!(a.offline.storage_stats().elsewhere, 0);
 
@@ -173,12 +173,12 @@ fn everything_moves_when_the_folder_is_another_one() {
     // As an older version left it: the poster in the title's folder only, and no info file.
     a.finish("d1", &film(), b"film");
     a.finish("d2", &episode(1), b"one");
-    std::fs::remove_file(own.join("Movies/Film (2008)/.streamdl.json")).unwrap();
+    std::fs::remove_file(own.join("Movies/Film (2008)/.stremshelf.json")).unwrap();
     std::fs::remove_file(a.offline.poster_file("tt1")).unwrap();
     drop(a);
 
     let card = FakeFolders::new(&tmp.path().join("card"));
-    let public = tmp.path().join("StreamDL");
+    let public = tmp.path().join("StremShelf");
     let a = app(tmp.path(), "a", public.to_str(), &[ROOT], Some(&card));
     assert_eq!(a.ids(), ["tt1", "tt2:1:1"]);
     assert_eq!(a.offline.storage_stats().elsewhere, 2);
@@ -187,7 +187,7 @@ fn everything_moves_when_the_folder_is_another_one() {
     assert!(a.videos().iter().all(|v| v.1.starts_with(public.to_str().unwrap())));
     assert_eq!(std::fs::read(a.offline.library().movies[0].poster_path.as_deref().unwrap()).unwrap(), POSTER);
     assert!(!own.join("Movies/Film (2008)").exists() && !own.join("Shows/Show (2019)").exists());
-    assert!(public.join("Movies/Film (2008)/.streamdl.json").exists());
+    assert!(public.join("Movies/Film (2008)/.stremshelf.json").exists());
 
     // From there to a picked folder, and back.
     a.offline.set_library(ROOT.into());
@@ -228,7 +228,7 @@ fn before_files_exist(a: &App) -> bool {
 #[test]
 fn the_same_folder_picked_by_the_user_is_not_another_one() {
     let tmp = tempfile::tempdir().unwrap();
-    let public = tmp.path().join("StreamDL");
+    let public = tmp.path().join("StremShelf");
     let card = FakeFolders::new(&public);
     let a = app(tmp.path(), "a", public.to_str(), &[], Some(&card));
     a.finish("d1", &film(), b"film");
@@ -247,7 +247,7 @@ fn the_same_folder_picked_by_the_user_is_not_another_one() {
 fn a_copy_that_was_cut_off_does_not_stay() {
     let tmp = tempfile::tempdir().unwrap();
     let card = FakeFolders::new(&tmp.path().join("card"));
-    let public = tmp.path().join("StreamDL");
+    let public = tmp.path().join("StremShelf");
     let start = || app(tmp.path(), "a", public.to_str(), &[ROOT], Some(&card));
     let a = start();
     let file = a.finish("d1", &film(), b"film");
@@ -324,7 +324,7 @@ fn an_info_file_that_cannot_be_read_costs_no_video() {
     a.finish("d1", &episode(1), b"one");
     a.finish("d2", &episode(2), b"two!");
     // For a moment: what it says is not replaced.
-    card.broken.lock().unwrap().push(".streamdl.json".into());
+    card.broken.lock().unwrap().push(".stremshelf.json".into());
     a.finish("d3", &episode(3), b"three");
     a.offline.refresh();
     assert_eq!(a.ids(), ["tt2:1:1", "tt2:1:2", "tt2:1:3"]);
@@ -332,7 +332,7 @@ fn an_info_file_that_cannot_be_read_costs_no_video() {
     let b = app(tmp.path(), "b", Some(ROOT), &[], Some(&card));
     assert_eq!(b.ids(), ["tt2:1:1", "tt2:1:2", "tt2:1:3"]);
     // For good (cut off while it was written): written down anew beside it.
-    for info in [".streamdl.json", ".streamdl-2.json"] {
+    for info in [".stremshelf.json", ".stremshelf-2.json"] {
         std::fs::write(card.dir.join("Shows/Show (2019)").join(info), b"{\"version\": 1, \"vid").unwrap();
     }
     a.offline.refresh();
@@ -346,7 +346,7 @@ fn two_titles_of_one_name_that_finish_at_once_keep_their_files() {
     for picked in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
         let card = FakeFolders::new(&tmp.path().join("card"));
-        let public = tmp.path().join("StreamDL");
+        let public = tmp.path().join("StremShelf");
         let a = app(tmp.path(), "a", Some(if picked { ROOT } else { public.to_str().unwrap() }), &[], Some(&card));
         std::thread::scope(|s| {
             for n in 0..8 {
@@ -367,7 +367,7 @@ fn two_titles_of_one_name_that_finish_at_once_keep_their_files() {
 #[test]
 fn a_file_that_was_renamed_and_not_recorded_goes_back() {
     let tmp = tempfile::tempdir().unwrap();
-    let public = tmp.path().join("StreamDL");
+    let public = tmp.path().join("StremShelf");
     let a = app(tmp.path(), "a", None, &[], None);
     let own = a.finish("d1", &film(), b"film");
     // The app ends right after the rename.
@@ -393,7 +393,7 @@ fn a_file_that_was_renamed_and_not_recorded_goes_back() {
 #[test]
 fn a_video_deleted_outside_the_app_is_told_once() {
     let tmp = tempfile::tempdir().unwrap();
-    let public = tmp.path().join("StreamDL");
+    let public = tmp.path().join("StremShelf");
     let a = app(tmp.path(), "a", public.to_str(), &[], None);
     let file = a.finish("d1", &film(), b"film");
     a.finish("d2", &episode(1), b"one");

@@ -1,10 +1,10 @@
-//! The offline library. SQLite (`<data_dir>/streamdl.db`, rusqlite) holds
+//! The offline library. SQLite (`<data_dir>/stremshelf.db`, rusqlite) holds
 //! the metadata of every download, so the Downloads tab works with no network; the files are
 //! in the library folder (`places`), which is `ctx.downloads_dir` or one the app names:
 //!   Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>   (+ poster.jpg in the show folder)
 //!   Movies/<Collection Name>/<Movie (Year)>.<ext>                   (when `meta.collection` is set)
 //!   Movies/<Movie (Year)>/<Movie (Year)>.<ext>                      (+ poster.jpg)
-//! and `.streamdl.json` in every title's folder (`info`), by which they are found again.
+//! and `.stremshelf.json` in every title's folder (`info`), by which they are found again.
 //!
 //! This file is the module's surface (docs/CONTRACT.md).
 //!
@@ -66,7 +66,7 @@ impl Offline {
     pub fn open_with(ctx: Arc<Ctx>, folders: Option<Arc<dyn PickedFolders>>) -> CoreResult<Arc<Offline>> {
         std::fs::create_dir_all(&ctx.data_dir)
             .map_err(|e| CoreError::storage(format!("cannot create the data folder: {e}")))?;
-        let db = Db::open(&ctx.data_dir.join("streamdl.db"), ctx.clone())?;
+        let db = Db::open(&ctx.data_dir.join("stremshelf.db"), ctx.clone())?;
         let library_root = ctx.config.library_dir.clone().unwrap_or_else(|| ctx.config.downloads_dir.clone());
         let known_roots = ctx.config.library_roots.clone();
         let me = Arc::new(Offline {
@@ -126,7 +126,7 @@ impl Offline {
     /// Remembers the stream that was just played as the last stream of its video
     /// (`Bridge.remember_stream`). Streams that are neither `Url` nor `Torrent` are ignored.
     ///
-    /// Kept in `streamdl.db` (table `last_streams`), encrypted with `Ctx::seal`: a stream holds
+    /// Kept in `stremshelf.db` (table `last_streams`), encrypted with `Ctx::seal`: a stream holds
     /// a link, request headers and the addon's URL. With no storage key it is kept in memory
     /// only and forgotten at the next start.
     pub fn remember_stream(&self, stream: StreamItem) {

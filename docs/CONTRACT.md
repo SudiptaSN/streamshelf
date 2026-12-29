@@ -3,7 +3,7 @@
 How the screens (Kotlin) and the core (Rust) talk to each other. The exact types are in
 `rust/bridge/src/types.rs` (records, enums, errors, events) and `rust/bridge/src/lib.rs` (the
 exported functions). The Kotlin side is generated from them and committed
-(`android/bridgeapi`, package `dev.streamdl.app.bridge`). If this file and the code disagree, the
+(`android/bridgeapi`, package `io.github.sudiptasn.stremshelf.bridge`). If this file and the code disagree, the
 code wins.
 
 > **What is shown** (since 0.6.0): `android/shared/.../Offered.kt` says which finished parts have a
@@ -72,7 +72,7 @@ object CoreProvider {
   holds the Stremio auth key and the installed addons' URLs (the URL of a configured addon
   can contain a key). Every file is written with `Ctx::seal`. `SecureStore.stremioAuthKey`
   is not wired.
-- `streamdl.db`: the `stream` column of a download that is **not finished** holds the picked
+- `stremshelf.db`: the `stream` column of a download that is **not finished** holds the picked
   stream (link, request headers, addon URL), because resume and "ask the addon again" need it;
   the `last_streams` table holds the last played stream of a video. Both are sealed. The
   `stream` column is cleared when the download finishes.
@@ -91,7 +91,7 @@ images are URLs.
 
 ```
 fn bridge_version() -> String
-fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "streamdl"
+fn init_logging(verbose: bool)                         // Rust logs -> logcat tag "stremshelf"
 Bridge::new(config: BridgeConfig, listener: EventListener) -> Bridge   throws CoreError::Storage
 Bridge.with_folders(config, listener, folders: PickedFolders) -> Bridge   // the same, for an app whose user can pick a folder (3.11)
 Bridge.hello(name: String) async -> String             // self-test; also emits CoreEvent::Hello
@@ -414,7 +414,7 @@ Resume without the sheet: after `resolveStream` succeeded and the player was ope
 and open the player; `null`, not playable, or `resolveStream` fails:
 open the streams sheet. The sheet must stay reachable from the detail screen (a remembered `Url`
 link can be dead in a way only the player notices). `lastStream` reads memory or a local file,
-no network. Kept as one sealed row per video in `streamdl.db` (the newest 500; memory only when
+no network. Kept as one sealed row per video in `stremshelf.db` (the newest 500; memory only when
 there is no storage key), cleared at logout.
 
 ### 3.9 Library, continue watching, progress
@@ -577,17 +577,17 @@ record StorageStats { downloads_bytes, free_bytes, total_bytes: i64, downloads_d
     // elsewhere: finished downloads in another folder; moving: they are being moved now
 ```
 
-Files on disk, in the library folder (`library_dir`; on Android `Download/StreamDL` unless the user
+Files on disk, in the library folder (`library_dir`; on Android `Download/StremShelf` unless the user
 chose another one):
 
 ```
-Shows/<Show (Year)>/poster.jpg, .streamdl.json
+Shows/<Show (Year)>/poster.jpg, .stremshelf.json
 Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>
-Movies/<Movie (Year)>/poster.jpg, .streamdl.json
+Movies/<Movie (Year)>/poster.jpg, .stremshelf.json
 Movies/<Movie (Year)>/<Movie (Year)>.<ext>
 ```
 
-`.streamdl.json` (`offline/info.rs`) says what the videos of its folder are, so that a new
+`.stremshelf.json` (`offline/info.rs`) says what the videos of its folder are, so that a new
 installation, or this one after they were moved or renamed, finds them again. It holds names,
 descriptions and sizes, never a link. Anybody can write there: it is read as untrusted input.
 
@@ -598,7 +598,7 @@ rename, is written down in `<data_dir>/copies`: if the app ended before the vide
 copy is removed at the next start and the renamed file put back. A folder that cannot be read (`list`:
 none) is not an empty one: nothing in it is removed.
 
-Storage bar: StreamDL = `downloads_bytes`, Free = `free_bytes`, Other =
+Storage bar: StremShelf = `downloads_bytes`, Free = `free_bytes`, Other =
 `max(0, total_bytes - free_bytes - downloads_bytes)`; with `total_bytes == 0` show the two
 figures and no bar. Reload it on `OfflineLibraryChanged` and, while something downloads, on
 `DownloadsChanged` (not more than every few seconds: it walks the downloads folder).
@@ -741,7 +741,7 @@ impl Ctx {
     pub fn seal(&self, plain: &[u8]) -> Option<Vec<u8>>;   // None: no key -> do not write the secret
     pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>>;  // None: no key, not sealed, or does not open
 }
-pub const SEAL_MAGIC: &[u8] = b"SDL1";
+pub const SEAL_MAGIC: &[u8] = b"SSF1";
 pub fn is_sealed(data: &[u8]) -> bool;            // starts with SEAL_MAGIC (plain JSON never does)
 ```
 
@@ -775,7 +775,7 @@ aad = "SDL1") ciphertext + 16-byte tag`. Crate `ring` 0.17 (the one rustls links
   `online_changed`, `resolve_stream`.
 - **offline** (`offline/mod.rs`, `pub struct Offline`): `open`, `library`, `delete`,
   `delete_title`, `storage_stats`, `record_progress`, `resume_position`, `remember_stream`,
-  `last_stream` (sealed rows in `streamdl.db`, table `last_streams`).
+  `last_stream` (sealed rows in `stremshelf.db`, table `last_streams`).
 - `crate::types::stream_key(&StreamItem) -> String` (shared, in `types.rs`): the one recipe for
   `Bridge.stream_key`, `DownloadItem.stream_key` and `DownloadBadge.stream_key`. Finished rows
   have no stream any more: the key is in its own column (written when a download is queued,

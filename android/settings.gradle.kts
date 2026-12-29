@@ -13,7 +13,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "StreamDL"
+rootProject.name = "StremShelf"
 
 // -PiosOnly: the iOS build on CI: leaves out the Android app, which it does not need
 // (docs/IOS_DESIGN.md).

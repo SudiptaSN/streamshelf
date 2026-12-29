@@ -824,7 +824,7 @@ fn library_add_watch_and_remove() {
 #[ignore = "network: the Stremio API"]
 fn a_wrong_login_is_an_auth_error() {
     let s = stremio();
-    let result = runtime().block_on(s.login("nobody-streamdl-test@example.invalid".to_owned(), "not-a-real-password".to_owned()));
+    let result = runtime().block_on(s.login("nobody-stremshelf-test@example.invalid".to_owned(), "not-a-real-password".to_owned()));
     assert!(matches!(result, Err(CoreError::Auth { .. })), "{:?}", result.map(|u| u.id));
     assert!(s.user().is_none());
     assert!(matches!(runtime().block_on(s.login(" ".to_owned(), "x".to_owned())), Err(CoreError::InvalidInput { .. })));

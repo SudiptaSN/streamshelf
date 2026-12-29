@@ -1,4 +1,4 @@
-# StreamDL in detail
+# StremShelf in detail
 
 ## Features
 
@@ -64,7 +64,7 @@ players find them. They stay out of the gallery. (Android 11 and later: a player
 like VLC, needs its "All files" access for that.)
 
 ```
-Download/StreamDL/
+Download/StremShelf/
   Shows/<Show (Year)>/Season 01/S01E03 - <Episode title>.<ext>
   Movies/<Movie (Year)>/<Movie (Year)>.<ext>
 ```
@@ -76,7 +76,7 @@ Download/StreamDL/
   found again, deleted ones leave the list.
 - **Uninstalling** leaves the folder; only what is "Only in the app" is deleted. After a new
   installation, "Add" on the Downloads page and the same folder bring the videos back. For that, each
-  title's folder has a small hidden file (`.streamdl.json`) with the names and descriptions. There
+  title's folder has a small hidden file (`.stremshelf.json`) with the names and descriptions. There
   are no links in it.
 - **Permission**: none on Android 11 and later; Android 8 to 10 ask once.
 - **Other apps**: the menu of a finished video has "Open in another app" and "Share".
@@ -98,7 +98,7 @@ On iPhone they are in the app's folder in the Files app, and deleting the app de
 
 - **iOS**: the same screens and view models, shared as Compose Multiplatform
   (`android/shared`). The same Rust library, a static library linked into
-  `StreamDLShared.framework` (`android/iosframework`), called through UniFFI's C header and
+  `StremShelfShared.framework` (`android/iosframework`), called through UniFFI's C header and
   Kotlin/Native cinterop (`android/corebridge`). The player is MobileVLCKit 3 (`ios/`) under
   Compose controls. Downloads are resolved in Rust and moved by a background `URLSession`. The
   design: [docs/IOS_DESIGN.md](IOS_DESIGN.md).
@@ -131,7 +131,7 @@ The Rust <-> Kotlin API is described in [docs/CONTRACT.md](CONTRACT.md), the dow
 - Live TV and radio were tested on simulated Android with made-up servers and a few public streams,
   not yet on a phone. There is no switching from channel to channel in the player, and no programme
   guide beyond what an addon puts on a channel's page.
-- A video moved with the phone's Files app, on its "Downloads" page, can be lost to StreamDL on newer
+- A video moved with the phone's Files app, on its "Downloads" page, can be lost to StremShelf on newer
   Android versions. Move videos from inside the app: Settings -> Downloads.
 - A download cannot be switched to another stream while it is queued: cancel it first.
 - After the app process restarts, the download arrow on a stream row does not remember that this

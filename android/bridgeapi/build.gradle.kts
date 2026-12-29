@@ -20,7 +20,7 @@ plugins {
 
 kotlin {
     android {
-        namespace = "dev.streamdl.bridgeapi"
+        namespace = "io.github.sudiptasn.stremshelf.bridgeapi"
         compileSdk { version = release(37) { minorApiLevel = 2 } }
         minSdk = 26
     }
@@ -42,7 +42,7 @@ kotlin {
 // generateUniffiBindings writes it) and the committed C header of :corebridge.
 // ---------------------------------------------------------------------------------------------
 
-val bindingsPackageDir = "dev/streamdl/app/bridge"
+val bindingsPackageDir = "io/github/sudiptasn/stremshelf/bridge"
 val commonOut = layout.projectDirectory.file("src/commonMain/kotlin/$bindingsPackageDir/stremio_bridge_types.kt").asFile
 val androidOut = layout.projectDirectory.file("src/androidMain/kotlin/$bindingsPackageDir/stremio_bridge.kt").asFile
 val nativeOut = rootProject.layout.projectDirectory.file("corebridge/src/nativeMain/kotlin/$bindingsPackageDir/stremio_bridge_native.kt").asFile
@@ -180,7 +180,7 @@ fun nativeWrapper(name: String, header: Map<String, Pair<String, List<String>>>)
     val sig = params.mapIndexed { i, t -> "${names[i]}: ${jvmParamType(t)}" }.joinToString(", ")
     val args = params.mapIndexed { i, t -> nativeArg(names[i], t) }.joinToString(", ")
     val (kret, conv) = jvmReturn(ret)
-    return "    fun $name($sig): $kret = dev.streamdl.corebridge.ffi.$name($args)$conv"
+    return "    fun $name($sig): $kret = io.github.sudiptasn.stremshelf.corebridge.ffi.$name($args)$conv"
 }
 
 /** Edits that make JVM code of the generated file compile for Kotlin/Native over the runtime. */
@@ -252,8 +252,8 @@ fun splitBindings(source: String, headerText: String): Triple<String, String, St
         append("// runtime of UniffiRuntime.kt, with a typed UniffiLib over UniFFI's C header.\n\n")
         append("@file:Suppress(\"NAME_SHADOWING\", \"UNUSED_PARAMETER\", \"RemoveRedundantQualifierName\")\n")
         append("@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)\n\n").append(pkg).append("\n\n")
-        append("import dev.streamdl.corebridge.ffi.ForeignBytes\n")
-        append("import dev.streamdl.corebridge.ffi.UniffiRustFutureContinuationCallback\n\n")
+        append("import io.github.sudiptasn.stremshelf.corebridge.ffi.ForeignBytes\n")
+        append("import io.github.sudiptasn.stremshelf.corebridge.ffi.UniffiRustFutureContinuationCallback\n\n")
         append("internal object IntegrityCheckingUniffiLib {\n    init {\n        uniffiCheckContractApiVersion(this)\n        uniffiCheckApiChecksums(this)\n    }\n\n")
         append("    internal fun ensureInitialized() = Unit\n")
         for (f in checkFuns) append(nativeWrapper(f, cFuns)).append('\n')
