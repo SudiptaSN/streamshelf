@@ -27,6 +27,11 @@ object IncognitoState {
         _enabled.value = saved
     }
 
+    fun reload() {
+        loaded = false
+        ensureLoaded()
+    }
+
     fun isEnabled(): Boolean {
         ensureLoaded()
         return _enabled.value

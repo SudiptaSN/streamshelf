@@ -75,6 +75,11 @@ object FeedState {
         _prefs.value = loadFrom(store)
     }
 
+    fun reload() {
+        loaded = false
+        ensureLoaded()
+    }
+
     internal fun loadFrom(store: KeyValueStore): FeedPrefs = FeedPrefs(
         showFeatured = store.getBoolean(KEY_FEATURED, true),
         showContinueWatching = store.getBoolean(KEY_CONTINUE, true),

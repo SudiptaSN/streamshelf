@@ -102,10 +102,13 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var showFontSizeInput by remember { mutableStateOf(false) }
     var showHomeFeed by remember { mutableStateOf(false) }
     var showDiscoverFeed by remember { mutableStateOf(false) }
+    var showBackupExport by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<Pair<String, dev.streamdl.app.platform.AppBackup.BackupBundle>?>(null) }
+    var restoreEpoch by remember { mutableStateOf(0) }
     FeedState.ensureLoaded()
     val feedPrefs by FeedState.prefs.collectAsStateWithLifecycle()
-    val playerPrefs = remember { PlayerPrefs(Platform.current.settings("player")) }
-    var subtitleStyleState by remember { mutableStateOf(playerPrefs.subtitleStyle) }
+    val playerPrefs = remember(restoreEpoch) { PlayerPrefs(Platform.current.settings("player")) }
+    var subtitleStyleState by remember(restoreEpoch) { mutableStateOf(playerPrefs.subtitleStyle) }
 
     if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
     else Column(Modifier.fillMaxSize()) {
@@ -409,18 +412,18 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
 
             item(key = "player") {
                 Card("Player & Subtitles") {
-                    var swDecoder by remember { mutableStateOf(playerPrefs.preferSoftwareDecoder) }
-                    var showVisualizer by remember { mutableStateOf(playerPrefs.showSourceVisualizer) }
-                    var resizeOrd by remember { mutableStateOf(playerPrefs.resizeModeOrdinal) }
+                    var swDecoder by remember(restoreEpoch) { mutableStateOf(playerPrefs.preferSoftwareDecoder) }
+                    var showVisualizer by remember(restoreEpoch) { mutableStateOf(playerPrefs.showSourceVisualizer) }
+                    var resizeOrd by remember(restoreEpoch) { mutableStateOf(playerPrefs.resizeModeOrdinal) }
                     val style = subtitleStyleState
-                    var autoplay by remember { mutableStateOf(playerPrefs.autoplayNext) }
-                    var subsOff by remember { mutableStateOf(playerPrefs.subtitlesOffByDefault) }
-                    var audioLang by remember { mutableStateOf(playerPrefs.preferredAudioLanguage) }
-                    var subLang by remember { mutableStateOf(playerPrefs.subtitleLanguage.orEmpty()) }
-                    var seekStep by remember { mutableStateOf(playerPrefs.seekStepSecs) }
-                    var defaultSpeed by remember { mutableStateOf(playerPrefs.defaultSpeed) }
-                    var tunneling by remember { mutableStateOf(playerPrefs.tunnelingEnabled) }
-                    var alwaysExternal by remember { mutableStateOf(playerPrefs.alwaysExternalPlayer) }
+                    var autoplay by remember(restoreEpoch) { mutableStateOf(playerPrefs.autoplayNext) }
+                    var subsOff by remember(restoreEpoch) { mutableStateOf(playerPrefs.subtitlesOffByDefault) }
+                    var audioLang by remember(restoreEpoch) { mutableStateOf(playerPrefs.preferredAudioLanguage) }
+                    var subLang by remember(restoreEpoch) { mutableStateOf(playerPrefs.subtitleLanguage.orEmpty()) }
+                    var seekStep by remember(restoreEpoch) { mutableStateOf(playerPrefs.seekStepSecs) }
+                    var defaultSpeed by remember(restoreEpoch) { mutableStateOf(playerPrefs.defaultSpeed) }
+                    var tunneling by remember(restoreEpoch) { mutableStateOf(playerPrefs.tunnelingEnabled) }
+                    var alwaysExternal by remember(restoreEpoch) { mutableStateOf(playerPrefs.alwaysExternalPlayer) }
                     val langLabels = remember { PlayerPrefs.LANGUAGE_CHOICES.toMap() }
 
                     SwitchRow("Play next episode automatically", autoplay) {
@@ -605,6 +608,36 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                 }
             }
 
+            if (Platform.current.canBackup) {
+                item(key = "backup") {
+                    Card("Backup & Restore") {
+                        PageRow("Back up settings & data", value = "Export JSON") {
+                            showBackupExport = true
+                        }
+                        PageRow("Restore from backup", value = "Import JSON") {
+                            scope.launch {
+                                val res = Platform.current.openBackupFile()
+                                res.onSuccess { picked ->
+                                    if (picked == null) return@onSuccess
+                                    val (name, raw) = picked
+                                    runCatching { dev.streamdl.app.platform.AppBackup.decodeBackup(raw) }
+                                        .onSuccess { pendingRestore = name to it }
+                                        .onFailure { app.say(it.message ?: "Invalid backup file.") }
+                                }.onFailure { t ->
+                                    app.say(t.message ?: "Could not open backup file.")
+                                }
+                            }
+                        }
+                        Text(
+                            "Export your preferences, themes, feed layout, tracker lists, uploader order, and optional addon URLs before updating or switching builds.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Palette.TextFaint,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        )
+                    }
+                }
+            }
+
             item(key = "cache") {
                 Card("Cache & Maintenance") {
                     PageRow("Clear image & metadata cache", value = "Free memory/disk") {
@@ -709,6 +742,25 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     showCustomTrackers = false
                 }) { Text("Save") }
             },
+        )
+    }
+    if (showBackupExport) {
+        BackupExportDialog(
+            addonUrls = installed.map { it.transportUrl },
+            onDismiss = { showBackupExport = false },
+            onMessage = { app.say(it) },
+        )
+    }
+    pendingRestore?.let { (fileName, bundle) ->
+        BackupRestoreDialog(
+            fileName = fileName,
+            bundle = bundle,
+            app = app,
+            onRestored = {
+                restoreEpoch += 1
+                pendingRestore = null
+            },
+            onDismiss = { pendingRestore = null },
         )
     }
     if (showUploaders) {

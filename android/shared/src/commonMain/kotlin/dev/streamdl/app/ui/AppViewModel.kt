@@ -1012,6 +1012,40 @@ class AppViewModel : ViewModel() {
         smartStore.save(prefs)
     }
 
+    /** Reloads in-memory preference flows and pushes engine options to the core after a backup restore. */
+    fun reloadAfterRestore() {
+        val nextTorrent = torrentStore.load()
+        _torrentPrefs.value = nextTorrent
+        _smartPrefs.value = smartStore.load()
+        val nextLocalPrefs = localStore.loadPrefs()
+        _localLibrary.update { it.copy(prefs = nextLocalPrefs) }
+        dev.streamdl.app.ui.theme.ThemeState.reload()
+        dev.streamdl.app.ui.settings.FeedState.reload()
+        dev.streamdl.app.platform.IncognitoState.reload()
+        viewModelScope.launch {
+            runCatching {
+                val core = CoreProvider.await()
+                core.setTorrentOptions(nextTorrent.options())
+                core.setDownloadEngineOptions(nextTorrent.engineOptions())
+            }
+        }
+        if (nextLocalPrefs.autoScan && nextLocalPrefs.folders.isNotEmpty()) {
+            scanLocalLibrary(quiet = true)
+        }
+    }
+
+    /** Restores missing addon URLs from a backup and aligns addon order. Returns `(installed, alreadyPresent, failed)`. */
+    suspend fun restoreAddonsFromBackup(urls: List<String>): Triple<Int, Int, Int> {
+        val core = CoreProvider.await()
+        val existing = withContext(ioDispatcher) { core.addons().map { it.transportUrl } }
+        return dev.streamdl.app.platform.AppBackup.restoreAddons(
+            backupAddonUrls = urls,
+            existingAddonUrls = existing,
+            install = { url -> core.installAddon(url) },
+            arrange = { order -> core.arrangeAddons(order) },
+        )
+    }
+
     private val _picking = MutableStateFlow<Set<String>>(emptySet())
     /** The videos ([offlineKey]) a stream is being picked for. */
     val picking: StateFlow<Set<String>> = _picking

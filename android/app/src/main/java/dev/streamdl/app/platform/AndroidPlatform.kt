@@ -1024,6 +1024,99 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }
     }
 
+    override val canBackup: Boolean = true
+
+    override fun readSettingsGroup(group: String): Map<String, BackupPrefValue> {
+        val prefs = app.getSharedPreferences(group, Context.MODE_PRIVATE)
+        val out = LinkedHashMap<String, BackupPrefValue>()
+        for ((key, value) in prefs.all) {
+            when (value) {
+                is String -> out[key] = BackupPrefValue(type = "s", value = value)
+                is Boolean -> out[key] = BackupPrefValue(type = "b", value = value.toString())
+                is Int -> out[key] = BackupPrefValue(type = "i", value = value.toString())
+                is Long -> out[key] = BackupPrefValue(type = "l", value = value.toString())
+                is Float -> out[key] = BackupPrefValue(type = "f", value = value.toString())
+                is Set<*> -> out[key] = BackupPrefValue(type = "ss", setValues = value.filterIsInstance<String>())
+            }
+        }
+        return out
+    }
+
+    override fun writeSettingsGroup(group: String, entries: Map<String, BackupPrefValue>, replace: Boolean): Int {
+        val prefs = app.getSharedPreferences(group, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        if (replace) editor.clear()
+        var count = 0
+        for ((key, entry) in entries) {
+            when (entry.type) {
+                "s" -> { editor.putString(key, entry.value); count++ }
+                "b" -> { entry.value.toBooleanStrictOrNull()?.let { editor.putBoolean(key, it); count++ } }
+                "i" -> { entry.value.toIntOrNull()?.let { editor.putInt(key, it); count++ } }
+                "l" -> { entry.value.toLongOrNull()?.let { editor.putLong(key, it); count++ } }
+                "f" -> { entry.value.toFloatOrNull()?.takeIf { it.isFinite() }?.let { editor.putFloat(key, it); count++ } }
+                "ss" -> { editor.putStringSet(key, entry.setValues.toSet()); count++ }
+            }
+        }
+        editor.commit()
+        return count
+    }
+
+    override suspend fun saveBackupFile(suggestedName: String, content: String): Result<String?> {
+        val activity = AppStartup.frontActivity()
+            ?: return Result.failure(IllegalStateException("Open the app screen to save a backup."))
+        val uri = runCatching {
+            activity.askFor("backup_save", ActivityResultContracts.CreateDocument("application/json"), suggestedName)
+        }.getOrElse { return Result.failure(it) } ?: return Result.success(null)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val out = app.contentResolver.openOutputStream(uri, "wt")
+                    ?: error("Could not open destination file for writing.")
+                out.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                val name = runCatching {
+                    app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: suggestedName
+                name
+            }
+        }
+    }
+
+    override suspend fun openBackupFile(): Result<Pair<String, String>?> {
+        val activity = AppStartup.frontActivity()
+            ?: return Result.failure(IllegalStateException("Open the app screen to restore a backup."))
+        val uri = runCatching {
+            activity.askFor(
+                "backup_open",
+                ActivityResultContracts.OpenDocument(),
+                arrayOf("application/json", "text/plain", "*/*"),
+            )
+        }.getOrElse { return Result.failure(it) } ?: return Result.success(null)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val name = runCatching {
+                    app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "backup.json"
+                val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                    val maxBytes = 10 * 1024 * 1024
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        if (out.size() + n > maxBytes) error("Backup file exceeds 10 MB limit.")
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: error("Could not read backup file.")
+                if (bytes.isEmpty()) error("Backup file is empty.")
+                name to bytes.toString(Charsets.UTF_8)
+            }
+        }
+    }
+
     /** The core of this process (CoreProvider.factory): FakeCore for -PskipRust builds. */
     fun createCore(): StreamCore {
         if (BuildConfig.FAKE_CORE) return FakeCore().also { it.setTorrentOptions(torrentPrefs().options()) }

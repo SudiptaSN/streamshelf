@@ -450,6 +450,11 @@ object ThemeState {
         tokens = resolve(systemDark)
     }
 
+    fun reload() {
+        loaded = false
+        ensureLoaded(lastSystemDark)
+    }
+
     fun syncSystemDark(systemDark: Boolean) {
         lastSystemDark = systemDark
         val next = resolve(systemDark)

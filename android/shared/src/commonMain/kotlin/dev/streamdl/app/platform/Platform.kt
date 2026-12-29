@@ -204,7 +204,32 @@ interface AppPlatform {
 
     /** Removes empty leftover subdirectories inside [root] (never removes [root] itself). */
     suspend fun cleanupEmptyLocalDirs(root: String, relativeDirs: List<String>) {}
+
+    /** True when this platform supports saving and loading app-specific backup files. */
+    val canBackup: Boolean get() = false
+
+    /** Reads all typed preference entries in [group] for export. */
+    fun readSettingsGroup(group: String): Map<String, BackupPrefValue> = emptyMap()
+
+    /** Writes typed preference [entries] into [group], returning the count written. */
+    fun writeSettingsGroup(group: String, entries: Map<String, BackupPrefValue>, replace: Boolean = false): Int = 0
+
+    /** Opens a save-file picker and writes [content] as UTF-8. Returns file display name, or `null` if cancelled. */
+    suspend fun saveBackupFile(suggestedName: String, content: String): Result<String?> =
+        Result.failure(UnsupportedOperationException("Backup is not supported on this platform."))
+
+    /** Opens a file picker and reads a backup JSON file as `(displayName, content)`, or `null` if cancelled. */
+    suspend fun openBackupFile(): Result<Pair<String, String>?> =
+        Result.failure(UnsupportedOperationException("Restore is not supported on this platform."))
 }
+
+/** Typed representation of one preference entry for portable JSON backups. */
+data class BackupPrefValue(
+    /** One of: `"s"` (String), `"b"` (Boolean), `"i"` (Int), `"l"` (Long), `"f"` (Float), `"ss"` (StringSet). */
+    val type: String,
+    val value: String = "",
+    val setValues: List<String> = emptyList(),
+)
 
 /** A file or directory entry discovered inside a local folder (used by Smart categorize). */
 data class LocalFolderEntry(
