@@ -261,9 +261,9 @@ class HomeViewModel : ViewModel() {
             val version = addonsVersion
             val samePlaces = version == boardVersion
             board.begin(samePlaces)
-            // The addons are asked at the same time. Offline the screen says so and leads to the
-            // downloads: nothing else works there.
-            val saved = if (board.isEmpty && Platform.current.isOnline()) {
+            // Show cached rows immediately while addons answer — and keep showing them offline
+            // so users can browse cached history and jump straight into downloaded titles.
+            val saved = if (board.isEmpty) {
                 viewModelScope.launch {
                     val rows = try {
                         withTimeoutOrNull(SAVED_WAIT_MS) { core.savedHome() }

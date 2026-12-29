@@ -234,7 +234,11 @@ fun DownloadsScreen(
                                 group = entry,
                                 expanded = expanded,
                                 onToggleExpand = { expandedGroups[entry.key] = !expanded },
-                                onOpenShow = { onOpenTitle(entry.kind, entry.metaId) },
+                                onOpenShow = {
+                                    val first = entry.items.firstOrNull()
+                                    if (first != null) onOpenTitle(first.kind, first.metaId)
+                                    else onOpenTitle(entry.kind, entry.metaId)
+                                },
                                 onPauseAll = {
                                     entry.items.filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
                                         .forEach { app.pause(it.id) }
@@ -261,6 +265,7 @@ fun DownloadsScreen(
                                 onRetryItem = { app.retry(it.id) },
                                 onOtherStreamItem = otherStream,
                                 onCancelItem = cancel,
+                                onOpenItem = { item -> onOpenTitle(item.kind, item.metaId) },
                             )
                         }
                     }
@@ -674,6 +679,7 @@ private fun ShowDownloadGroupCard(
     onRetryItem: (DownloadItem) -> Unit,
     onOtherStreamItem: (DownloadItem) -> Unit,
     onCancelItem: (DownloadItem) -> Unit,
+    onOpenItem: (DownloadItem) -> Unit = { onOpenShow() },
 ) {
     val summary = remember(group.items) { summarizeGroup(group.items) }
     val chevronAngle by animateFloatAsState(if (expanded) 90f else 0f, label = "groupChevron")
@@ -758,7 +764,7 @@ private fun ShowDownloadGroupCard(
                     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(0.6.dp).background(Palette.Line))
                     DownloadRow(
                         item = item,
-                        onOpen = { onOpenShow() },
+                        onOpen = { onOpenItem(item) },
                         onPlay = { onPlayItem(item) },
                         onPause = { onPauseItem(item) },
                         onResume = { onResumeItem(item) },

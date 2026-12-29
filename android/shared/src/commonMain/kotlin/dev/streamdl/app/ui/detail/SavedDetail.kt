@@ -1,8 +1,10 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.bridge.DownloadItem
 import dev.streamdl.app.bridge.MetaDetail
 import dev.streamdl.app.bridge.OfflineLibrary
 import dev.streamdl.app.bridge.Video
+import dev.streamdl.app.local.LocalLibraryState
 
 /**
  * A title's page from what was saved with its downloads (`offline_library`, no network): the
@@ -45,3 +47,122 @@ fun savedDetailOf(library: OfflineLibrary, metaId: String): MetaDetail? {
         resumeVideoId = null, resumePositionMs = 0,
     )
 }
+
+/**
+ * Fallback detail metadata combining finished downloads ([library]), active queue items
+ * ([downloads]), and pre-downloaded [localLibrary] entries so opening an in-progress download
+ * or offline title never dead-ends on "Could not open this title".
+ */
+fun savedDetailOf(
+    library: OfflineLibrary,
+    downloads: List<DownloadItem>,
+    localLibrary: LocalLibraryState,
+    metaId: String,
+): MetaDetail? {
+    savedDetailOf(library, metaId)?.let { return it }
+
+    val queued = downloads.filter { it.metaId == metaId }
+    if (queued.isNotEmpty()) {
+        val first = queued.first()
+        val isSeries = queued.any { it.kind == "series" } || queued.size > 1
+        return if (isSeries) {
+            val videos = queued.mapIndexed { idx, item ->
+                val se = QUEUED_SE_REGEX.find(item.subtitle)
+                val season = se?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val episode = se?.groupValues?.getOrNull(2)?.toIntOrNull() ?: (idx + 1)
+                Video(
+                    id = item.videoId,
+                    title = item.subtitle.ifBlank { item.title },
+                    season = season ?: 1,
+                    episode = episode,
+                    released = null,
+                    overview = null,
+                    thumbnail = item.poster,
+                    watched = false,
+                    progress = 0f,
+                )
+            }
+            MetaDetail(
+                id = first.metaId,
+                kind = "series",
+                name = first.title.ifBlank { first.metaId },
+                poster = first.poster,
+                background = null,
+                logo = null,
+                description = null,
+                releaseInfo = null,
+                year = null,
+                runtime = null,
+                imdbRating = null,
+                genres = emptyList(),
+                cast = emptyList(),
+                directors = emptyList(),
+                videos = videos,
+                defaultVideoId = null,
+                inLibrary = false,
+                watched = false,
+                resumeVideoId = null,
+                resumePositionMs = 0,
+            )
+        } else {
+            val year = first.subtitle.trim().take(4).toIntOrNull()?.takeIf { it in 1888..2100 }
+            MetaDetail(
+                id = first.metaId,
+                kind = first.kind.takeUnless { it.equals("collection", ignoreCase = true) } ?: "movie",
+                name = first.title.ifBlank { first.metaId },
+                poster = first.poster,
+                background = null,
+                logo = null,
+                description = null,
+                releaseInfo = first.subtitle.takeIf { it.isNotBlank() },
+                year = year,
+                runtime = null,
+                imdbRating = null,
+                genres = emptyList(),
+                cast = emptyList(),
+                directors = emptyList(),
+                videos = emptyList(),
+                defaultVideoId = first.videoId.ifBlank { first.metaId },
+                inLibrary = false,
+                watched = false,
+                resumeVideoId = null,
+                resumePositionMs = 0,
+            )
+        }
+    }
+
+    localLibrary.movies.firstOrNull { it.metaId == metaId }?.let { m ->
+        return MetaDetail(
+            id = metaId, kind = "movie", name = m.displayTitle,
+            poster = m.poster, background = null, logo = null, description = m.description,
+            releaseInfo = m.year?.toString(), year = m.year, runtime = null, imdbRating = null,
+            genres = emptyList(), cast = emptyList(), directors = emptyList(),
+            videos = emptyList(), defaultVideoId = m.videoId,
+            inLibrary = false, watched = false,
+            resumeVideoId = null, resumePositionMs = 0,
+        )
+    }
+    localLibrary.shows.firstOrNull { it.metaId == metaId }?.let { show ->
+        val videos = show.episodes
+            .sortedWith(compareBy({ it.parsed.season == 0 }, { it.parsed.season ?: 1 }, { it.parsed.episode ?: 0 }))
+            .map { e ->
+                Video(
+                    id = e.videoId, title = e.fileName, season = e.parsed.season ?: 1, episode = e.parsed.episode ?: 0,
+                    released = null, overview = e.description, thumbnail = show.poster,
+                    watched = false, progress = 0f,
+                )
+            }
+        return MetaDetail(
+            id = metaId, kind = "series", name = show.name,
+            poster = show.poster, background = null, logo = null, description = null,
+            releaseInfo = show.year?.toString(), year = show.year, runtime = null, imdbRating = null,
+            genres = emptyList(), cast = emptyList(), directors = emptyList(),
+            videos = videos, defaultVideoId = null,
+            inLibrary = false, watched = false,
+            resumeVideoId = null, resumePositionMs = 0,
+        )
+    }
+    return null
+}
+
+private val QUEUED_SE_REGEX = Regex("""S(\d{1,2})E(\d{1,3})""", RegexOption.IGNORE_CASE)

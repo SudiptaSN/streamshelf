@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.streamdl.app.core.SyncMap
 import dev.streamdl.app.local.LocalLibraryState
 import dev.streamdl.app.local.MovieCollections
 import dev.streamdl.app.platform.CollectionMovie
@@ -56,6 +57,24 @@ import dev.streamdl.app.ui.icons.Icons
 import dev.streamdl.app.ui.offlineKey
 import dev.streamdl.app.ui.theme.Palette
 import kotlin.time.Clock
+
+/**
+ * Remembers which collection a movie belongs to during this session so opening a movie from its
+ * collection shelf and downloading it from the movie's own page preserves its collection folder.
+ */
+object CollectionContext {
+    private val byMetaId = SyncMap<String, String>()
+
+    fun remember(metaId: String, collectionName: String) {
+        val cleanId = metaId.trim()
+        val cleanCol = collectionName.trim()
+        if (cleanId.isNotEmpty() && cleanCol.isNotEmpty()) {
+            byMetaId[cleanId] = cleanCol
+        }
+    }
+
+    fun get(metaId: String): String? = byMetaId[metaId.trim()]
+}
 
 /** Checks whether a collection movie appears unreleased relative to [nowYear]. */
 internal fun CollectionMovie.isReleased(nowYear: Int): Boolean {
@@ -82,6 +101,9 @@ fun MovieCollectionSection(
     modifier: Modifier = Modifier,
 ) {
     if (collection.movies.isEmpty()) return
+    remember(collection.name, collection.movies) {
+        collection.movies.forEach { CollectionContext.remember(it.id, collection.name) }
+    }
     var showConfirm by remember(collection.name) { mutableStateOf(false) }
 
     val nowYear = remember {
@@ -169,7 +191,10 @@ fun MovieCollectionSection(
                 val isWatched = movie.id in watchedMetaIds
                 val isUnreleased = !movie.isReleased(nowYear)
                 Column(
-                    modifier = Modifier.width(106.dp).clickable(enabled = !isCurrent) { onOpenMovie(movie.kind, movie.id) },
+                    modifier = Modifier.width(106.dp).clickable(enabled = !isCurrent) {
+                        CollectionContext.remember(movie.id, collection.name)
+                        onOpenMovie(movie.kind, movie.id)
+                    },
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(

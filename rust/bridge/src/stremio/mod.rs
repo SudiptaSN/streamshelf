@@ -724,16 +724,21 @@ impl Stremio {
         *self.logged_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(hook));
     }
 
-    /// Connectivity changed (already stored in `ctx`). Back online while the account's addons
-    /// are "locked" (the last pull failed, e.g. the app started with no network, and
-    /// stremio-core refuses to install or remove until a pull succeeds): they are pulled again,
-    /// so the user does not have to find "Sync now" first.
+    /// Connectivity changed (already stored in `ctx`). Back online:
+    /// - unlocks addons if the last pull failed while offline, and
+    /// - syncs library/progress/watched marks recorded while offline.
     pub fn online_changed(&self) {
-        if !self.ctx.is_online() || !self.addons_locked() {
+        if !self.ctx.is_online() {
             return;
         }
-        let core = self.core.clone();
-        runtime().spawn(async move { core.action(ActionCtx::PullAddonsFromAPI) });
+        if self.addons_locked() {
+            let core = self.core.clone();
+            runtime().spawn(async move { core.action(ActionCtx::PullAddonsFromAPI) });
+        }
+        if self.user().is_some() {
+            let core = self.core.clone();
+            runtime().spawn(async move { core.action(ActionCtx::SyncLibraryWithAPI) });
+        }
     }
 
     /// Logged in, and the last pull of the account's addons failed.

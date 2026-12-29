@@ -28,6 +28,7 @@ import dev.streamdl.app.local.OrganizePlan
 import dev.streamdl.app.local.OrganizeResult
 import dev.streamdl.app.platform.CinemetaMatch
 import dev.streamdl.app.platform.CollectionMovie
+import dev.streamdl.app.ui.detail.CollectionContext
 import dev.streamdl.app.ui.detail.isReleased
 import kotlin.time.Clock
 import dev.streamdl.app.torrents.TorrentPrefs
@@ -202,10 +203,13 @@ class AppViewModel : ViewModel() {
         viewModelScope.launch {
             Platform.current.observeOnline().catch { }.collect {
                 _online.value = it
-                // Started offline: the account is pulled when the connection is there.
                 if (it) {
+                    // Reconnected: pull remote changes and push any offline progress/watched marks.
                     syncAtStart()
                     maybeAutoSyncTrackers()
+                } else {
+                    // Reset so coming back online triggers a full sync even if the app started online.
+                    synced = false
                 }
             }
         }
@@ -897,11 +901,13 @@ class AppViewModel : ViewModel() {
         if (meta.kind != "movie" || (meta.season != null && meta.episode != null) || !meta.collection.isNullOrBlank()) {
             return meta
         }
+        // Prefer collection context captured when the user navigated through a collection shelf.
+        CollectionContext.get(meta.metaId)?.let { return meta.copy(collection = it) }
         val normTitle = MovieCollections.normalizeForMatch(meta.name)
         val cacheKey = meta.metaId.takeIf { it.startsWith("tt") } ?: normTitle
         if (localStore.hasCachedCollection(cacheKey)) {
             val cached = localStore.getCachedCollection(cacheKey)
-            return if (cached != null) meta.copy(collection = cached) else meta
+            if (!cached.isNullOrBlank()) return meta.copy(collection = cached)
         }
         val detected = runCatching {
             val urls = withContext(ioDispatcher) {
@@ -909,10 +915,14 @@ class AppViewModel : ViewModel() {
             }
             Platform.current.fetchMovieCollection(meta.metaId, meta.name, urls)?.name
         }.getOrNull() ?: MovieCollections.detectSingle(meta.name)
-        if (meta.metaId.startsWith("tt")) {
-            localStore.putCachedCollection(cacheKey, detected)
+        if (!detected.isNullOrBlank()) {
+            CollectionContext.remember(meta.metaId, detected)
+            if (meta.metaId.startsWith("tt")) {
+                localStore.putCachedCollection(cacheKey, detected)
+            }
+            return meta.copy(collection = detected)
         }
-        return if (!detected.isNullOrBlank()) meta.copy(collection = detected) else meta
+        return meta
     }
 
     fun downloadCollection(collectionName: String, movies: List<CollectionMovie>) {

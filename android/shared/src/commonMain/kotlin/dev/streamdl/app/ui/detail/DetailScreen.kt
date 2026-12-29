@@ -239,6 +239,17 @@ class DetailViewModel : ViewModel() {
     /** The season shown was chosen from details loaded earlier: the new ones may know better. */
     private var seasonIsGuess = false
 
+    private var downloadsProvider: () -> List<DownloadItem> = { emptyList() }
+    private var localProvider: () -> dev.streamdl.app.local.LocalLibraryState = { dev.streamdl.app.local.LocalLibraryRegistry.current }
+
+    fun setFallbacks(
+        downloads: () -> List<DownloadItem>,
+        local: () -> dev.streamdl.app.local.LocalLibraryState,
+    ) {
+        downloadsProvider = downloads
+        localProvider = local
+    }
+
     /** The screen is in front (not behind the player): changes are applied at once, else on return. */
     fun setVisible(visible: Boolean) {
         this.visible = visible
@@ -295,12 +306,12 @@ class DetailViewModel : ViewModel() {
         if (!IncognitoState.isEnabled()) {
             viewModelScope.launch(ioDispatcher) { runCatching { CoreProvider.await().seenNewEpisodes(id) } }
         }
-        // Offline the page is the saved copy of a download ([savedDetail]), which says so.
-        val known = if (Platform.current.isOnline()) TitleCache.details(kind, id) else null
+        // Show cached details immediately (online or offline) so downloaded and visited titles open cleanly.
+        val known = TitleCache.details(kind, id)
         if (known == null) {
             _state.update { TitleCache.hint(kind, id).let { hint -> it.copy(hint = hint, backdrop = hint?.background) } }
             load(quiet = false)
-            if (Platform.current.isOnline()) showSaved()
+            showSaved()
         } else {
             // Opened a while ago: shown as it was then, and brought up to date behind it.
             seasonIsGuess = true
@@ -404,13 +415,18 @@ class DetailViewModel : ViewModel() {
     /** Asked again on the return from the player: that is where a station of type "movie" shows that it is one. */
     private fun isChannel(meta: MetaDetail) = meta.isChannelPage(LiveTitles.shared.isLive(meta.id), Clock.System.now())
 
-    /** What was saved with this title's downloads (no network), or null when nothing of it is downloaded. */
+    /** What was saved with this title's downloads, active queue, or local library (no network). */
     private suspend fun savedDetail(): MetaDetail? = try {
         val library = withContext(ioDispatcher) { CoreProvider.await().offlineLibrary() }
-        savedDetailOf(library, id)
+        savedDetailOf(library, downloadsProvider(), localProvider(), id)
     } catch (t: Throwable) {
         if (t is CancellationException) throw t
-        null
+        savedDetailOf(
+            dev.streamdl.app.bridge.OfflineLibrary(emptyList(), emptyList()),
+            downloadsProvider(),
+            localProvider(),
+            id,
+        )
     }
 
     /**
@@ -607,9 +623,17 @@ fun DetailScreen(
     /** The player asks for the streams of another title: its page is to be opened. */
     onOtherTitle: (kind: String, id: String) -> Unit = { _, _ -> },
     // Started here, not by an effect: the first frame already shows what is known of the title.
-    vm: DetailViewModel = viewModel { DetailViewModel().apply { start(kind, id) } },
+    vm: DetailViewModel = viewModel {
+        DetailViewModel().apply {
+            setFallbacks(downloads = { app.downloads.value }, local = { app.localLibrary.value })
+            start(kind, id)
+        }
+    },
     streams: StreamsViewModel = viewModel { StreamsViewModel() },
 ) {
+    LaunchedEffect(app, vm) {
+        vm.setFallbacks(downloads = { app.downloads.value }, local = { app.localLibrary.value })
+    }
     LaunchedEffect(kind, id) { vm.start(kind, id) }
     LifecycleResumeEffect(vm) {
         vm.setVisible(true)
@@ -668,7 +692,10 @@ fun DetailScreen(
         } else if (m.kind == "movie" && !state.fromDevice) {
             movieCollection = runCatching {
                 Platform.current.fetchMovieCollection(m.id, m.name, addonUrls)
-            }.getOrNull()
+            }.getOrNull()?.also { found ->
+                CollectionContext.remember(m.id, found.name)
+                found.movies.forEach { CollectionContext.remember(it.id, found.name) }
+            }
         }
         similar = runCatching {
             Platform.current.fetchSimilarTitles(m.id, m.kind, m.genres, m.year ?: m.releaseInfo?.take(4)?.toIntOrNull(), addonUrls)
@@ -727,8 +754,9 @@ fun DetailScreen(
             streams.open(channelTargetOf(shown))
         } else {
             val series = vm.state.value.isSeries
+            val col = if (!series) (movieCollection?.name ?: CollectionContext.get(shown.id)) else null
             val video = shown.videos.firstOrNull { it.id == wanted.videoId }
-            if (!series || video != null) streams.open(targetOf(shown, video.takeIf { series }))
+            if (!series || video != null) streams.open(targetOf(shown, video.takeIf { series }, collection = col))
         }
         PlayerLauncher.otherStreamsShown()
     }
@@ -744,8 +772,9 @@ fun DetailScreen(
         val series = vm.state.value.isSeries
         val video = shown.videos.firstOrNull { it.id == wanted.videoId }
         video?.season?.let(vm::selectSeason)
+        val col = if (!series) (movieCollection?.name ?: CollectionContext.get(shown.id)) else null
         if (vm.state.value.channel) { if (wanted.streams) streams.open(channelTargetOf(shown)) }
-        else if (wanted.streams && (!series || video != null)) streams.open(targetOf(shown, video.takeIf { series }))
+        else if (wanted.streams && (!series || video != null)) streams.open(targetOf(shown, video.takeIf { series }, collection = col))
         AppLinks.video.value = null
     }
 
@@ -777,15 +806,22 @@ fun DetailScreen(
             val starting = primaryId != null && streamsState.directVideoId == primaryId
             // A download plays from the device, and a video played before starts with the stream
             // it was played with. The streams sheet is then one tap further ("Other streams").
-            val direct = primaryOffline != null || (primaryId != null && state.directVideoId == primaryId)
+            val effectiveCollection = if (!isSeries) (movieCollection?.name ?: CollectionContext.get(meta.id)) else null
+            val canWatchActive = primaryOffline == null && primaryQueued != null &&
+                (primaryQueued.state == DownloadState.DOWNLOADING || (primaryQueued.state == DownloadState.PAUSED && primaryQueued.downloadedBytes > 0L))
+            val direct = primaryOffline != null || canWatchActive || (primaryId != null && state.directVideoId == primaryId)
             val playPrimary = if (state.channel) ({ streams.startChannel(channelTargetOf(meta), atOnce = onTv) }) else ({
-                val target = targetOf(meta, primaryEpisode)
-                if (primaryOffline != null) PlayerLauncher.play(offlineRequest(target, primaryOffline)) else streams.resume(target)
+                val target = targetOf(meta, primaryEpisode, collection = effectiveCollection)
+                when {
+                    primaryOffline != null -> PlayerLauncher.play(offlineRequest(target, primaryOffline))
+                    canWatchActive && primaryQueued != null -> app.playActiveDownload(primaryQueued)
+                    else -> streams.resume(target)
+                }
             })
             // The download button: the app picks the stream (Settings > Smart download). If none
             // fits, the streams sheet opens for the user to pick one, unless the page was left.
             val download = { video: Video? ->
-                val target = targetOf(meta, video, collection = if (!isSeries) movieCollection?.name else null)
+                val target = targetOf(meta, video, collection = effectiveCollection)
                 app.smartDownload(target.snapshot, meta.runtime) { reason ->
                     if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && streams.state.value.target == null) {
                         streams.open(target, notice = reason)
@@ -877,15 +913,26 @@ fun DetailScreen(
                     add(TitleAction("Trailer", Icons.Rounded.Movie, spoken = "Trailer. Opens ${placeOf(trailer)}") { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
                 }
                 // The last: whether it is there turns out a moment later.
-                if (canPlay && direct) add(TitleAction("Streams", Icons.AutoMirrored.Rounded.List, spoken = "Other streams") { streams.open(targetOf(meta, primaryEpisode)) })
+                if (canPlay && direct) add(TitleAction("Streams", Icons.AutoMirrored.Rounded.List, spoken = "Other streams") { streams.open(targetOf(meta, primaryEpisode, collection = effectiveCollection)) })
             }
             // (Online: its addon does not answer, or no longer knows the title.)
             val why = if (!fromDevice) null else if (online) "Could not load the details." else "You are offline."
-            // Offline, a downloaded episode plays at once (its streams cannot be asked).
+            // Offline, a downloaded episode (or active download) plays at once.
             val openEpisode = { video: Video ->
                 val file = offlineFiles[offlineKey(meta.id, video.id)]
-                if (file != null && (fromDevice || !online)) PlayerLauncher.play(offlineRequest(targetOf(meta, video), file))
-                else streams.open(targetOf(meta, video))
+                    ?: localLibrary.findMatch(
+                        metaId = meta.id, title = meta.name, isSeries = true,
+                        season = video.season, episode = video.episode,
+                        year = meta.year ?: meta.releaseInfo?.take(4)?.toIntOrNull(),
+                    )?.let { OfflineFile("local:${it.uri}", it.uri) }
+                val queued = queueByVideo[video.id]
+                val watchQueued = file == null && queued != null &&
+                    (queued.state == DownloadState.DOWNLOADING || (queued.state == DownloadState.PAUSED && queued.downloadedBytes > 0L))
+                when {
+                    file != null && (fromDevice || !online) -> PlayerLauncher.play(offlineRequest(targetOf(meta, video), file))
+                    watchQueued && queued != null && (fromDevice || !online) -> app.playActiveDownload(queued)
+                    else -> streams.open(targetOf(meta, video))
+                }
             }
             val fetchEpisode = { video: Video ->
                 val item = queueByVideo[video.id]

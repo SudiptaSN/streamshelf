@@ -1,10 +1,15 @@
 package dev.streamdl.app.ui.detail
 
+import dev.streamdl.app.bridge.DownloadItem
+import dev.streamdl.app.bridge.DownloadState
 import dev.streamdl.app.bridge.OfflineEpisode
 import dev.streamdl.app.bridge.OfflineLibrary
 import dev.streamdl.app.bridge.OfflineMovie
 import dev.streamdl.app.bridge.OfflineSeason
 import dev.streamdl.app.bridge.OfflineShow
+import dev.streamdl.app.local.LocalLibraryState
+import dev.streamdl.app.local.LocalVideoItem
+import dev.streamdl.app.local.ParsedMedia
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -57,5 +62,43 @@ class SavedDetailTest {
     @Test
     fun nothingDownloadedGivesNothing() {
         assertNull(savedDetailOf(library, "tt3"))
+    }
+
+    @Test
+    fun activeDownloadsAndLocalLibrarySupplyFallbackMetadata() {
+        val queuedMovie = DownloadItem(
+            id = "q1", metaId = "tt999", kind = "movie", videoId = "tt999",
+            title = "In Progress Film", subtitle = "2025", poster = "/poster.jpg",
+            state = DownloadState.DOWNLOADING, downloadedBytes = 100L, totalBytes = 1000L,
+            progress = 0.1f, speedBps = 50L, etaSecs = 18L, error = null, streamKey = "k",
+            fileName = "In.Progress.Film.2025.1080p.mkv", sourceInfo = "Torrent", collection = "My Collection",
+        )
+        val fromQueue = savedDetailOf(library, listOf(queuedMovie), LocalLibraryState(), "tt999")!!
+        assertEquals("In Progress Film", fromQueue.name)
+        assertEquals("movie", fromQueue.kind)
+        assertEquals(2025, fromQueue.year)
+        assertEquals("tt999", fromQueue.defaultVideoId)
+
+        val queuedEp = queuedMovie.copy(
+            id = "q2", metaId = "tt888", kind = "series", videoId = "tt888:2:4",
+            title = "Queued Show", subtitle = "S02E04 - Episode Four",
+        )
+        val fromShowQueue = savedDetailOf(library, listOf(queuedEp), LocalLibraryState(), "tt888")!!
+        assertEquals("series", fromShowQueue.kind)
+        assertEquals(2, fromShowQueue.videos.single().season)
+        assertEquals(4, fromShowQueue.videos.single().episode)
+
+        val localMovie = LocalVideoItem(
+            uri = "/storage/Movies/Local.2020.mkv", fileName = "Local.2020.mkv",
+            relativePath = "Movies/Local.2020.mkv", sizeBytes = 500L, root = "/storage",
+            parsed = ParsedMedia(title = "Local Film", year = 2020, isSeries = false),
+            metaId = "tt777", matchedKind = "movie", displayTitle = "Local Film",
+        )
+        val fromLocal = savedDetailOf(library, emptyList(), LocalLibraryState(movies = listOf(localMovie)), "tt777")!!
+        assertEquals("Local Film", fromLocal.name)
+        assertEquals(2020, fromLocal.year)
+
+        CollectionContext.remember("tt555", "Test Saga")
+        assertEquals("Test Saga", CollectionContext.get("tt555"))
     }
 }
