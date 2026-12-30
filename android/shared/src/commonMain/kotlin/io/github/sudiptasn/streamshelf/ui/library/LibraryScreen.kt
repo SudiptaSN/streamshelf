@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -34,6 +36,7 @@ import io.github.sudiptasn.streamshelf.core.CoreProvider
 import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import io.github.sudiptasn.streamshelf.core.userMessage
 import io.github.sudiptasn.streamshelf.ui.AppViewModel
+import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
 import io.github.sudiptasn.streamshelf.ui.common.LoadingBox
 import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
@@ -173,6 +176,16 @@ fun LibraryScreen(
     val user by app.user.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
     val chosen by filterVm.filter.collectAsStateWithLifecycle()
+    val context = LocalPlatformContext.current
+    LaunchedEffect(state.items, state.continueWatching) {
+        if (state.continueWatching.isNotEmpty() || state.items.isNotEmpty()) {
+            ImagePrefetch.warmPosters(
+                context,
+                state.continueWatching.map { it.poster } + state.items.take(24).map { it.poster },
+                limit = 32,
+            )
+        }
+    }
     val kinds = remember(state.items) { libraryKinds(state.items) }
     val filter = remember(chosen, kinds) { chosen.within(kinds) }
     val shown = remember(state.items, filter) { filter.of(state.items) }

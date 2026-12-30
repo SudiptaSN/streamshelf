@@ -37,6 +37,12 @@ data class SmartPrefs(
     val minPreferredSeeders: Int = 15,
     /** Editable uploader preference order (empty = rank any uploader purely by seeders & quality). */
     val uploaderOrder: List<String> = DEFAULT_UPLOADER_ORDER,
+    /** Automatically remove watched downloaded episodes after [autoDeleteWatchedHours]. Off by default. */
+    val autoDeleteWatched: Boolean = false,
+    /** Retention delay in hours after an episode is marked/seen as watched (`0` = immediately). */
+    val autoDeleteWatchedHours: Int = 72,
+    /** Opt-in: also auto-delete matching pre-existing local library files. Off by default for safety. */
+    val autoDeleteWatchedIncludeLocal: Boolean = false,
 ) {
     fun wishFor(
         video: MetaSnapshot,
@@ -71,6 +77,7 @@ data class SmartPrefs(
         val MOVIE_CHOICES = listOf(2, 3, 5, 10, 12, 20, 0)
         val HEIGHT_CHOICES = listOf(720, 1080, 2160)
         val SEEDER_CHOICES = listOf(5, 10, 15, 25, 50)
+        val AUTO_DELETE_HOUR_CHOICES = listOf(0, 24, 72, 168, 720)
 
         val SUBTITLE_CHOICES = listOf(
             "" to "Off", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian",
@@ -106,6 +113,9 @@ class SmartPrefsStore(private val store: KeyValueStore) {
             skipWatchedInSeason = store.getBoolean(KEY_SKIP_WATCHED, usual.skipWatchedInSeason),
             minPreferredSeeders = number(KEY_MIN_SEEDERS, 0, usual.minPreferredSeeders),
             uploaderOrder = savedOrder,
+            autoDeleteWatched = store.getBoolean(KEY_AUTO_DELETE_WATCHED, usual.autoDeleteWatched),
+            autoDeleteWatchedHours = number(KEY_AUTO_DELETE_HOURS, 0, usual.autoDeleteWatchedHours),
+            autoDeleteWatchedIncludeLocal = store.getBoolean(KEY_AUTO_DELETE_LOCAL, usual.autoDeleteWatchedIncludeLocal),
         )
     }
 
@@ -120,6 +130,9 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         store.putBoolean(KEY_SKIP_WATCHED, prefs.skipWatchedInSeason)
         store.putString(KEY_MIN_SEEDERS, prefs.minPreferredSeeders.toString())
         store.putString(KEY_UPLOADERS, prefs.uploaderOrder.joinToString(","))
+        store.putBoolean(KEY_AUTO_DELETE_WATCHED, prefs.autoDeleteWatched)
+        store.putString(KEY_AUTO_DELETE_HOURS, prefs.autoDeleteWatchedHours.coerceAtLeast(0).toString())
+        store.putBoolean(KEY_AUTO_DELETE_LOCAL, prefs.autoDeleteWatchedIncludeLocal)
     }
 
     private companion object {
@@ -133,11 +146,18 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         const val KEY_SKIP_WATCHED = "smart_skip_watched"
         const val KEY_MIN_SEEDERS = "smart_min_seeders"
         const val KEY_UPLOADERS = "smart_uploader_order"
+        const val KEY_AUTO_DELETE_WATCHED = "smart_auto_delete_watched"
+        const val KEY_AUTO_DELETE_HOURS = "smart_auto_delete_hours"
+        const val KEY_AUTO_DELETE_LOCAL = "smart_auto_delete_local"
     }
 }
 
 internal suspend fun gatherStreams(
-    core: StreamCore, video: MetaSnapshot, enough: (List<StreamItem>) -> Boolean = { false }, acceptable: (StreamItem) -> Boolean,
+    core: StreamCore,
+    video: MetaSnapshot,
+    enough: (List<StreamItem>) -> Boolean = { false },
+    graceMs: Long = GRACE_MS,
+    acceptable: (StreamItem) -> Boolean,
 ): List<StreamItem> {
     val id = newRequestId()
     val found = ArrayList<StreamItem>()
@@ -164,7 +184,7 @@ internal suspend fun gatherStreams(
                     if (enough(found)) break
                     if (!hasOne && event.group.streams.any(acceptable)) {
                         hasOne = true
-                        until = minOf(until, monotonicMillis() + GRACE_MS)
+                        until = minOf(until, monotonicMillis() + graceMs)
                     }
                 } else {
                     finished = true
@@ -179,5 +199,5 @@ internal suspend fun gatherStreams(
 }
 
 internal const val GB = 1L shl 30
-private const val GRACE_MS = 6_000L
+private const val GRACE_MS = 12_000L
 private const val LIMIT_MS = 60_000L

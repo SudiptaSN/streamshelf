@@ -417,6 +417,30 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         "Uploader priority order",
                         value = if (smart.uploaderOrder.isEmpty()) "Any (by seeders)" else smart.uploaderOrder.take(3).joinToString(" > "),
                     ) { showUploaders = true }
+                    SwitchRow("Auto-delete watched episodes", smart.autoDeleteWatched) {
+                        app.setSmartPrefs(smart.copy(autoDeleteWatched = it))
+                    }
+                    if (smart.autoDeleteWatched) {
+                        IntChoiceRow(
+                            "Delete after",
+                            SmartPrefs.AUTO_DELETE_HOUR_CHOICES,
+                            smart.autoDeleteWatchedHours,
+                            { io.github.sudiptasn.streamshelf.ui.downloads.AutoDeleteWatched.formatDelay(it) },
+                            min = 0,
+                            max = null,
+                            unit = "h",
+                            zeroNote = "0 = Immediately",
+                        ) { app.setSmartPrefs(smart.copy(autoDeleteWatchedHours = it)) }
+                        SwitchRow("Also delete matching local files", smart.autoDeleteWatchedIncludeLocal) {
+                            app.setSmartPrefs(smart.copy(autoDeleteWatchedIncludeLocal = it))
+                        }
+                        Text(
+                            "Removes watched episodes after the delay. Never deletes episodes currently playing, unwatched, or downloading. Pre-existing local files stay untouched unless enabled above.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Palette.TextFaint,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        )
+                    }
                 }
             }
 

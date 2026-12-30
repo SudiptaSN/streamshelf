@@ -334,4 +334,36 @@ class SmartPickTest {
         prefStore.save(SmartPrefs(uploaderOrder = emptyList()))
         assertTrue(prefStore.load().uploaderOrder.isEmpty())
     }
+
+    @Test
+    fun preferredUploaderBeatsUnrankedExtrasAndSingleFilePackDetected() {
+        val h1 = "1111111111111111111111111111111111111111"
+        val h2 = "2222222222222222222222222222222222222222"
+        val eztv = stream(
+            "1080p",
+            "Some.Show.S01E02.1080p.WEB.x264-EZTVx\n👤 20 💾 1.5 GB",
+            filename = "Some.Show.S01E02.1080p.WEB.x264-EZTVx.mkv",
+        ).copy(source = StreamSource.Torrent(h1, 0, emptyList()))
+        val unrankedRemux = stream(
+            "⚡ 1080p",
+            "Some.Show.S01E02.1080p.BluRay.REMUX.MultiSub\n👤 200 💾 4.0 GB",
+            filename = "Some.Show.S01E02.1080p.BluRay.REMUX.mkv",
+        ).copy(source = StreamSource.Torrent(h2, 0, emptyList()))
+        val w = SmartWish("Some Show", movie = false, limitBytes = 5 * gb, maxHeight = 1080, minutes = 45)
+        assertEquals(eztv, pickStream(listOf(unrankedRemux, eztv), w))
+
+        // Season pack with individual episode filename (common AIOStreams / Torrentio shape).
+        val packWithEpFile = stream(
+            "1080p",
+            "Some Show S01 1080p WEB-DL\n👤 35 💾 12 GB",
+            filename = "Some.Show.S01E01.1080p.WEB-DL.mkv",
+        ).copy(source = StreamSource.Torrent(h1, 0, emptyList()))
+        assertTrue(isSeasonPack(packWithEpFile, 1))
+        val rangePack = stream(
+            "1080p",
+            "Some.Show.S01E01-E10.1080p.WEB-DL\n👤 35 💾 12 GB",
+            filename = "Some.Show.S01E01.1080p.WEB-DL.mkv",
+        ).copy(source = StreamSource.Torrent(h1, 0, emptyList()))
+        assertTrue(isSeasonPack(rangePack, 1))
+    }
 }

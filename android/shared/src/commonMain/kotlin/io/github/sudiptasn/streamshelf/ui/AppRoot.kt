@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
@@ -242,8 +243,23 @@ fun StreamShelfRoot(startRoute: String? = null) {
             return@StreamShelfTheme
         }
         TorrentQuestions()
+        LifecycleResumeEffect(app) {
+            PlayerLauncher.clearActive()
+            app.runAutoDeleteWatched()
+            onPauseOrDispose { }
+        }
+        val rootContext = coil3.compose.LocalPlatformContext.current
         LaunchedEffect(Unit) {
             io.github.sudiptasn.streamshelf.platform.UpdateState.checkOnLaunchIfNeeded()
+            runCatching {
+                val core = io.github.sudiptasn.streamshelf.core.CoreProvider.await()
+                if (app.online.value) {
+                    val urls = kotlinx.coroutines.withContext(io.github.sudiptasn.streamshelf.core.ioDispatcher) {
+                        core.continueWatching().take(8).map { it.poster } + core.library().take(12).map { it.poster }
+                    }
+                    io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch.warmPosters(rootContext, urls, limit = 16)
+                }
+            }
         }
         val updateDialog by io.github.sudiptasn.streamshelf.platform.UpdateState.dialogRelease.collectAsStateWithLifecycle()
         updateDialog?.let { info ->

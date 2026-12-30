@@ -42,6 +42,20 @@ data class PlayRequest(
 object PlayerLauncher {
     private var lastLaunchAt = Long.MIN_VALUE / 2
 
+    /** Active playback hint so background retention jobs never remove a file being played. */
+    @kotlin.concurrent.Volatile
+    var activeVideoId: String? = null
+        private set
+
+    @kotlin.concurrent.Volatile
+    var activeUrl: String? = null
+        private set
+
+    fun clearActive() {
+        activeVideoId = null
+        activeUrl = null
+    }
+
     private val otherStreams = MutableStateFlow<PlayRequest?>(null)
 
     /**
@@ -70,6 +84,8 @@ object PlayerLauncher {
             return
         }
         lastLaunchAt = now
+        activeVideoId = request.videoId
+        activeUrl = request.url
         // A new video was chosen: an older wish for "other streams" is over.
         otherStreams.value = null
         val listening = Platform.current.listening

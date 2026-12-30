@@ -34,6 +34,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -50,6 +51,7 @@ import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
 import io.github.sudiptasn.streamshelf.ui.common.ButtonSide
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
+import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
 import io.github.sudiptasn.streamshelf.ui.common.LoadingBox
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
@@ -227,6 +229,13 @@ fun SearchScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val recent by recentVm.searches.collectAsStateWithLifecycle()
+    val context = LocalPlatformContext.current
+    LaunchedEffect(state.rows) {
+        if (state.rows.isNotEmpty()) {
+            val urls = state.rows.flatMap { row -> row.items.take(10).map { it.poster } }
+            ImagePrefetch.warmPosters(context, urls, limit = 30)
+        }
+    }
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     // The words of a stremio:// link.

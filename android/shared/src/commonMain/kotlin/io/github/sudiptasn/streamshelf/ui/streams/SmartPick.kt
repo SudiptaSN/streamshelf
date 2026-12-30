@@ -93,11 +93,11 @@ fun uploaderOf(stream: StreamItem, order: List<String> = DEFAULT_UPLOADER_ORDER)
 private fun uploaderMatches(paddedWords: String, tag: String): Boolean {
     val key = tag.trim().lowercase()
     val aliases = when (key) {
-        "eztvx" -> listOf("eztvx", "eztv")
-        "tgx" -> listOf("tgx", "galaxyrg", "galaxy rg", "torrentgalaxy")
-        "yts" -> listOf("yts", "yify")
+        "eztvx" -> listOf("eztvx", "eztv", "eztvre", "eztv re", "eztvx to")
+        "tgx" -> listOf("tgx", "galaxyrg", "galaxyrg265", "galaxy rg", "torrentgalaxy", "tgxgoodies")
+        "yts" -> listOf("yts", "yify", "yts mx")
         "dht" -> listOf("dht")
-        "qxr" -> listOf("qxr")
+        "qxr" -> listOf("qxr", "qx r")
         "neonoir" -> listOf("neonoir", "neo noir")
         "kontrast" -> listOf("kontrast")
         "elite" -> listOf("elite")
@@ -110,27 +110,34 @@ private fun uploaderPoints(uploader: String?, seeders: Int?, isTorrent: Boolean,
     if (uploader == null || wish.uploaderOrder.isEmpty()) return 0
     val idx = wish.uploaderOrder.indexOfFirst { it.equals(uploader, ignoreCase = true) }
     if (idx < 0) return 0
-    val base = ((wish.uploaderOrder.size - idx) * 28).coerceAtLeast(20)
-    val pinBonus = if (wish.preferredUploader != null && uploader.equals(wish.preferredUploader, ignoreCase = true)) 160 else 0
-    // Full uploader ranking bonus applies when seeders meet minimum healthy threshold (or HTTP / unknown seeders).
+    val rank = wish.uploaderOrder.size - idx
+    val pinBonus = if (wish.preferredUploader != null && uploader.equals(wish.preferredUploader, ignoreCase = true)) 400 else 0
+    // Decisive tier gap so a healthy preferred uploader strictly beats unranked releases (REMUX/sub/cached extras)
+    // and honors the exact configured uploader order.
     val healthy = !isTorrent || seeders == null || seeders >= wish.minPreferredSeeders
-    return if (healthy) base + pinBonus else (base / 4)
+    val decent = !isTorrent || seeders == null || seeders >= 5
+    return when {
+        healthy -> 400 + rank * 140 + pinBonus
+        decent -> rank * 45 + (pinBonus / 2)
+        else -> rank * 15
+    }
 }
 
-/** True when a stream looks like a whole-season pack (not a single episode). */
+/** True when a stream looks like a whole-season pack (even if `filename` points to a single episode inside it). */
 fun isSeasonPack(stream: StreamItem, targetSeason: Int? = null): Boolean {
     if (stream.source !is StreamSource.Torrent) return false
-    val raw = listOfNotNull(stream.filename, stream.description, stream.name).joinToString(" ")
-    val lower = raw.lowercase()
-    // Single-episode markers disqualify unless the line explicitly says pack/complete.
-    val hasSingleEp = SINGLE_EP.containsMatchIn(lower)
-    val hasPackWord = PACK_WORDS.containsMatchIn(lower)
-    if (hasSingleEp && !hasPackWord) return false
+    val labelText = listOfNotNull(stream.description, stream.name).joinToString(" ").lowercase()
+    val fullText = listOfNotNull(stream.filename, stream.description, stream.name).joinToString(" ").lowercase()
+    val hasPackWord = PACK_WORDS.containsMatchIn(fullText) || EP_RANGE.containsMatchIn(fullText)
     if (targetSeason != null) {
-        val seasonMatch = Regex("""(?i)\b(?:s0?$targetSeason|season[\s._-]*0?$targetSeason)\b""").containsMatchIn(lower)
+        val seasonMatch = Regex("""(?i)\b(?:s0?$targetSeason|season[\s._-]*0?$targetSeason)\b""").containsMatchIn(fullText)
         if (!seasonMatch && !hasPackWord) return false
     }
-    return hasPackWord || SEASON_ONLY.containsMatchIn(lower)
+    if (hasPackWord) return true
+    // Addons often attach an individual episode filename (`Show.S01E01.mkv`) even when the torrent
+    // description/name itself describes a season pack (`Show S01 1080p` without `E01`).
+    val hasSingleEpInLabel = SINGLE_EP.containsMatchIn(labelText)
+    return !hasSingleEpInLabel && SEASON_ONLY.containsMatchIn(labelText)
 }
 
 /** Info hash of a torrent stream (lowercase), or null for non-torrents. */
@@ -235,8 +242,9 @@ private val HM_DURATION = Regex("""\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b(?:\s*
 private val MIN_DURATION = Regex("""\b(\d{1,3})\s*(?:min|mins|minute|minutes)\b""", RegexOption.IGNORE_CASE)
 private val ICON_MIN_DURATION = Regex("""(?:⏱️?|🕒|⏳|duration\s*[:=-])\s*(\d{1,3})\s*m\b""", RegexOption.IGNORE_CASE)
 private val SINGLE_EP = Regex("""\bs\d{1,2}[\s._-]*e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b""")
+private val EP_RANGE = Regex("""\bs\d{1,2}[\s._-]*e\d{1,3}[\s._-]*[-~][\s._-]*e?\d{1,3}\b|\be\d{2,3}[\s._-]*[-~][\s._-]*\d{2,3}\b""")
 private val SEASON_ONLY = Regex("""\b(?:s\d{1,2}|season[\s._-]*\d{1,2})\b""")
-private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season|complete[\s._-]*series|full[\s._-]*season|pack)\b|📦""")
+private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season|complete[\s._-]*series|complete[\s._-]*s\d{1,2}|s\d{1,2}[\s._-]*complete|full[\s._-]*season|all[\s._-]*episodes|pack)\b|📦""")
 
 // ------------------------------------------------------------------------------------------
 // The choice

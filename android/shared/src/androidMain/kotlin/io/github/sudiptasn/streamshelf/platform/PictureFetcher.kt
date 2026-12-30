@@ -43,6 +43,7 @@ fun pictureFetcher(maxBytes: Long = PICTURE_MAX_BYTES): NetworkFetcher.Factory =
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                 .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .addNetworkInterceptor(LongPosterCache)
                 .addInterceptor(SizeLimit(maxBytes))

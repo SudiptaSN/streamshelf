@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -85,6 +86,7 @@ import io.github.sudiptasn.streamshelf.ui.common.BlankPosterRow
 import io.github.sudiptasn.streamshelf.ui.common.DropdownMenuItem
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
+import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
 import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.Menu
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
@@ -390,6 +392,14 @@ fun HomeScreen(
 
     val remote = rememberRemotePlace()
     val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
+    val homeContext = LocalPlatformContext.current
+    LaunchedEffect(state.rows, state.continueWatching) {
+        if (state.continueWatching.isNotEmpty() || state.rows.isNotEmpty()) {
+            val urls = state.continueWatching.map { it.poster } +
+                state.rows.take(4).flatMap { row -> row.items.take(8).map { it.poster } }
+            ImagePrefetch.warmPosters(homeContext, urls, limit = 32)
+        }
+    }
     val topBarPad = floatingHeaderPadding(if (incognito) 38.dp else 6.dp)
     val bottomBarPad = LocalFloatingBarBottom.current
     // Offline, or the catalogs failed: when the connection is there they load by themselves

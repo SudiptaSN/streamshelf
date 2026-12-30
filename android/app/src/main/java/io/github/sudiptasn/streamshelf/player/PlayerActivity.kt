@@ -2391,7 +2391,7 @@ class PlayerActivity : ComponentActivity() {
     /** Not while the video is being opened: the screen shows its own spinner then ([PlayerUiState.waiting]). */
     private val showSpinner = Runnable {
         if (!ui.waiting) {
-            playerView?.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            if (onTv) playerView?.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
             ui.buffering = true
         }
     }

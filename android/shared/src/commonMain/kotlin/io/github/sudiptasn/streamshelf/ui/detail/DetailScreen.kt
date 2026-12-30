@@ -39,8 +39,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import coil3.compose.LocalPlatformContext
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -103,6 +106,7 @@ import io.github.sudiptasn.streamshelf.ui.common.EpisodeArtwork
 import io.github.sudiptasn.streamshelf.ui.common.FilterChip
 import io.github.sudiptasn.streamshelf.ui.common.Foldable
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
+import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
 import io.github.sudiptasn.streamshelf.ui.common.PageTop
@@ -661,7 +665,17 @@ fun DetailScreen(
     var movieCollection by remember(id) { mutableStateOf<io.github.sudiptasn.streamshelf.platform.MovieCollectionInfo?>(null) }
     var watchedDialog by remember(id) { mutableStateOf(false) }
     var showTrailer by remember(id) { mutableStateOf(false) }
+    var seasonPlan by remember(id) { mutableStateOf<AppViewModel.SeasonDownloadPlan?>(null) }
+    val detailScope = rememberCoroutineScope()
+    val detailContext = LocalPlatformContext.current
     var libraryWatchedIds by remember(id) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(state.meta?.id, state.episodes) {
+        val m = state.meta ?: return@LaunchedEffect
+        ImagePrefetch.warmBackdrop(detailContext, m.background)
+        if (state.episodes.isNotEmpty()) {
+            ImagePrefetch.warmEpisodes(detailContext, state.episodes.take(6).map { it.thumbnail }, limit = 6)
+        }
+    }
     val offlineLib by app.offline.collectAsStateWithLifecycle()
     LaunchedEffect(id) {
         val core = runCatching { CoreProvider.await() }.getOrNull() ?: return@LaunchedEffect
@@ -1136,10 +1150,15 @@ fun DetailScreen(
                                 FilterChip(
                                     selected = false,
                                     enabled = !busy,
-                                    onClick = { app.downloadSeason(meta, curSeason, state.episodes, notOut) },
+                                    onClick = {
+                                        detailScope.launch {
+                                            val plan = app.inspectSeasonDownload(meta, curSeason, state.episodes, notOut)
+                                            if (plan != null) seasonPlan = plan
+                                        }
+                                    },
                                     label = {
                                         Text(
-                                            if (busy) "Queuing…" else "↓ S${curSeason.toString().padStart(2, '0')}",
+                                            if (busy) "Scanning…" else "↓ S${curSeason.toString().padStart(2, '0')}",
                                             maxLines = 1,
                                         )
                                     },
@@ -1257,6 +1276,79 @@ fun DetailScreen(
             },
             confirmButton = {
                 TextButton(onClick = { watchedDialog = false }) { Text("Close", color = shade(Palette.TextDim)) }
+            },
+        )
+    }
+
+    val activeSeasonPlan = seasonPlan
+    if (activeSeasonPlan != null) {
+        AlertDialog(
+            onDismissRequest = { seasonPlan = null },
+            containerColor = Palette.DialogSurface,
+            title = { Text("Download Season ${activeSeasonPlan.season}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${activeSeasonPlan.todo.size} ${if (activeSeasonPlan.todo.size == 1) "episode" else "episodes"} to queue.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.TextDim,
+                    )
+                    if (activeSeasonPlan.packs.isNotEmpty()) {
+                        Text("Season packs found", style = MaterialTheme.typography.labelMedium, color = Palette.Amber)
+                        activeSeasonPlan.packs.take(3).forEach { pack ->
+                            val details = listOfNotNull(
+                                pack.uploader,
+                                pack.resolution,
+                                pack.sizeBytes?.let { io.github.sudiptasn.streamshelf.ui.common.formatBytes(it) },
+                                pack.seeders?.let { "$it seeders" },
+                                pack.addonName,
+                            ).joinToString(" · ")
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Palette.SlateHigh)
+                                    .clickable {
+                                        seasonPlan = null
+                                        app.queueSeasonPlan(activeSeasonPlan, chosenPackHash = pack.infoHash, pinnedUploader = pack.uploader)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(pack.label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(details, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "Pick files in torrent →",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Palette.Amber,
+                                    modifier = Modifier.clickable {
+                                        seasonPlan = null
+                                        AppLinks.openMagnet(pack.magnetUri)
+                                    },
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            "No season pack found across your addons — pick a consistent uploader or auto mode.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Palette.TextDim,
+                        )
+                    }
+                    activeSeasonPlan.uploaders.take(3).forEach { uploader ->
+                        BatchWatchedOption("Consistent uploader: $uploader", "Match $uploader across episodes when healthy") {
+                            seasonPlan = null
+                            app.queueSeasonPlan(activeSeasonPlan, pinnedUploader = uploader)
+                        }
+                    }
+                    BatchWatchedOption("Auto best (episode by episode)", "Honors your uploader order & quality limits") {
+                        seasonPlan = null
+                        app.queueSeasonPlan(activeSeasonPlan)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { seasonPlan = null }) { Text("Cancel", color = shade(Palette.TextDim)) }
             },
         )
     }

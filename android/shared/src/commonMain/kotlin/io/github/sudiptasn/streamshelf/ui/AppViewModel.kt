@@ -14,6 +14,7 @@ import io.github.sudiptasn.streamshelf.bridge.MetaSnapshot
 import io.github.sudiptasn.streamshelf.bridge.OfflineLibrary
 import io.github.sudiptasn.streamshelf.bridge.StorageStats
 import io.github.sudiptasn.streamshelf.bridge.StreamItem
+import io.github.sudiptasn.streamshelf.bridge.StreamSource
 import io.github.sudiptasn.streamshelf.bridge.User
 import io.github.sudiptasn.streamshelf.bridge.Video
 import io.github.sudiptasn.streamshelf.local.LocalLibraryPrefs
@@ -50,6 +51,7 @@ import io.github.sudiptasn.streamshelf.ui.common.episodeCode
 import io.github.sudiptasn.streamshelf.ui.streams.SmartPrefs
 import io.github.sudiptasn.streamshelf.ui.streams.SmartPrefsStore
 import io.github.sudiptasn.streamshelf.ui.streams.describePick
+import io.github.sudiptasn.streamshelf.ui.streams.factsOf
 import io.github.sudiptasn.streamshelf.ui.streams.gatherStreams
 import io.github.sudiptasn.streamshelf.ui.streams.isAcceptable
 import io.github.sudiptasn.streamshelf.ui.streams.pickStreams
@@ -287,6 +289,7 @@ class AppViewModel : ViewModel() {
                 if (!moved && _storage.value?.moving == true) ensureWork()
                 storageAt = monotonicMillis()
             }
+            runAutoDeleteWatched()
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (_offline.value == null) _offline.value = OfflineLibrary(emptyList(), emptyList())
@@ -759,6 +762,229 @@ class AppViewModel : ViewModel() {
     private val _seasonBusy = MutableStateFlow<Set<String>>(emptySet())
     val seasonBusy: StateFlow<Set<String>> = _seasonBusy
 
+    /** Deletes local (non-StreamShelf-managed) video files by URI/path and immediately prunes [localLibrary]. */
+    fun deleteLocalFiles(uris: List<String>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val deleted = ArrayList<String>()
+            var firstError: String? = null
+            withContext(ioDispatcher) {
+                for (uri in uris.distinct()) {
+                    val (ok, err) = Platform.current.deleteLocalFile(uri)
+                    if (ok) deleted += uri
+                    else if (firstError == null) firstError = err
+                }
+            }
+            if (deleted.isNotEmpty()) {
+                val pathSet = deleted.toSet()
+                _localLibrary.update { cur ->
+                    pruneLocalLibrary(cur, paths = pathSet)
+                        .also { updated -> LocalLibraryRegistry.current = updated }
+                }
+            }
+            if (firstError != null) {
+                val failed = uris.distinct().size - deleted.size
+                say("Deleted ${deleted.size}, $failed failed: $firstError")
+            }
+        }
+    }
+
+    /** A candidate season-pack torrent discovered across probed episodes. */
+    data class SeasonPackOption(
+        val infoHash: String,
+        val label: String,
+        val uploader: String?,
+        val resolution: String?,
+        val sizeBytes: Long?,
+        val seeders: Int?,
+        val addonName: String,
+        val hitCount: Int,
+        val magnetUri: String,
+    )
+
+    /** Result of inspecting a season's streams so the user can pick a season pack, uploader, or auto mode. */
+    data class SeasonDownloadPlan(
+        val meta: MetaDetail,
+        val season: Int,
+        val todo: List<Video>,
+        val packs: List<SeasonPackOption>,
+        val uploaders: List<String>,
+        val probeStreams: Map<String, List<StreamItem>>,
+    )
+
+    /** Probes up to 3 remaining episodes (waiting for all addons) to find season packs and consistent uploaders. */
+    suspend fun inspectSeasonDownload(
+        meta: MetaDetail,
+        season: Int,
+        videos: List<Video>,
+        notOutIds: Set<String> = emptySet(),
+    ): SeasonDownloadPlan? {
+        if (!_online.value) {
+            say("You are offline")
+            return null
+        }
+        val seasonKey = "${meta.id}|S$season"
+        if (seasonKey in _seasonBusy.value) return null
+        val prefs = _smartPrefs.value
+        val existingOffline = _offlineFiles.value
+        val queuedIds = _downloads.value.map { it.videoId }.toSet()
+        val todo = videos.filter { video ->
+            video.id !in notOutIds &&
+                offlineKey(meta.id, video.id) !in existingOffline &&
+                video.id !in queuedIds &&
+                (!prefs.skipWatchedInSeason || !video.watched)
+        }
+        if (todo.isEmpty()) {
+            say("Season $season has no new episodes to download")
+            return null
+        }
+        _seasonBusy.update { it + seasonKey }
+        return try {
+            val core = CoreProvider.await()
+            val year = meta.year ?: meta.releaseInfo?.take(4)?.toIntOrNull()
+            fun snapOf(v: Video) = MetaSnapshot(
+                metaId = meta.id, kind = meta.kind, name = meta.name, year = year,
+                poster = meta.poster, background = meta.background, description = meta.description,
+                videoId = v.id, season = v.season ?: season, episode = v.episode,
+                episodeTitle = v.title, episodeOverview = v.overview, episodeThumbnail = v.thumbnail,
+            )
+            val probeList = todo.take(3)
+            val probeStreams = LinkedHashMap<String, List<StreamItem>>()
+            for (v in probeList) {
+                val snap = snapOf(v)
+                val wish = prefs.wishFor(snap, meta.runtime, preferPack = true, targetSeason = season)
+                val found = withContext(Dispatchers.Default) {
+                    gatherStreams(core, snap, graceMs = 15_000L) { isAcceptable(it, wish) }
+                }
+                probeStreams[v.id] = found
+            }
+            val hashHits = HashMap<String, Int>()
+            probeStreams.values.forEach { list ->
+                list.mapNotNull(::torrentHashOf).distinct().forEach { h ->
+                    hashHits[h] = (hashHits[h] ?: 0) + 1
+                }
+            }
+            val byHash = LinkedHashMap<String, StreamItem>()
+            for (s in probeStreams.values.flatten()) {
+                val h = torrentHashOf(s) ?: continue
+                val shared = (hashHits[h] ?: 0) >= minOf(2, probeList.size) && probeList.size >= 2
+                if (s.downloadable && (isSeasonPack(s, season) || shared)) {
+                    byHash.putIfAbsent(h, s)
+                }
+            }
+            val packs = byHash.entries.map { (hash, s) ->
+                val f = factsOf(s, meta.name, prefs.uploaderOrder)
+                val res = f.height?.let { if (it == 2160) "4K" else "${it}p" }
+                val trackers = (s.source as? StreamSource.Torrent)?.trackers.orEmpty()
+                val magnet = buildString {
+                    append("magnet:?xt=urn:btih:")
+                    append(hash)
+                    append("&dn=")
+                    append(io.github.sudiptasn.streamshelf.ui.common.uriEncode("${meta.name} S${season.toString().padStart(2, '0')}"))
+                    trackers.take(12).forEach { tr ->
+                        append("&tr=")
+                        append(io.github.sudiptasn.streamshelf.ui.common.uriEncode(tr))
+                    }
+                }
+                SeasonPackOption(
+                    infoHash = hash,
+                    label = s.filename?.takeIf { it.isNotBlank() }
+                        ?: s.description?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: s.name?.trim().orEmpty().ifBlank { hash.take(10) },
+                    uploader = f.uploader,
+                    resolution = res,
+                    sizeBytes = f.sizeBytes,
+                    seeders = f.seeders,
+                    addonName = s.addonName,
+                    hitCount = hashHits[hash] ?: 1,
+                    magnetUri = magnet,
+                )
+            }.sortedWith(
+                compareByDescending<SeasonPackOption> { opt ->
+                    val idx = prefs.uploaderOrder.indexOfFirst { u -> u.equals(opt.uploader, ignoreCase = true) }
+                    if (idx >= 0) (prefs.uploaderOrder.size - idx) * 100 else 0
+                }.thenByDescending { it.hitCount }.thenByDescending { it.seeders ?: -1 },
+            ).take(6)
+
+            val allProbed = probeStreams.values.flatten()
+            val uploaders = prefs.uploaderOrder.filter { cand ->
+                allProbed.any { s -> uploaderOf(s, prefs.uploaderOrder).equals(cand, ignoreCase = true) }
+            }
+            SeasonDownloadPlan(meta, season, todo, packs, uploaders, probeStreams)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            say("Could not inspect Season $season streams: ${t.userMessage()}")
+            null
+        } finally {
+            _seasonBusy.update { it - seasonKey }
+        }
+    }
+
+    /** Queues all episodes in [plan] using an optional chosen season-pack hash or pinned uploader. */
+    fun queueSeasonPlan(plan: SeasonDownloadPlan, chosenPackHash: String? = null, pinnedUploader: String? = null) {
+        val seasonKey = "${plan.meta.id}|S${plan.season}"
+        if (seasonKey in _seasonBusy.value) return
+        val prefs = _smartPrefs.value
+        _seasonBusy.update { it + seasonKey }
+        viewModelScope.launch {
+            try {
+                val core = CoreProvider.await()
+                val year = plan.meta.year ?: plan.meta.releaseInfo?.take(4)?.toIntOrNull()
+                fun snapOf(v: Video) = MetaSnapshot(
+                    metaId = plan.meta.id, kind = plan.meta.kind, name = plan.meta.name, year = year,
+                    poster = plan.meta.poster, background = plan.meta.background, description = plan.meta.description,
+                    videoId = v.id, season = v.season ?: plan.season, episode = v.episode,
+                    episodeTitle = v.title, episodeOverview = v.overview, episodeThumbnail = v.thumbnail,
+                )
+                val label = when {
+                    chosenPackHash != null -> "Season ${plan.season} pack${pinnedUploader?.let { " ($it)" }.orEmpty()}"
+                    pinnedUploader != null -> "Season ${plan.season} ($pinnedUploader)"
+                    else -> "Season ${plan.season}"
+                }
+                say("Queuing ${plan.todo.size} episodes for $label…")
+                var queued = 0
+                var skipped = 0
+                for (v in plan.todo) {
+                    val snap = snapOf(v)
+                    val wish = prefs.wishFor(
+                        snap, plan.meta.runtime,
+                        preferredUploader = pinnedUploader,
+                        preferPack = chosenPackHash != null || prefs.preferSeasonPack,
+                        targetSeason = plan.season,
+                    )
+                    val streams = plan.probeStreams[v.id] ?: withContext(Dispatchers.Default) {
+                        gatherStreams(core, snap) { isAcceptable(it, wish) }
+                    }
+                    val ranked = withContext(Dispatchers.Default) {
+                        val base = pickStreams(streams, wish)
+                        if (chosenPackHash != null) {
+                            val packMatches = streams.filter { torrentHashOf(it) == chosenPackHash && it.downloadable }
+                            (packMatches + base).distinctBy { it.id }.take(5)
+                        } else base
+                    }
+                    val best = ranked.firstOrNull()
+                    if (best == null) {
+                        skipped++
+                        continue
+                    }
+                    if (!Torrents.gate.before(best, watching = false)) break
+                    val id = queue(core) { startBestDownload(ranked, snap) }
+                    queued++
+                    saveSubtitles(core, id, best, snap)
+                }
+                say(
+                    if (skipped == 0) "Queued $queued episodes for $label"
+                    else "Queued $queued episodes for $label ($skipped had no matching stream)",
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                say("Season ${plan.season} download stopped: ${t.userMessage()}")
+            } finally {
+                _seasonBusy.update { it - seasonKey }
+            }
+        }
+    }
+
     fun downloadSeason(meta: MetaDetail, season: Int, videos: List<Video>, notOutIds: Set<String> = emptySet()) {
         val seasonKey = "${meta.id}|S$season"
         if (seasonKey in _seasonBusy.value) return
@@ -1014,9 +1240,63 @@ class AppViewModel : ViewModel() {
     private val _smartPrefs = MutableStateFlow(smartStore.load())
     val smartPrefs: StateFlow<SmartPrefs> = _smartPrefs
 
+    private val autoDeleteStore by lazy { Platform.current.settings("auto_delete") }
+    private var autoDeleteJob: Job? = null
+
+    /**
+     * Applies watched-episode auto-delete retention rules (off by default).
+     * Never removes currently playing, downloading, or unwatched episodes.
+     */
+    fun runAutoDeleteWatched() {
+        val prefs = _smartPrefs.value
+        if (!prefs.autoDeleteWatched || autoDeleteJob?.isActive == true) return
+        val lib = _offline.value ?: return
+        val nowMs = Platform.current.nowMillis()
+        if (nowMs <= 0L) return
+        autoDeleteJob = viewModelScope.launch {
+            try {
+                val activeVideoIds = _downloads.value
+                    .filter { it.state != DownloadState.COMPLETED && it.state != DownloadState.FAILED }
+                    .mapTo(HashSet()) { it.videoId }
+                val watchedIds = if (prefs.autoDeleteWatchedIncludeLocal) {
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            CoreProvider.await().library().mapNotNull { item ->
+                                if (item.timesWatched > 0) item.videoId else null
+                            }.toSet()
+                        }
+                    }.getOrDefault(emptySet())
+                } else emptySet()
+                val existing = io.github.sudiptasn.streamshelf.ui.downloads.AutoDeleteWatched.loadTimestamps(autoDeleteStore)
+                val plan = io.github.sudiptasn.streamshelf.ui.downloads.AutoDeleteWatched.computePlan(
+                    nowMs = nowMs,
+                    prefs = prefs,
+                    offlineShows = lib.shows,
+                    localShows = _localLibrary.value.shows,
+                    activeDownloadVideoIds = activeVideoIds,
+                    playingVideoId = PlayerLauncher.activeVideoId,
+                    playingUrl = PlayerLauncher.activeUrl,
+                    watchedVideoIds = watchedIds,
+                    existingTimestamps = existing,
+                )
+                if (plan.nextTimestamps != existing) {
+                    io.github.sudiptasn.streamshelf.ui.downloads.AutoDeleteWatched.saveTimestamps(autoDeleteStore, plan.nextTimestamps)
+                }
+                if (plan.deleteOfflineIds.isNotEmpty()) deleteOffline(plan.deleteOfflineIds)
+                if (plan.deleteLocalUris.isNotEmpty()) deleteLocalFiles(plan.deleteLocalUris)
+                if (plan.totalCount > 0) {
+                    say("Auto-deleted ${plan.totalCount} watched ${if (plan.totalCount == 1) "episode" else "episodes"}")
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+            }
+        }
+    }
+
     fun setSmartPrefs(prefs: SmartPrefs) {
         _smartPrefs.value = prefs
         smartStore.save(prefs)
+        if (prefs.autoDeleteWatched) runAutoDeleteWatched()
     }
 
     /** Reloads in-memory preference flows and pushes engine options to the core after a backup restore. */
@@ -1084,10 +1364,9 @@ class AppViewModel : ViewModel() {
                 val wish = _smartPrefs.value.wishFor(enriched, runtime).copy(worked = worked)
                 val (streams, picked) = pickingSlots.withPermit {
                     val streams = withContext(Dispatchers.Default) {
-                        gatherStreams(
-                            // The release the others of this series are from: nothing better comes.
-                            core, enriched, enough = { found -> worked != null && found.any { it.bingeGroup == worked && isAcceptable(it, wish) } },
-                        ) { isAcceptable(it, wish) }
+                        // Collect across addons (12s grace after first acceptable answer) so preferred
+                        // uploaders from slower addons (e.g. AIOStreams) match the Watch sources list.
+                        gatherStreams(core, enriched) { isAcceptable(it, wish) }
                     }
                     streams to withContext(Dispatchers.Default) { pickStreams(streams, wish) }
                 }

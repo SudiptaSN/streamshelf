@@ -203,6 +203,9 @@ interface AppPlatform {
         targetRel: String,
     ): String? = "File moving is not supported on this platform."
 
+    /** Deletes a single pre-downloaded local file (`content://` SAF URI or absolute file path). Returns `(deleted, errorMessage)`. */
+    suspend fun deleteLocalFile(uri: String): Pair<Boolean, String?> = false to "Deleting local files is not supported on this platform."
+
     /** Removes empty leftover subdirectories inside [root] (never removes [root] itself). */
     suspend fun cleanupEmptyLocalDirs(root: String, relativeDirs: List<String>) {}
 

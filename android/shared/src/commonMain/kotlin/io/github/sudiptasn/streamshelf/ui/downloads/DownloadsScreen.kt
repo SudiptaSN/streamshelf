@@ -147,6 +147,7 @@ fun DownloadsScreen(
     val online by app.online.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedLocalUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     var showMagnetDialog by remember { mutableStateOf(false) }
     var magnetInput by remember { mutableStateOf("") }
@@ -167,25 +168,53 @@ fun DownloadsScreen(
             for (m in movies) add(m.downloadId)
         }
     }
-    val selectedBytes = remember(shows, movies, selectedIds) {
-        if (selectedIds.isEmpty()) 0L else {
+    val allLocalUris = remember(unifiedShows, unifiedMovies) {
+        buildSet {
+            for (s in unifiedShows) s.localShow?.episodes?.forEach { add(it.uri) }
+            for (m in unifiedMovies) when (m) {
+                is UnifiedMovieEntry.CollectionGroup -> m.localMovies.forEach { add(it.uri) }
+                is UnifiedMovieEntry.LocalSingle -> add(m.movie.uri)
+                is UnifiedMovieEntry.Single -> Unit
+            }
+        }
+    }
+    val totalSelected = selectedIds.size + selectedLocalUris.size
+    val totalAvailable = allOfflineIds.size + allLocalUris.size
+    val selectedBytes = remember(shows, movies, unifiedShows, unifiedMovies, selectedIds, selectedLocalUris) {
+        if (totalSelected == 0) 0L else {
             var sum = 0L
             for (s in shows) for (sn in s.seasons) for (ep in sn.episodes) if (ep.downloadId in selectedIds) sum += ep.sizeBytes
             for (m in movies) if (m.downloadId in selectedIds) sum += m.sizeBytes
+            if (selectedLocalUris.isNotEmpty()) {
+                for (s in unifiedShows) s.localShow?.episodes?.forEach { if (it.uri in selectedLocalUris) sum += it.sizeBytes }
+                for (m in unifiedMovies) when (m) {
+                    is UnifiedMovieEntry.CollectionGroup -> m.localMovies.forEach { if (it.uri in selectedLocalUris) sum += it.sizeBytes }
+                    is UnifiedMovieEntry.LocalSingle -> if (m.movie.uri in selectedLocalUris) sum += m.movie.sizeBytes
+                    is UnifiedMovieEntry.Single -> Unit
+                }
+            }
             sum
         }
     }
-    fun toggleIds(ids: Collection<String>) {
-        if (ids.isEmpty()) return
-        val allIn = ids.all { it in selectedIds }
-        selectedIds = if (allIn) selectedIds - ids.toSet() else selectedIds + ids
+    fun toggleSelection(offlineIds: Collection<String> = emptyList(), localUris: Collection<String> = emptyList()) {
+        if (offlineIds.isEmpty() && localUris.isEmpty()) return
+        val allIn = offlineIds.all { it in selectedIds } && localUris.all { it in selectedLocalUris }
+        if (allIn) {
+            if (offlineIds.isNotEmpty()) selectedIds = selectedIds - offlineIds.toSet()
+            if (localUris.isNotEmpty()) selectedLocalUris = selectedLocalUris - localUris.toSet()
+        } else {
+            if (offlineIds.isNotEmpty()) selectedIds = selectedIds + offlineIds
+            if (localUris.isNotEmpty()) selectedLocalUris = selectedLocalUris + localUris
+        }
     }
-    LaunchedEffect(hasOffline, allOfflineIds) {
-        if (!hasOffline) {
+    LaunchedEffect(hasAnyMedia, allOfflineIds, allLocalUris) {
+        if (!hasAnyMedia) {
             editing = false
             selectedIds = emptySet()
-        } else if (selectedIds.isNotEmpty()) {
-            selectedIds = selectedIds.intersect(allOfflineIds)
+            selectedLocalUris = emptySet()
+        } else {
+            if (selectedIds.isNotEmpty()) selectedIds = selectedIds.intersect(allOfflineIds)
+            if (selectedLocalUris.isNotEmpty()) selectedLocalUris = selectedLocalUris.intersect(allLocalUris)
         }
     }
     LifecycleStartEffect(app) {
@@ -319,48 +348,44 @@ fun DownloadsScreen(
                     val showIds = remember(offlineShow) {
                         offlineShow?.seasons?.flatMap { sn -> sn.episodes.map { it.downloadId } }.orEmpty()
                     }
-                    val showSelected = showIds.isNotEmpty() && showIds.all { it in selectedIds }
+                    val showLocalUris = remember(localShow) {
+                        localShow?.episodes?.map { it.uri }.orEmpty()
+                    }
+                    val hasAnyEp = showIds.isNotEmpty() || showLocalUris.isNotEmpty()
+                    val showSelected = hasAnyEp &&
+                        showIds.all { it in selectedIds } &&
+                        showLocalUris.all { it in selectedLocalUris }
                     val line = buildString {
                         append("${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}")
                         append("  ·  ${formatBytes(entry.sizeBytes)}")
                         if (offlineShow == null && localShow != null) append("  ·  Local")
                         else if (entry.uniqueLocalCount > 0) append("  ·  +${entry.uniqueLocalCount} local")
                     }
+                    val deleteEntry = {
+                        pending = PendingDelete(
+                            "Delete ${entry.name}?",
+                            "${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(entry.sizeBytes)}",
+                        ) {
+                            if (offlineShow != null) app.deleteTitle(offlineShow.metaId)
+                            if (showLocalUris.isNotEmpty()) app.deleteLocalFiles(showLocalUris)
+                        }
+                    }
                     TitleRow(
                         poster = entry.poster,
                         name = entry.name,
                         line = line,
-                        editing = editing && offlineShow != null,
+                        editing = editing && hasAnyEp,
                         selected = showSelected,
                         progress = null,
                         onClick = {
-                            if (editing && offlineShow != null) {
-                                toggleIds(showIds)
+                            if (editing && hasAnyEp) {
+                                toggleSelection(showIds, showLocalUris)
                                 return@TitleRow
                             }
-                            when {
-                                offlineShow != null -> onOpenShow(offlineShow.metaId)
-                                localShow?.metaId != null -> onOpenTitle("series", localShow.metaId)
-                                localShow != null -> {
-                                    val first = localShow.episodes.first()
-                                    PlayerLauncher.play(
-                                        PlayRequest(
-                                            url = first.uri,
-                                            title = localShow.name,
-                                            subtitle = first.fileName,
-                                            kind = "series",
-                                            metaId = localShow.metaId ?: localShow.key,
-                                            videoId = first.videoId,
-                                            poster = localShow.poster,
-                                            season = first.parsed.season,
-                                            episode = first.parsed.episode,
-                                        ),
-                                    )
-                                }
-                            }
+                            onOpenShow(offlineShow?.metaId ?: entry.key)
                         },
-                        onDelete = { offlineShow?.let(deleteShow) },
-                        chevron = offlineShow != null || localShow?.metaId != null,
+                        onDelete = deleteEntry,
+                        chevron = true,
                     )
                 }
                 items(unifiedMovies, key = { it.key }, contentType = { if (it is UnifiedMovieEntry.CollectionGroup) "collectionGroup" else "title" }) { entry ->
@@ -369,8 +394,10 @@ fun DownloadsScreen(
                             val expanded = expandedGroups[entry.key] == true
                             val chevronAngle by animateFloatAsState(if (expanded) 90f else 0f, label = "colChevron")
                             val colIds = remember(entry.movies) { entry.movies.map { it.downloadId } }
-                            val colSelected = colIds.isNotEmpty() && colIds.all { it in selectedIds }
-                            val colPartial = !colSelected && colIds.any { it in selectedIds }
+                            val colLocalUris = remember(entry.localMovies) { entry.localMovies.map { it.uri } }
+                            val colHasAny = colIds.isNotEmpty() || colLocalUris.isNotEmpty()
+                            val colSelected = colHasAny && colIds.all { it in selectedIds } && colLocalUris.all { it in selectedLocalUris }
+                            val colPartial = !colSelected && (colIds.any { it in selectedIds } || colLocalUris.any { it in selectedLocalUris })
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -386,13 +413,13 @@ fun DownloadsScreen(
                                     Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            if (editing && colIds.isNotEmpty()) toggleIds(colIds)
+                                            if (editing && colHasAny) toggleSelection(colIds, colLocalUris)
                                             else expandedGroups[entry.key] = !expanded
                                         }
                                         .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (editing && colIds.isNotEmpty()) {
+                                    if (editing && colHasAny) {
                                         SelectBadge(selected = colSelected, partial = colPartial, modifier = Modifier.padding(end = 10.dp))
                                     }
                                     Artwork(
@@ -434,7 +461,7 @@ fun DownloadsScreen(
                                                 selected = movieSelected,
                                                 progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
                                                 onClick = {
-                                                    if (editing) toggleIds(listOf(movie.downloadId))
+                                                    if (editing) toggleSelection(offlineIds = listOf(movie.downloadId))
                                                     else PlayerLauncher.play(movie.playRequest())
                                                 },
                                                 menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
@@ -443,15 +470,24 @@ fun DownloadsScreen(
                                             )
                                         }
                                         entry.localMovies.forEach { movie ->
+                                            val localSelected = movie.uri in selectedLocalUris
+                                            val deleteLocal = {
+                                                pending = PendingDelete("Delete ${movie.displayTitle}?", formatBytes(movie.sizeBytes)) {
+                                                    app.deleteLocalFiles(listOf(movie.uri))
+                                                }
+                                            }
                                             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(0.6.dp).background(Palette.Line))
                                             TitleRow(
                                                 poster = movie.poster,
                                                 name = movie.displayTitle,
                                                 line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), "Local").joinToString("  ·  "),
-                                                editing = false,
+                                                editing = editing,
+                                                selected = localSelected,
                                                 progress = null,
                                                 onClick = {
-                                                    if (!editing) {
+                                                    if (editing) {
+                                                        toggleSelection(localUris = listOf(movie.uri))
+                                                    } else {
                                                         PlayerLauncher.play(
                                                             PlayRequest(
                                                                 url = movie.uri,
@@ -466,9 +502,10 @@ fun DownloadsScreen(
                                                     }
                                                 },
                                                 menu = rememberRowMenu(
-                                                    listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }),
+                                                    listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }) +
+                                                        listOf(RowAction("Delete", danger = true, icon = House.trash, run = deleteLocal)),
                                                 ),
-                                                onDelete = {},
+                                                onDelete = deleteLocal,
                                                 chevron = false,
                                             )
                                         }
@@ -488,7 +525,7 @@ fun DownloadsScreen(
                                 selected = movieSelected,
                                 progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
                                 onClick = {
-                                    if (editing) toggleIds(listOf(movie.downloadId))
+                                    if (editing) toggleSelection(offlineIds = listOf(movie.downloadId))
                                     else PlayerLauncher.play(movie.playRequest())
                                 },
                                 menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
@@ -498,14 +535,23 @@ fun DownloadsScreen(
                         }
                         is UnifiedMovieEntry.LocalSingle -> {
                             val movie = entry.movie
+                            val localSelected = movie.uri in selectedLocalUris
+                            val deleteLocal = {
+                                pending = PendingDelete("Delete ${movie.displayTitle}?", formatBytes(movie.sizeBytes)) {
+                                    app.deleteLocalFiles(listOf(movie.uri))
+                                }
+                            }
                             TitleRow(
                                 poster = movie.poster,
                                 name = movie.displayTitle,
                                 line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), "Local").joinToString("  ·  "),
-                                editing = false,
+                                editing = editing,
+                                selected = localSelected,
                                 progress = null,
                                 onClick = {
-                                    if (!editing) {
+                                    if (editing) {
+                                        toggleSelection(localUris = listOf(movie.uri))
+                                    } else {
                                         PlayerLauncher.play(
                                             PlayRequest(
                                                 url = movie.uri,
@@ -520,9 +566,10 @@ fun DownloadsScreen(
                                     }
                                 },
                                 menu = rememberRowMenu(
-                                    listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }),
+                                    listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }) +
+                                        listOf(RowAction("Delete", danger = true, icon = House.trash, run = deleteLocal)),
                                 ),
-                                onDelete = {},
+                                onDelete = deleteLocal,
                                 chevron = false,
                             )
                         }
@@ -541,7 +588,7 @@ fun DownloadsScreen(
         }
         }
         ScreenHeader(
-            if (editing) (if (selectedIds.isEmpty()) "Select downloads" else "${selectedIds.size} selected") else "Downloads",
+            if (editing) (if (totalSelected == 0) "Select downloads" else "$totalSelected selected") else "Downloads",
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             if (!editing) {
@@ -550,17 +597,25 @@ fun DownloadsScreen(
                     IconButton(onClick = { app.scanLocalLibrary() }) { Icon(Icons.Rounded.Refresh, contentDescription = "Rescan local library", tint = shade(Palette.TextDim)) }
                 }
                 if (hasOffline && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = shade(Palette.TextDim)) }
-                if (hasOffline) TextButton(onClick = { editing = true; selectedIds = emptySet() }) { Text("Select") }
+                if (hasAnyMedia) TextButton(onClick = { editing = true; selectedIds = emptySet(); selectedLocalUris = emptySet() }) { Text("Select") }
             } else {
-                val allSelected = allOfflineIds.isNotEmpty() && selectedIds.size == allOfflineIds.size
-                TextButton(onClick = { selectedIds = if (allSelected) emptySet() else allOfflineIds }) {
+                val allSelected = totalAvailable > 0 && totalSelected == totalAvailable
+                TextButton(onClick = {
+                    if (allSelected) {
+                        selectedIds = emptySet()
+                        selectedLocalUris = emptySet()
+                    } else {
+                        selectedIds = allOfflineIds
+                        selectedLocalUris = allLocalUris
+                    }
+                }) {
                     Text(if (allSelected) "None" else "All")
                 }
-                TextButton(onClick = { editing = false; selectedIds = emptySet() }) { Text("Cancel") }
+                TextButton(onClick = { editing = false; selectedIds = emptySet(); selectedLocalUris = emptySet() }) { Text("Cancel") }
             }
         }
         AnimatedVisibility(
-            visible = editing && hasOffline,
+            visible = editing && hasAnyMedia,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 14.dp)
@@ -571,34 +626,37 @@ fun DownloadsScreen(
                 Modifier
                     .fillMaxWidth()
                     .shadow(14.dp, barShape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
-                    .royalGlass(barShape, strong = true, accentRim = selectedIds.isNotEmpty())
+                    .royalGlass(barShape, strong = true, accentRim = totalSelected > 0)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        if (selectedIds.isEmpty()) "Tap items to select" else "${selectedIds.size} ${if (selectedIds.size == 1) "file" else "files"} selected",
+                        if (totalSelected == 0) "Tap items to select" else "$totalSelected ${if (totalSelected == 1) "file" else "files"} selected",
                         style = MaterialTheme.typography.titleSmall,
                         color = Palette.Text,
                         maxLines = 1,
                     )
-                    if (selectedIds.isNotEmpty()) {
+                    if (totalSelected > 0) {
                         Text(formatBytes(selectedBytes), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
                     }
                 }
                 Button(
-                    enabled = selectedIds.isNotEmpty(),
+                    enabled = totalSelected > 0,
                     onClick = {
                         val ids = selectedIds.toList()
-                        val count = ids.size
+                        val uris = selectedLocalUris.toList()
+                        val count = totalSelected
                         pending = PendingDelete(
-                            "Delete $count selected ${if (count == 1) "download" else "downloads"}?",
+                            "Delete $count selected ${if (count == 1) "item" else "items"}?",
                             "Frees ${formatBytes(selectedBytes)} from your device.",
                             confirm = "Delete $count",
                         ) {
-                            app.deleteOffline(ids)
+                            if (ids.isNotEmpty()) app.deleteOffline(ids)
+                            if (uris.isNotEmpty()) app.deleteLocalFiles(uris)
                             selectedIds = emptySet()
+                            selectedLocalUris = emptySet()
                             editing = false
                         }
                     },
@@ -606,7 +664,7 @@ fun DownloadsScreen(
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (selectedIds.isEmpty()) "Delete" else "Delete (${selectedIds.size})", maxLines = 1)
+                    Text(if (totalSelected == 0) "Delete" else "Delete ($totalSelected)", maxLines = 1)
                 }
             }
         }
@@ -1130,20 +1188,53 @@ private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> Pl
     RowAction("Delete", danger = true, icon = House.trash, run = delete),
 )
 
-/** The downloaded episodes of one show, by season. Works offline. A tap on the show itself opens its page, with every episode. */
+/** One episode shown on the unified show preview screen (either StreamShelf offline or local file). */
+private sealed class UnifiedEpisode {
+    abstract val season: Int
+    abstract val episode: Int
+    abstract val title: String
+    abstract val sizeBytes: Long
+    abstract val key: String
+
+    data class Offline(val item: OfflineEpisode) : UnifiedEpisode() {
+        override val season get() = item.season
+        override val episode get() = item.episode
+        override val title get() = item.title
+        override val sizeBytes get() = item.sizeBytes
+        override val key get() = "ep:${item.downloadId}"
+    }
+
+    data class Local(val item: io.github.sudiptasn.streamshelf.local.LocalVideoItem) : UnifiedEpisode() {
+        override val season get() = item.parsed.season ?: 1
+        override val episode get() = item.parsed.episode ?: 0
+        override val title get() = item.parsed.title.takeIf { it.isNotBlank() && !it.equals(item.displayTitle, ignoreCase = true) }
+            ?: item.fileName.substringBeforeLast('.')
+        override val sizeBytes get() = item.sizeBytes
+        override val key get() = "loc:${item.uri}"
+    }
+}
+
+/** The downloaded AND local episodes of one show, by season. Works completely offline. */
 @Composable
 fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onOpenTitle: (kind: String, metaId: String) -> Unit) {
     val offline by app.offline.collectAsStateWithLifecycle()
+    val localLib by app.localLibrary.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     val library = offline
-    val show = remember(library, metaId) { library?.shows?.firstOrNull { it.metaId == metaId } }
+    val unifiedShows = remember(library?.shows, localLib.shows) {
+        unifyShows(library?.shows.orEmpty(), localLib.shows)
+    }
+    val entry = remember(unifiedShows, metaId) {
+        unifiedShows.firstOrNull { it.offlineShow?.metaId == metaId || it.key == metaId || it.metaId == metaId }
+    }
+    val show = entry?.offlineShow
+    val localShow = entry?.localShow
 
     // The last episode was deleted: nothing left to show (leave once).
     var left by remember { mutableStateOf(false) }
-    LaunchedEffect(library, show) {
-        if (library != null && show == null && !left) {
+    LaunchedEffect(library, entry) {
+        if (library != null && entry == null && !left) {
             left = true
             onBack()
         }
@@ -1161,61 +1252,121 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
         // The name is large at the top of the page: up here only when that has been scrolled away.
         val list = rememberLazyListState()
         val far = with(LocalDensity.current) { 40.dp.toPx() }
-        if (show == null) {
+        val groupedSeasons = remember(show, localShow) {
+            val all = ArrayList<UnifiedEpisode>()
+            show?.seasons?.forEach { sn -> sn.episodes.forEach { all += UnifiedEpisode.Offline(it) } }
+            localShow?.episodes?.forEach { all += UnifiedEpisode.Local(it) }
+            all.groupBy { it.season }
+                .toList()
+                .sortedWith(compareBy({ it.first == 0 }, { it.first }))
+                .map { (season, eps) ->
+                    season to eps.sortedWith(compareBy({ it.episode }, { it.title.lowercase() }))
+                }
+        }
+        if (entry == null) {
             LoadingBox()
         } else {
+            val openMetaId = show?.metaId ?: localShow?.metaId
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = list,
                 contentPadding = PaddingValues(top = floatingHeaderPadding(), bottom = 24.dp),
             ) {
-                item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
+                item(key = "summary", contentType = "summary") {
+                    UnifiedShowSummary(
+                        entry = entry,
+                        year = show?.year ?: localShow?.year,
+                        description = show?.description,
+                        canOpenOnline = openMetaId != null,
+                        onOpen = { openMetaId?.let { onOpenTitle(show?.kind ?: "series", it) } },
+                    )
+                }
                 if (editing) {
                     item(key = "deleteAll", contentType = "deleteAll") {
                         TextButton(
                             onClick = {
-                                pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") {
-                                    app.deleteTitle(show.metaId)
+                                pending = PendingDelete(
+                                    "Delete ${entry.name}?",
+                                    "${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(entry.sizeBytes)}",
+                                ) {
+                                    if (show != null) app.deleteTitle(show.metaId)
+                                    val locUris = localShow?.episodes?.map { it.uri }.orEmpty()
+                                    if (locUris.isNotEmpty()) app.deleteLocalFiles(locUris)
                                 }
                             },
                             modifier = Modifier.padding(horizontal = 12.dp),
                         ) { Text("Delete all episodes", color = shade(Palette.Rose)) }
                     }
                 }
-                show.seasons.forEach { season ->
-                    item(key = "season:${season.season}", contentType = "label") {
-                        val size = season.episodes.sumOf { it.sizeBytes }
-                        SectionLabel(if (season.season == 0) "Specials" else "Season ${season.season}") {
+                groupedSeasons.forEach { (seasonNum, eps) ->
+                    item(key = "season:$seasonNum", contentType = "label") {
+                        val size = eps.sumOf { it.sizeBytes }
+                        SectionLabel(if (seasonNum == 0) "Specials" else "Season $seasonNum") {
                             Text(formatBytes(size), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
                         }
                     }
-                    items(season.episodes, key = { "ep:${it.downloadId}" }, contentType = { "episode" }) { episode ->
-                        val delete = {
-                            pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
-                                app.deleteOffline(listOf(episode.downloadId))
+                    items(eps, key = { it.key }, contentType = { "episode" }) { ep ->
+                        when (ep) {
+                            is UnifiedEpisode.Offline -> {
+                                val episode = ep.item
+                                val owner = show ?: return@items
+                                val delete = {
+                                    pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
+                                        app.deleteOffline(listOf(episode.downloadId))
+                                    }
+                                }
+                                OfflineEpisodeRow(
+                                    episode = episode,
+                                    showPicture = owner.posterPath,
+                                    editing = editing,
+                                    onClick = { PlayerLauncher.play(episode.playRequest(owner)) },
+                                    menu = rememberRowMenu(fileActions(app, delete) { episode.playRequest(owner) }),
+                                    onDelete = delete,
+                                )
+                            }
+                            is UnifiedEpisode.Local -> {
+                                val item = ep.item
+                                val deleteLocal = {
+                                    pending = PendingDelete("Delete this local episode?", "${episodeCode(ep.season, ep.episode) ?: ""} ${ep.title}, ${formatBytes(item.sizeBytes)}".trim()) {
+                                        app.deleteLocalFiles(listOf(item.uri))
+                                    }
+                                }
+                                val req = PlayRequest(
+                                    url = item.uri,
+                                    title = entry.name,
+                                    subtitle = listOfNotNull(episodeCode(ep.season, ep.episode.takeIf { it > 0 }), ep.title).joinToString(" - "),
+                                    kind = "series",
+                                    metaId = openMetaId ?: entry.key,
+                                    videoId = item.videoId,
+                                    poster = entry.poster,
+                                    season = item.parsed.season,
+                                    episode = item.parsed.episode,
+                                )
+                                LocalEpisodeRow(
+                                    number = ep.episode.takeIf { it > 0 },
+                                    title = ep.title,
+                                    sizeBytes = item.sizeBytes,
+                                    showPicture = entry.poster,
+                                    editing = editing,
+                                    onClick = { PlayerLauncher.play(req) },
+                                    menu = rememberRowMenu(fileActions(app, deleteLocal) { req }),
+                                    onDelete = deleteLocal,
+                                )
                             }
                         }
-                        OfflineEpisodeRow(
-                            episode = episode,
-                            showPicture = show.posterPath,
-                            editing = editing,
-                            onClick = { PlayerLauncher.play(episode.playRequest(show)) },
-                            menu = rememberRowMenu(fileActions(app, delete) { episode.playRequest(show) }),
-                            onDelete = delete,
-                        )
                     }
                 }
             }
         }
         ScreenHeader(
-            show?.name.orEmpty(),
+            entry?.name.orEmpty(),
             modifier = Modifier.align(Alignment.TopCenter),
             onBack = onBack,
             titleAlpha = {
                 if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / far - 1f).coerceIn(0f, 1f)
             },
         ) {
-            if (show != null) {
+            if (entry != null) {
                 TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
             }
         }
@@ -1230,24 +1381,66 @@ internal fun OfflineEpisode.playRequest(show: OfflineShow) = PlayRequest(
 )
 
 @Composable
-private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
+private fun UnifiedShowSummary(
+    entry: UnifiedShowEntry,
+    year: Int?,
+    description: String?,
+    canOpenOnline: Boolean,
+    onOpen: () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "All episodes", onClick = onOpen).padding(start = PageSide, end = PageSide - 8.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier
+            .fillMaxWidth()
+            .then(if (canOpenOnline) Modifier.clickable(onClickLabel = "All episodes", onClick = onOpen) else Modifier)
+            .padding(start = PageSide, end = PageSide - 8.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(posterThumbUrl(show.posterPath), show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false, fallbackSource = show.posterPath)
+        Artwork(posterThumbUrl(entry.poster), entry.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false, fallbackSource = entry.poster)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(listOfNotNull(show.name, show.year?.let { "($it)" }).joinToString(" "), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}  ·  ${formatBytes(show.sizeBytes)}",
-                style = MaterialTheme.typography.labelSmall, color = Palette.TextDim,
-            )
-            val description = show.description
+            Text(listOfNotNull(entry.name, year?.let { "($it)" }).joinToString(" "), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val meta = buildString {
+                append("${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}  ·  ${formatBytes(entry.sizeBytes)}")
+                if (entry.offlineShow == null && entry.localShow != null) append("  ·  Local")
+            }
+            Text(meta, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
             if (!description.isNullOrBlank()) {
                 Text(description, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextFaint)
+        if (canOpenOnline) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextFaint)
+        }
+    }
+}
+
+@Composable
+private fun LocalEpisodeRow(
+    number: Int?,
+    title: String,
+    sizeBytes: Long,
+    showPicture: String?,
+    editing: Boolean,
+    onClick: () -> Unit,
+    menu: RowMenu,
+    onDelete: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.extraSmall)) {
+            EpisodeArtwork(null, showPicture, title, Modifier.fillMaxSize(), number = number?.toString())
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(if (number != null) "$number. $title" else title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${formatBytes(sizeBytes)}  ·  Local", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+        }
+        if (editing) {
+            IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete $title", tint = shade(Palette.Rose)) }
+        } else {
+            RowMenuButton(menu, title)
+        }
     }
 }
 

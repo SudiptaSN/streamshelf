@@ -982,6 +982,32 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }
     }
 
+    override suspend fun deleteLocalFile(uri: String): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        try {
+            if (uri.startsWith("content://")) {
+                val parsed = Uri.parse(uri)
+                val deleted = runCatching { DocumentsContract.deleteDocument(app.contentResolver, parsed) }.getOrDefault(false)
+                if (deleted) true to null else false to "Could not delete file. Grant write access to this folder in Settings."
+            } else {
+                val path = uri.removePrefix("file://")
+                val file = File(path)
+                when {
+                    !file.exists() -> true to null
+                    file.delete() -> {
+                        val parent = file.parentFile
+                        if (parent != null && parent.isDirectory && parent.list().isNullOrEmpty()) {
+                            runCatching { parent.delete() }
+                        }
+                        true to null
+                    }
+                    else -> false to "Could not delete ${file.name}."
+                }
+            }
+        } catch (t: Throwable) {
+            false to (t.message ?: "Could not delete file.")
+        }
+    }
+
     override suspend fun cleanupEmptyLocalDirs(root: String, relativeDirs: List<String>) = withContext(Dispatchers.IO) {
         val sorted = relativeDirs
             .map { it.replace('\\', '/').trim('/') }

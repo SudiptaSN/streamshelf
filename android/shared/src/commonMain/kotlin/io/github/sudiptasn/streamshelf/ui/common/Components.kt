@@ -112,14 +112,19 @@ fun backdropThumbUrl(source: String?): String? {
     }
 }
 
-/** Optimizes episode thumbnail URLs on TMDB (leaves other CDNs untouched; pair with `fallbackSource = original`). */
-fun episodeThumbUrl(source: String?): String? {
+/** Optimizes episode thumbnail URLs on TMDB and Metahub (pair with `fallbackSource = original`). */
+fun episodeThumbUrl(source: String?, large: Boolean = false): String? {
     if (source.isNullOrBlank() || source.startsWith("/")) return source
+    val tier = if (large) "w500" else "w300"
     return when {
-        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", "/t/p/w300/")
-        source.contains("image.tmdb.org/t/p/w1280/") -> source.replace("/t/p/w1280/", "/t/p/w300/")
-        source.contains("image.tmdb.org/t/p/w780/") -> source.replace("/t/p/w780/", "/t/p/w300/")
-        source.contains("image.tmdb.org/t/p/w500/") -> source.replace("/t/p/w500/", "/t/p/w300/")
+        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", "/t/p/$tier/")
+        source.contains("image.tmdb.org/t/p/w1280/") -> source.replace("/t/p/w1280/", "/t/p/$tier/")
+        source.contains("image.tmdb.org/t/p/w780/") -> source.replace("/t/p/w780/", "/t/p/$tier/")
+        !large && source.contains("image.tmdb.org/t/p/w500/") -> source.replace("/t/p/w500/", "/t/p/$tier/")
+        source.contains("episodes.metahub.space/") && source.endsWith("/w780.jpg", ignoreCase = true) ->
+            source.dropLast("/w780.jpg".length) + "/$tier.jpg"
+        !large && source.contains("episodes.metahub.space/") && source.endsWith("/w500.jpg", ignoreCase = true) ->
+            source.dropLast("/w500.jpg".length) + "/w300.jpg"
         else -> source
     }
 }
