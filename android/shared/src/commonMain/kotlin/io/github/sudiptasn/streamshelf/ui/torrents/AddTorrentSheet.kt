@@ -4,12 +4,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -108,6 +112,9 @@ fun AddTorrentSheet(app: AppViewModel) {
     val request = incoming ?: return
 
     var loading by remember(request) { mutableStateOf(true) }
+    var fetchingFiles by remember(request) { mutableStateOf(false) }
+    var filesError by remember(request) { mutableStateOf<String?>(null) }
+    var fetchAttempt by remember(request) { mutableStateOf(0) }
     var error by remember(request) { mutableStateOf<String?>(null) }
     var meta by remember(request) { mutableStateOf<TorrentMeta?>(null) }
     var magnet by remember(request) { mutableStateOf<MagnetPreview?>(null) }
@@ -118,9 +125,36 @@ fun AddTorrentSheet(app: AppViewModel) {
     val selectedIdx = remember(request) { mutableStateListOf<Int>() }
     val scope = rememberCoroutineScope()
 
+    fun applyMetaDefaults(parsed: TorrentMeta, preselectIndex: Int? = null) {
+        meta = parsed
+        val media = LocalMediaParser.parse(parsed.name)
+        val cleanTitle = media.title.ifBlank { parsed.name }
+        if (nameInput.isBlank() || nameInput == magnet?.displayName) nameInput = cleanTitle
+        if (parsedYear == null) parsedYear = media.year
+        val videoFiles = parsed.files.filter { it.isVideo }
+        isSeries = media.isSeries || videoFiles.count { LocalMediaParser.parse(it.path, it.path).isSeries } >= 2
+        val defaults = when {
+            preselectIndex != null && parsed.files.any { it.index == preselectIndex } ->
+                parsed.files.filter { it.index == preselectIndex }
+            videoFiles.isNotEmpty() -> videoFiles
+            else -> parsed.files.take(1)
+        }
+        selectedIdx.clear()
+        selectedIdx.addAll(defaults.map { it.index })
+        if (collectionInput.isBlank()) {
+            collectionInput = when {
+                isSeries -> ""
+                defaults.size > 1 -> cleanTitle
+                else -> MovieCollections.detectSingle(cleanTitle, parsedYear).orEmpty()
+            }
+        }
+    }
+
     LaunchedEffect(request) {
         loading = true
         error = null
+        filesError = null
+        meta = null
         selectedIdx.clear()
         when (request) {
             is IncomingTorrent.Magnet -> {
@@ -134,7 +168,7 @@ fun AddTorrentSheet(app: AppViewModel) {
                     nameInput = cleanTitle
                     parsedYear = media.year
                     isSeries = media.isSeries
-                    collectionInput = if (!media.isSeries) MovieCollections.detectSingle(cleanTitle).orEmpty() else ""
+                    collectionInput = if (!media.isSeries) MovieCollections.detectSingle(cleanTitle, media.year).orEmpty() else ""
                 }
                 loading = false
             }
@@ -142,20 +176,7 @@ fun AddTorrentSheet(app: AppViewModel) {
                 try {
                     val core = CoreProvider.await()
                     val parsed = withContext(ioDispatcher) { core.inspectAndCacheTorrent(request.bytes) }
-                    meta = parsed
-                    val media = LocalMediaParser.parse(parsed.name)
-                    val cleanTitle = media.title.ifBlank { parsed.name }
-                    nameInput = cleanTitle
-                    parsedYear = media.year
-                    val videoFiles = parsed.files.filter { it.isVideo }
-                    isSeries = media.isSeries || videoFiles.count { LocalMediaParser.parse(it.path, it.path).isSeries } >= 2
-                    val defaults = if (videoFiles.isNotEmpty()) videoFiles else parsed.files.take(1)
-                    selectedIdx.addAll(defaults.map { it.index })
-                    collectionInput = when {
-                        isSeries -> ""
-                        defaults.size > 1 -> cleanTitle
-                        else -> MovieCollections.detectSingle(cleanTitle).orEmpty()
-                    }
+                    applyMetaDefaults(parsed)
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     error = t.userMessage()
@@ -163,6 +184,23 @@ fun AddTorrentSheet(app: AppViewModel) {
                 loading = false
             }
         }
+    }
+
+    LaunchedEffect(request, fetchAttempt) {
+        if (request !is IncomingTorrent.Magnet || meta != null) return@LaunchedEffect
+        val parsed = parseMagnetPreview(request.uri) ?: return@LaunchedEffect
+        fetchingFiles = true
+        filesError = null
+        try {
+            val core = CoreProvider.await()
+            val extra = if (torrentPrefs.injectCuratedTrackers) torrentPrefs.mergedTrackers() else emptyList()
+            val fetched = withContext(ioDispatcher) { core.inspectMagnet(request.uri, extra) }
+            applyMetaDefaults(fetched, preselectIndex = parsed.fileIdx)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            filesError = t.userMessage()
+        }
+        fetchingFiles = false
     }
 
     val boostCount = torrentPrefs.mergedTrackers().size
@@ -225,8 +263,63 @@ fun AddTorrentSheet(app: AppViewModel) {
                         }
                         Text("Save to: $categoryHint", style = MaterialTheme.typography.bodySmall, color = Palette.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
+                        if (fetchingFiles && meta == null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            ) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp), color = Palette.Amber)
+                                Text(
+                                    "Fetching file list from peers so you can pick files…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Palette.TextDim,
+                                )
+                            }
+                        } else if (filesError != null && meta == null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    filesError.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Palette.TextDim,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                TextButton(onClick = { fetchAttempt++ }) { Text("Retry") }
+                            }
+                        }
+
                         val files = meta?.files.orEmpty()
                         if (files.isNotEmpty()) {
+                            if (files.size > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    FilterChip(
+                                        selected = selectedIdx.size == files.size,
+                                        onClick = { selectedIdx.clear(); selectedIdx.addAll(files.map { it.index }) },
+                                        label = { Text("All", maxLines = 1) },
+                                    )
+                                    val videoOnly = files.filter { it.isVideo }
+                                    if (videoOnly.isNotEmpty() && videoOnly.size < files.size) {
+                                        FilterChip(
+                                            selected = selectedIdx.size == videoOnly.size && videoOnly.all { it.index in selectedIdx },
+                                            onClick = { selectedIdx.clear(); selectedIdx.addAll(videoOnly.map { it.index }) },
+                                            label = { Text("Videos", maxLines = 1) },
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = selectedIdx.isEmpty(),
+                                        onClick = { selectedIdx.clear() },
+                                        label = { Text("None", maxLines = 1) },
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text("${selectedIdx.size}/${files.size}", style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+                                }
+                            }
                             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
                                 items(files, key = { it.index }) { entry: TorrentFileEntry ->
                                     val checked = entry.index in selectedIdx
@@ -256,7 +349,8 @@ fun AddTorrentSheet(app: AppViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = { AppLinks.clearTorrent() }) { Text("Cancel", color = shade(Palette.TextDim)) }
                 if (!loading && error == null) {
-                    TextButton(onClick = {
+                    val hasSelection = meta == null || selectedIdx.isNotEmpty()
+                    TextButton(enabled = hasSelection, onClick = {
                         val hash = meta?.infoHash ?: magnet?.infoHash ?: return@TextButton
                         val trackers = (meta?.trackers ?: magnet?.trackers).orEmpty()
                         val firstFile = selectedIdx.firstOrNull()?.let { idx -> meta?.files?.firstOrNull { it.index == idx } }
@@ -306,11 +400,12 @@ fun AddTorrentSheet(app: AppViewModel) {
         },
         confirmButton = {
             if (!loading && error == null) {
-                Button(onClick = {
+                val hasSelection = meta == null || selectedIdx.isNotEmpty()
+                Button(enabled = hasSelection, onClick = {
                     val hash = meta?.infoHash ?: magnet?.infoHash ?: return@Button
                     val trackers = (meta?.trackers ?: magnet?.trackers).orEmpty()
                     val pickedFiles = if (meta != null) {
-                        meta!!.files.filter { it.index in selectedIdx }.ifEmpty { meta!!.files.take(1) }
+                        meta!!.files.filter { it.index in selectedIdx }
                     } else emptyList()
 
                     if (pickedFiles.isNotEmpty()) {
@@ -406,7 +501,10 @@ fun AddTorrentSheet(app: AppViewModel) {
                         }
                     }
                     AppLinks.clearTorrent()
-                }) { Text("Download") }
+                }) {
+                    val label = if (meta != null && selectedIdx.isNotEmpty()) "Download (${selectedIdx.size})" else "Download"
+                    Text(label)
+                }
             }
         },
     )

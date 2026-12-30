@@ -656,6 +656,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         metaId: String,
         title: String,
         addonUrls: List<String>,
+        anchorYear: Int?,
     ): MovieCollectionInfo? = withContext(Dispatchers.IO) {
         var collectionName: String? = null
         var authoritativeParts = false
@@ -719,9 +720,9 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             }
         }
 
-        // 2. Conservative local franchise / multi-part detection fallback.
+        // 2. Conservative local franchise / multi-part detection fallback (year-aware).
         val resolvedName = collectionName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: MovieCollections.detectSingle(title)
+            ?: MovieCollections.detectSingle(title, anchorYear)
             ?: return@withContext null
 
         // 3. Only fall back to strict Cinemeta search when no authoritative addon `parts` were returned.
@@ -733,25 +734,39 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
                 if (!body.isNullOrBlank()) {
                     runCatching {
                         val metas = JSONObject(body).optJSONArray("metas") ?: return@runCatching
+                        val candidates = ArrayList<MovieCollections.FallbackCandidate>()
                         for (i in 0 until metas.length()) {
                             val m = metas.optJSONObject(i) ?: continue
                             val mType = m.optString("type", "movie")
                             if (!mType.equals("movie", ignoreCase = true)) continue
                             val id = m.optString("id").takeIf { it.startsWith("tt") } ?: continue
                             val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
-                            if (id != metaId && !MovieCollections.belongsTo(name, resolvedName)) continue
                             val rel = m.optString("released").ifBlank { m.optString("releaseInfo") }.takeIf { it.isNotBlank() }
                             val yr = m.optString("releaseInfo").take(4).toIntOrNull() ?: rel?.take(4)?.toIntOrNull()
-                            if (id != metaId && (yr == null || yr < 1900)) continue
+                            candidates += MovieCollections.FallbackCandidate(
+                                id = id,
+                                name = name,
+                                year = yr,
+                                poster = m.optString("poster").takeIf { it.startsWith("http") },
+                                released = rel,
+                            )
+                        }
+                        val filtered = MovieCollections.filterFallbackCandidates(
+                            candidates = candidates,
+                            anchorId = metaId,
+                            anchorYear = anchorYear,
+                            collectionName = resolvedName,
+                        )
+                        for (c in filtered) {
                             movies.putIfAbsent(
-                                id,
+                                c.id,
                                 CollectionMovie(
-                                    id = id,
+                                    id = c.id,
                                     kind = "movie",
-                                    name = name,
-                                    year = yr,
-                                    poster = m.optString("poster").takeIf { it.startsWith("http") },
-                                    released = rel,
+                                    name = c.name,
+                                    year = c.year,
+                                    poster = c.poster,
+                                    released = c.released,
                                 ),
                             )
                         }

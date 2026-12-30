@@ -484,6 +484,11 @@ uint64_t uniffi_stremio_bridge_fn_method_bridge_hello(uint64_t ptr, RustBuffer n
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_inspect_and_cache_torrent(uint64_t ptr, RustBuffer data, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_INSPECT_MAGNET
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_INSPECT_MAGNET
+uint64_t uniffi_stremio_bridge_fn_method_bridge_inspect_magnet(uint64_t ptr, RustBuffer magnet_uri, RustBuffer extra_trackers
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_INSTALL_ADDON
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_INSTALL_ADDON
 uint64_t uniffi_stremio_bridge_fn_method_bridge_install_addon(uint64_t ptr, RustBuffer url
@@ -1259,6 +1264,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_hello(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_INSPECT_AND_CACHE_TORRENT
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_INSPECT_AND_CACHE_TORRENT
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_inspect_and_cache_torrent(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_INSPECT_MAGNET
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_INSPECT_MAGNET
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_inspect_magnet(void
     
 );
 #endif

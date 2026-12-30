@@ -45,6 +45,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_has_active_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_hello(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_hello().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_inspect_and_cache_torrent(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_inspect_and_cache_torrent().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_inspect_magnet(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_inspect_magnet().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_install_addon(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_install_addon().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_last_stream(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_last_stream().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_library(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_library().toInt()
@@ -155,6 +156,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_has_active_downloads(p0: Long, p1: UniffiStatus): Byte = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_has_active_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_hello(p0: Long, p1: RustBufferByValue): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_hello(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_inspect_and_cache_torrent(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): RustBufferByValue = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_inspect_and_cache_torrent(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_inspect_magnet(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_inspect_magnet(p0.toULong(), p1, p2).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_install_addon(p0: Long, p1: RustBufferByValue): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_install_addon(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_last_stream(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): RustBufferByValue = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_last_stream(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_library(p0: Long, p1: UniffiStatus): RustBufferByValue = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_library(p0.toULong(), p1)
@@ -373,6 +375,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_inspect_and_cache_torrent() and 0xFFFF) != 36419) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_inspect_magnet() and 0xFFFF) != 28498) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_install_addon() and 0xFFFF) != 39319) {
@@ -1211,6 +1216,32 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
     )
     }
     
+
+    
+    /**
+     * Fetches a magnet link's file list from peers (or returns cached metadata) without adding a
+     * download, so users can choose which files to download or stream.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `inspectMagnet`(`magnetUri`: kotlin.String, `extraTrackers`: List<kotlin.String>) : TorrentMeta {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_inspect_magnet(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`magnetUri`),
+        FfiConverterSequenceString.lower(`extraTrackers`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeTorrentMeta.lift(it) },
+        // Error FFI converter
+        CoreExceptionErrorHandler,
+    )
+    }
 
     
     /**

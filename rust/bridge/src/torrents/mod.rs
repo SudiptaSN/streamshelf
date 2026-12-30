@@ -569,6 +569,147 @@ impl Torrents {
         });
     }
 
+    /// Parses a magnet URI, fetches its file list from peers via `list_only` (or reads cached
+    /// metadata immediately if present), caches valid `.torrent` bytes for instant start, and
+    /// returns the hash, name, trackers, and file entries.
+    pub async fn inspect_magnet(self: &Arc<Self>, magnet_uri: &str, extra_trackers: Vec<String>) -> CoreResult<TorrentMeta> {
+        let trimmed = magnet_uri.trim();
+        if !trimmed.to_ascii_lowercase().starts_with("magnet:") {
+            return Err(CoreError::invalid("Not a valid magnet link."));
+        }
+        let parsed = Url::parse(trimmed)
+            .map_err(|e| CoreError::invalid(format!("Invalid magnet link: {e}")))?;
+        let mut raw_hash: Option<String> = None;
+        let mut magnet_name: Option<String> = None;
+        let mut magnet_trackers: Vec<String> = Vec::new();
+        for (k, v) in parsed.query_pairs() {
+            match k.to_ascii_lowercase().as_str() {
+                "xt" => {
+                    if let Some(rest) = v.strip_prefix("urn:btih:").or_else(|| {
+                        v.get(..9).filter(|p| p.eq_ignore_ascii_case("urn:btih:")).and_then(|_| v.get(9..))
+                    }) {
+                        if let Some(h) = hash_of(rest) {
+                            raw_hash = Some(h);
+                        }
+                    }
+                }
+                "dn" if !v.trim().is_empty() => magnet_name = Some(v.trim().to_string()),
+                "tr" if !v.trim().is_empty() => magnet_trackers.push(v.trim().to_string()),
+                _ => {}
+            }
+        }
+        let hash = raw_hash.ok_or_else(|| CoreError::invalid("Magnet link has no valid btih info hash."))?;
+
+        if let Some(cached) = self.folders.info(&hash) {
+            if let Ok(meta) = self.inspect_and_cache_torrent(&cached) {
+                return Ok(meta);
+            }
+        }
+        if !self.rules.public {
+            return Err(CoreError::unsupported("Magnet metadata lookup requires the public torrent engine."));
+        }
+        if !self.ctx.is_online() {
+            return Err(CoreError::network("You are offline."));
+        }
+
+        let opts = self.ctx.torrent_options();
+        let max_trackers = opts
+            .as_ref()
+            .map(|o| o.max_trackers.clamp(10, 200) as usize)
+            .unwrap_or(DEFAULT_MAX_TRACKERS);
+        let cfg_trackers = opts.as_ref().map(|o| o.extra_trackers.as_slice()).unwrap_or(&[]);
+        let mut seen = HashSet::new();
+        let mut merged: Vec<String> = Vec::new();
+        for t in magnet_trackers.iter().chain(extra_trackers.iter()).chain(cfg_trackers.iter()) {
+            let tr = t.trim();
+            if tracker_allowed(tr, self.rules.public) && seen.insert(tr.to_string()) {
+                merged.push(tr.to_string());
+                if merged.len() >= max_trackers {
+                    break;
+                }
+            }
+        }
+        if merged.is_empty() {
+            merged = TRACKERS.map(String::from).to_vec();
+        }
+        let mut query_magnet = format!("magnet:?xt=urn:btih:{hash}");
+        for t in &merged {
+            query_magnet.extend([
+                "&tr=",
+                &percent_encoding::utf8_percent_encode(t, percent_encoding::NON_ALPHANUMERIC).to_string(),
+            ]);
+        }
+
+        let session = self.session().await.map_err(|e| internal(&e.to_string()))?;
+        let add_opts = AddTorrentOptions {
+            list_only: true,
+            trackers: Some(merged.clone()),
+            force_tracker_interval: Some(TRACKER_INTERVAL),
+            ..Default::default()
+        };
+        let res = tokio::time::timeout(
+            Duration::from_secs(25),
+            session.add_torrent(AddTorrent::from_url(query_magnet), Some(add_opts)),
+        )
+        .await
+        .map_err(|_| CoreError::network("Timed out fetching torrent metadata from peers. Try again or download without choosing files."))?
+        .map_err(|e| CoreError::network(format!("Could not fetch torrent metadata: {e}")))?;
+
+        match res {
+            librqbit::AddTorrentResponse::ListOnly(list) => {
+                if !list.torrent_bytes.is_empty() && librqbit::torrent_from_bytes(&list.torrent_bytes).is_ok() {
+                    let _ = self.folders.save_info(&hash, &list.torrent_bytes);
+                }
+                let name = list
+                    .info
+                    .info()
+                    .name
+                    .as_ref()
+                    .map(|b| String::from_utf8_lossy(b.as_ref()).into_owned())
+                    .filter(|s| !s.trim().is_empty())
+                    .or(magnet_name)
+                    .unwrap_or_else(|| hash.clone());
+                let mut files = Vec::new();
+                let mut total_bytes: i64 = 0;
+                for (idx, fd) in list.info.iter_file_details().enumerate() {
+                    let path = fd.filename.to_pathbuf().to_string_lossy().replace('\\', "/");
+                    let size = fd.len as i64;
+                    total_bytes = total_bytes.saturating_add(size);
+                    files.push(TorrentFileEntry {
+                        index: idx as i32,
+                        is_video: is_video_path(&path),
+                        path,
+                        size_bytes: size,
+                    });
+                }
+                Ok(TorrentMeta { info_hash: hash, name, total_bytes, trackers: merged, files })
+            }
+            librqbit::AddTorrentResponse::AlreadyManaged(_, handle)
+            | librqbit::AddTorrentResponse::Added(_, handle) => {
+                let name = handle.name().or(magnet_name).unwrap_or_else(|| hash.clone());
+                let (files, total_bytes) = handle
+                    .with_metadata(|m| {
+                        let mut out = Vec::new();
+                        let mut total: i64 = 0;
+                        for (idx, f) in m.file_infos.iter().enumerate() {
+                            let path = f.relative_filename.to_string_lossy().replace('\\', "/");
+                            let size = f.len as i64;
+                            total = total.saturating_add(size);
+                            out.push(TorrentFileEntry {
+                                index: idx as i32,
+                                is_video: is_video_path(&path),
+                                path,
+                                size_bytes: size,
+                            });
+                        }
+                        (out, total)
+                    })
+                    .map_err(|e| internal(&e.to_string()))?;
+                Ok(TorrentMeta { info_hash: hash, name, total_bytes, trackers: merged, files })
+            }
+        }
+    }
+
     /// Parses a `.torrent` file offline, caches its metadata so starting needs no peer lookup,
     /// and returns its hash, display name, trackers, and file list.
     pub fn inspect_and_cache_torrent(&self, data: &[u8]) -> CoreResult<TorrentMeta> {

@@ -59,6 +59,7 @@ import io.github.sudiptasn.streamshelf.ui.common.ScreenHeader
 import io.github.sudiptasn.streamshelf.ui.common.SectionLabel
 import io.github.sudiptasn.streamshelf.ui.common.TextButton
 import io.github.sudiptasn.streamshelf.ui.common.episodeCode
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.markIn
 import io.github.sudiptasn.streamshelf.ui.common.onTv
 import io.github.sudiptasn.streamshelf.ui.detail.TitleCache
@@ -194,12 +195,12 @@ fun NewEpisodesScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader("New episodes", onBack = onBack)
-        if (state.loading) {
-            LoadingBox()
-            return@Column
-        }
+    val topPad = floatingHeaderPadding()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(top = topPad)) {
+            if (state.loading) {
+                LoadingBox()
+            } else {
         val now = remember(state.episodes) { Clock.System.now() }
         var out by rememberSaveable { mutableStateOf(episodeDays(state.episodes, true, now, DeviceOffset).isNotEmpty()) }
         val days = remember(state.episodes, out) { episodeDays(state.episodes, out, now, DeviceOffset) }
@@ -233,6 +234,9 @@ fun NewEpisodesScreen(
                 }
             }
         }
+        }
+        }
+        ScreenHeader("New episodes", modifier = Modifier.align(Alignment.TopCenter), onBack = onBack)
     }
 }
 

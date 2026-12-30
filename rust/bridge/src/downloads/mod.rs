@@ -201,6 +201,10 @@ impl Downloads {
         self.torrents.inspect_and_cache_torrent(data)
     }
 
+    pub async fn inspect_magnet(&self, magnet_uri: String, extra_trackers: Vec<String>) -> CoreResult<TorrentMeta> {
+        self.torrents.inspect_magnet(&magnet_uri, extra_trackers).await
+    }
+
     /// `resolve_stream` of this stream is the torrent engine's work.
     pub fn fetches_itself(&self, stream: &StreamItem) -> bool {
         stored::is_torrent(stream) && self.ctx.torrents_on()

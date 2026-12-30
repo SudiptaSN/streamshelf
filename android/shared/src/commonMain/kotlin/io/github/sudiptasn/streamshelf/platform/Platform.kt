@@ -189,6 +189,7 @@ interface AppPlatform {
         metaId: String,
         title: String,
         addonUrls: List<String>,
+        anchorYear: Int? = null,
     ): MovieCollectionInfo? = null
 
     /** Lists all files and directories under a local path or SAF `content://` tree URI (including hidden `.streamshelf*.json` and subtitles). */

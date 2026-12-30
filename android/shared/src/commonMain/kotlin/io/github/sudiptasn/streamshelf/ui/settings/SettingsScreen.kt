@@ -66,10 +66,12 @@ import io.github.sudiptasn.streamshelf.ui.addons.AddonsViewModel
 import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
 import io.github.sudiptasn.streamshelf.ui.common.AlertDialog
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
+import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.OutlinedButton
 import io.github.sudiptasn.streamshelf.ui.common.ScreenHeader
 import io.github.sudiptasn.streamshelf.ui.common.Tag
 import io.github.sudiptasn.streamshelf.ui.common.TextButton
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.onTv
 import io.github.sudiptasn.streamshelf.ui.common.openOutside
 import io.github.sudiptasn.streamshelf.ui.common.shade
@@ -115,11 +117,15 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var subtitleStyleState by remember(restoreEpoch) { mutableStateOf(playerPrefs.subtitleStyle) }
 
     if (onTv) TvSettings(app, user, installed.size, smart, storage, onSignIn) { account = true }
-    else Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Settings")
+    else Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = floatingHeaderPadding(),
+                bottom = LocalFloatingBarBottom.current + 32.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -760,6 +766,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                 }
             }
         }
+        ScreenHeader("Settings", modifier = Modifier.align(Alignment.TopCenter))
     }
 
     Platform.current.downloadFolder?.let { MoveQuestion(app, it, storage) }

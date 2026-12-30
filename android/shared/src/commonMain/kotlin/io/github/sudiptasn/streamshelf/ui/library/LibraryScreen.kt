@@ -35,6 +35,7 @@ import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import io.github.sudiptasn.streamshelf.core.userMessage
 import io.github.sudiptasn.streamshelf.ui.AppViewModel
 import io.github.sudiptasn.streamshelf.ui.common.LoadingBox
+import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
 import io.github.sudiptasn.streamshelf.ui.common.PosterTile
@@ -42,6 +43,7 @@ import io.github.sudiptasn.streamshelf.ui.common.PullableMessage
 import io.github.sudiptasn.streamshelf.ui.common.RemotePlace
 import io.github.sudiptasn.streamshelf.ui.common.ScreenHeader
 import io.github.sudiptasn.streamshelf.ui.common.Titled
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.onTv
 import io.github.sudiptasn.streamshelf.ui.common.rememberRemotePlace
 import io.github.sudiptasn.streamshelf.ui.common.remotePlace
@@ -177,35 +179,35 @@ fun LibraryScreen(
 
     val remote = rememberRemotePlace()
     if (onTv) return TvLibrary(state, filter, kinds, shown, remote, user == null, filterVm::set, vm::reload, onSignIn, onBrowse, onOpen)
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Library")
+    Box(Modifier.fillMaxSize()) {
+        val topPad = floatingHeaderPadding()
+        val bottomPad = LocalFloatingBarBottom.current
         if (state.loading) {
             LoadingBox()
-            return@Column
-        }
-        // Pulling down brings the library and watch progress of the account up to date.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
-            when {
-                state.error != null && state.items.isEmpty() && state.continueWatching.isEmpty() -> {
-                    PullableMessage(Icons.Rounded.CloudOff, "Could not load your library", detail = state.error, actionLabel = "Try again", onAction = vm::reload)
-                }
-                state.items.isEmpty() && state.continueWatching.isEmpty() -> {
-                    if (user == null) {
-                        PullableMessage(
-                            Icons.Rounded.VideoLibrary, "Your library is empty",
-                            actionLabel = "Sign in", onAction = onSignIn,
-                        )
-                    } else {
-                        PullableMessage(Icons.Rounded.VideoLibrary, "Your library is empty")
+        } else {
+            // Pulling down brings the library and watch progress of the account up to date.
+            PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize()) {
+                when {
+                    state.error != null && state.items.isEmpty() && state.continueWatching.isEmpty() -> {
+                        PullableMessage(Icons.Rounded.CloudOff, "Could not load your library", detail = state.error, actionLabel = "Try again", onAction = vm::reload)
                     }
-                }
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(108.dp),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                    state.items.isEmpty() && state.continueWatching.isEmpty() -> {
+                        if (user == null) {
+                            PullableMessage(
+                                Icons.Rounded.VideoLibrary, "Your library is empty",
+                                actionLabel = "Sign in", onAction = onSignIn,
+                            )
+                        } else {
+                            PullableMessage(Icons.Rounded.VideoLibrary, "Your library is empty")
+                        }
+                    }
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Adaptive(108.dp),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = PageSide, end = PageSide, top = topPad, bottom = bottomPad + 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                     if (state.continueWatching.isNotEmpty()) {
                         item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
                             Titled(Modifier.edgeToEdge()) {
@@ -241,6 +243,8 @@ fun LibraryScreen(
                 }
             }
         }
+        }
+        ScreenHeader("Library", modifier = Modifier.align(Alignment.TopCenter))
     }
 }
 

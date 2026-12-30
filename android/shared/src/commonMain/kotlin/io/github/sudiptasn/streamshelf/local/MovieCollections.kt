@@ -17,12 +17,18 @@ object MovieCollections {
     private val COLON_SUBTITLE = Regex("""\s*[:\-–]\s+.+$""")
     private val NON_ALNUM = Regex("""[^a-z0-9]+""")
     private val NON_MOVIE_MARKERS = Regex(
-        """(?i)\b(?:anniversary|making\s+of|behind\s+the\s+scenes|history\s+of|return\s+to|tribute|documentary|parody|in\s+concert|live\s+at|soundtrack|featurette|bloopers?|deleted\s+scenes|retrospective|reunion|special|creating\s+the\s+world|a\s+journey\s+into|the\s+story\s+of)\b""",
+        """(?i)\b(?:anniversary|making\s+of|behind\s+the\s+scenes|history\s+of|return\s+to|tribute|documentary|parody|in\s+concert|live\s+at|soundtrack|featurette|bloopers?|deleted\s+scenes|retrospective|reunion|special|creating\s+the\s+world|a\s+journey\s+into|the\s+story\s+of|motion\s+comic|lego|chronicles|disk\s+wars|technovore|super\s+hero\s+squad|united\s+they\s+stand|earth'?s\s+mightiest|ultimate\s+avengers|next\s+avengers|avengers\s+grimm|avengers\s+confidential|heroes\s+tomorrow|future\s+avengers|heroes\s+united|avengers\s+assemble|time\s+wars|emh|asylum|mockbuster|animated\s+series)\b""",
     )
     private val STRICT_SEQUEL_SUFFIX = Regex(
         """(?i)^(?:[2-9]|1[0-9]|20|ii|iii|iv|v|vi|vii|viii|ix|x)\b|^(?:part|pt|chapter|ch|vol|volume|book)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|i{1,3}|iv|v|vi{0,3}|ix|x)\b|^and\s+the\s+""",
     )
     private val BASE_DELIMITER_AFTER = Regex("""^\s*(?:[:\-–]|(?:\b(?:[2-9]|1[0-9]|20|ii|iii|iv|v|vi|vii|viii|ix|x|part|pt\.?|chapter|ch\.?|vol\.?|volume|book)\b))""", RegexOption.IGNORE_CASE)
+    private val LEADING_ARTICLE = Regex("""^(?:the|a|an)\s+""", RegexOption.IGNORE_CASE)
+    // Earliest year for rebooted/modern franchises when a bare title collides with an unrelated older movie.
+    private val REBOOT_YEAR_FLOOR: Map<String, Int> = mapOf(
+        "the avengers collection" to 2010,
+        "dune collection" to 2020,
+    )
 
     // Canonical unambiguous multi-movie franchises (matched on word boundaries at the start of a title).
     private val KNOWN_FRANCHISES: List<Pair<String, String>> = listOf(
@@ -171,24 +177,46 @@ object MovieCollections {
     fun titleFolderName(name: String, year: Int?): String =
         if (year != null && year > 0) "${sanitizeSegment(name)} ($year)" else sanitizeSegment(name)
 
+    /** Candidate movie returned by a fallback search (e.g. Cinemeta) before strict filtering. */
+    data class FallbackCandidate(
+        val id: String,
+        val name: String,
+        val year: Int?,
+        val poster: String? = null,
+        val released: String? = null,
+    )
+
     /**
      * Detects a collection name for a single movie title (used when no online collection metadata is available).
-     * Returns `null` for standalone movies to avoid false grouping.
+     * Returns `null` for standalone movies or unrelated pre-reboot homonyms (e.g. *The Avengers* 1998)
+     * to avoid false grouping.
      */
-    fun detectSingle(title: String): String? {
+    fun detectSingle(title: String, year: Int? = null): String? {
         val clean = title.trim()
         if (clean.length < 3) return null
         val norm = normalizeForMatch(clean)
 
-        // 1. Curated unambiguous franchise list (boundary-matched at start).
-        for ((prefix, collection) in KNOWN_FRANCHISES) {
-            val pNorm = normalizeForMatch(prefix)
-            if (norm == pNorm || norm.startsWith("$pNorm ")) {
-                return collection
+        // 1. Reject obvious spin-offs / mockbusters / documentaries from triggering known franchises.
+        val isNonMovie = NON_MOVIE_MARKERS.containsMatchIn(clean)
+
+        // 2. Curated unambiguous franchise list (boundary-matched at start).
+        if (!isNonMovie) {
+            for ((prefix, collection) in KNOWN_FRANCHISES) {
+                val pNorm = normalizeForMatch(prefix)
+                if (norm == pNorm || norm.startsWith("$pNorm ")) {
+                    val floor = REBOOT_YEAR_FLOOR[collection.lowercase()]
+                    if (floor != null && year != null && year in 1900 until floor) {
+                        // Standalone older film sharing a modern franchise name (e.g. 1998 "The Avengers", 1984 "Dune").
+                        return null
+                    }
+                    // Guard loose prefix collisions on known franchise words (e.g. "Dune Drifter", "Avatar: The Last Airbender").
+                    if (norm != pNorm && !belongsTo(clean, collection)) continue
+                    return collection
+                }
             }
         }
 
-        // 2. Explicit multi-part/chapter/volume marker (e.g. "Foo: Part Two", "Bar Chapter 3", "Baz Vol. 1").
+        // 3. Explicit multi-part/chapter/volume marker (e.g. "Foo: Part Two", "Bar Chapter 3", "Baz Vol. 1").
         val m = SEQUEL_MARKER.find(clean)
         if (m != null && m.range.first >= 3) {
             val base = clean.substring(0, m.range.first).trim(' ', ':', '-', '–')
@@ -261,57 +289,115 @@ object MovieCollections {
 
     /**
      * Strict check for whether [candidateTitle] belongs to [collectionName] (for Cinemeta fallback
-     * lists). Rejects documentaries/specials/anniversaries and bare prefix collisions such as
-     * `"Dune Drifter"`, `"Frozen River"`, or `"Avatar: The Last Airbender"`.
+     * lists). Normalizes leading articles (`"The Avengers"` vs `"Avengers: Endgame"`), rejects
+     * documentaries/spin-offs/mockbusters/animated specials, and blocks loose prefix collisions
+     * such as `"Dune Drifter"`, `"Avengers Grimm"`, `"Frozen River"`, or `"Avatar: The Last Airbender"`.
      */
     fun belongsTo(candidateTitle: String, collectionName: String): Boolean {
         val rawCand = candidateTitle.trim()
         val rawBase = searchQueryFor(collectionName).trim()
         val base = normalizeForMatch(rawBase)
-        if (base.length < 3) return false
+        val baseCore = stripLeadingArticle(base)
+        if (baseCore.length < 3) return false
         val cand = normalizeForMatch(rawCand)
-        if (cand == base) return true
+        val candCore = stripLeadingArticle(cand)
 
-        // Reject documentaries, anniversary specials, making-ofs, parodies, etc. unless the collection itself uses them.
+        // Reject documentaries, anniversary specials, making-ofs, parodies, spin-offs, animated tie-ins, etc.
         if (NON_MOVIE_MARKERS.containsMatchIn(rawCand) && !NON_MOVIE_MARKERS.containsMatchIn(rawBase)) {
             return false
         }
 
-        // Known franchise cross-titles (e.g. "Glass Onion" -> "Knives Out Collection", "Minions" -> "Despicable Me Collection").
-        val baseSingle = detectSingle(rawBase)
-        val candSingle = detectSingle(rawCand)
-        val sameKnown = candSingle != null && candSingle.equals(collectionName, ignoreCase = true)
+        if (cand == base || candCore == baseCore) return true
 
-        if (cand.startsWith("$base ")) {
-            val restNorm = cand.removePrefix("$base ").trim()
+        val matchesPrefix = candCore.startsWith("$baseCore ")
+        if (matchesPrefix) {
+            val restNorm = candCore.removePrefix("$baseCore ").trim()
             if (STRICT_SEQUEL_SUFFIX.containsMatchIn(restNorm)) return true
-            // Allow colon/dash subtitle sequels (e.g. "Dune: Part Two", "John Wick: Chapter 4",
-            // "Avatar: The Way of Water") while rejecting unrelated titles like "Dune Drifter".
-            val rawLower = rawCand.lowercase()
-            val afterBase = if (rawLower.startsWith(rawBase.lowercase())) {
-                rawCand.substring(rawBase.length)
-            } else {
-                // Handle punctuation normalization differences cleanly (e.g. "Spider-Man" vs "Spider Man").
-                val normPrefix = Regex(
-                    "^" + base.split(' ').joinToString("""[^a-z0-9]+""") { Regex.escape(it) },
-                    RegexOption.IGNORE_CASE,
-                )
-                normPrefix.find(rawCand)?.let { rawCand.substring(it.range.last + 1) }.orEmpty()
-            }
+            // Strip optional leading article from raw candidate so "The Avengers: Age of Ultron" and
+            // "Avengers: Age of Ultron" both match baseCore "avengers" consistently.
+            val candNoArticle = rawCand.replaceFirst(LEADING_ARTICLE, "").trimStart()
+            val normPrefix = Regex(
+                "^" + baseCore.split(' ').joinToString("""[^a-z0-9]+""") { Regex.escape(it) },
+                RegexOption.IGNORE_CASE,
+            )
+            val afterBase = normPrefix.find(candNoArticle)?.let { candNoArticle.substring(it.range.last + 1) }.orEmpty()
             if (BASE_DELIMITER_AFTER.containsMatchIn(afterBase)) {
-                // Guard against unrelated TV-series adaptations sharing a famous movie name.
-                if (base == "avatar" && restNorm.contains("last airbender")) return false
-                if (base == "harry potter" && restNorm.contains("hogwarts")) return false
+                // Guard against unrelated TV-series adaptations / spin-offs sharing a famous movie name.
+                if (baseCore == "avatar" && (restNorm.contains("last airbender") || restNorm.contains("korra"))) return false
+                if (baseCore == "harry potter" && restNorm.contains("hogwarts")) return false
+                if (baseCore == "dune" && (restNorm.contains("drifter") || restNorm.contains("planet"))) return false
+                if (baseCore == "avengers" && restNorm.contains("confidential")) return false
                 return true
             }
-            // Reject loose prefix collisions like "Dune Drifter" / "Frozen River" / "Top Gunner".
+            // Reject loose prefix collisions like "Dune Drifter" / "Avengers Grimm" / "Frozen River" / "Top Gunner".
             return false
         }
 
-        // Allow alternate exact entries in the curated franchise list (e.g. "Minions" -> "Despicable Me Collection")
-        // only when they don't trip non-movie markers and aren't unrelated prefix matches.
-        if (sameKnown && baseSingle == null) return true
-        return false
+        // Allow alternate exact entries in the curated franchise list (e.g. "Minions" -> "Despicable Me Collection",
+        // "Glass Onion" -> "Knives Out Collection") only when they don't trip non-movie markers.
+        val rawCandMatchesCurated = KNOWN_FRANCHISES.any { (prefix, col) ->
+            col.equals(collectionName, ignoreCase = true) && run {
+                val pCore = stripLeadingArticle(normalizeForMatch(prefix))
+                pCore != baseCore && (candCore == pCore || (candCore.startsWith("$pCore ") && BASE_DELIMITER_AFTER.containsMatchIn(rawCand.substringAfter(prefix, ""))))
+            }
+        }
+        return rawCandMatchesCurated
+    }
+
+    /**
+     * Filters, year-checks, and deduplicates Cinemeta fallback results for [collectionName] so
+     * unrelated homonyms (e.g. *The Avengers* 1998 vs 2012) and spin-offs never pollute a collection.
+     */
+    fun filterFallbackCandidates(
+        candidates: List<FallbackCandidate>,
+        anchorId: String,
+        anchorYear: Int?,
+        collectionName: String,
+    ): List<FallbackCandidate> {
+        val resolvedAnchorYear = anchorYear
+            ?: candidates.firstOrNull { it.id == anchorId }?.year
+        val floor = REBOOT_YEAR_FLOOR[collectionName.lowercase()]
+        val useFloor = floor != null && (resolvedAnchorYear == null || resolvedAnchorYear >= floor)
+
+        val eligible = candidates.filter { c ->
+            if (c.id == anchorId) return@filter true
+            if (c.year == null || c.year < 1900) return@filter false
+            if (useFloor && floor != null && c.year < floor) return@filter false
+            belongsTo(c.name, collectionName)
+        }
+
+        // Deduplicate identical normalized titles (e.g. two movies both titled "The Avengers"),
+        // always preferring the anchor itself, otherwise the entry closest to anchorYear.
+        val byTitle = LinkedHashMap<String, FallbackCandidate>()
+        for (c in eligible) {
+            val key = stripLeadingArticle(normalizeForMatch(c.name))
+            val prev = byTitle[key]
+            if (prev == null) {
+                byTitle[key] = c
+                continue
+            }
+            if (prev.id == anchorId) continue
+            if (c.id == anchorId) {
+                byTitle[key] = c
+                continue
+            }
+            if (resolvedAnchorYear != null) {
+                val prevDist = kotlin.math.abs((prev.year ?: resolvedAnchorYear) - resolvedAnchorYear)
+                val curDist = kotlin.math.abs((c.year ?: resolvedAnchorYear) - resolvedAnchorYear)
+                if (curDist < prevDist) byTitle[key] = c
+            } else if ((c.year ?: 0) > (prev.year ?: 0)) {
+                byTitle[key] = c
+            }
+        }
+        return byTitle.values.sortedWith(compareBy({ it.year ?: 9999 }, { it.name.lowercase() }))
+    }
+
+    private fun stripLeadingArticle(norm: String): String {
+        val stripped = if (norm.startsWith("the ")) norm.removePrefix("the ")
+        else if (norm.startsWith("a ")) norm.removePrefix("a ")
+        else if (norm.startsWith("an ")) norm.removePrefix("an ")
+        else return norm
+        return if (stripped.length >= 4) stripped else norm
     }
 
     /** Normalizes a movie or collection title for matching. */

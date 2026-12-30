@@ -715,6 +715,13 @@ impl Bridge {
         self.downloads.inspect_and_cache_torrent(&data)
     }
 
+    /// Fetches a magnet link's file list from peers (or returns cached metadata) without adding a
+    /// download, so users can choose which files to download or stream.
+    pub async fn inspect_magnet(&self, magnet_uri: String, extra_trackers: Vec<String>) -> Result<TorrentMeta, CoreError> {
+        let d = self.downloads.clone();
+        on_runtime_or_stop(async move { d.inspect_magnet(magnet_uri, extra_trackers).await }).await
+    }
+
     /// Connectivity from Android's ConnectivityManager. Offline: network calls fail fast and
     /// downloads wait; back online: they continue.
     pub fn set_online(&self, online: bool) {

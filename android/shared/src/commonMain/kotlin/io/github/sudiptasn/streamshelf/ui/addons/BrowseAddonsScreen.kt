@@ -68,6 +68,7 @@ import io.github.sudiptasn.streamshelf.ui.common.ScreenHeader
 import io.github.sudiptasn.streamshelf.ui.common.Tag
 import io.github.sudiptasn.streamshelf.ui.common.TextButton
 import io.github.sudiptasn.streamshelf.ui.common.dragHandle
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.leftByArrows
 import io.github.sudiptasn.streamshelf.ui.common.markIn
 import io.github.sudiptasn.streamshelf.ui.common.onTv
@@ -174,17 +175,18 @@ fun BrowseAddonsScreen(
     if (onTv) TvAddons(
         state, installed, busy, online, waiting = state.loading || reconnecting, signedIn = user != null, addons, query, { query = it }, filter, { filterName = it?.name }, startAtShop = provides != null, onRetry = vm::load,
     )
-    else Column(Modifier.fillMaxSize().imePadding()) {
-        ScreenHeader("Addons", onBack = onBack)
-        if (pinned) controls()
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+    else Box(Modifier.fillMaxSize().imePadding()) {
+        val topPad = floatingHeaderPadding()
+        Column(Modifier.fillMaxSize().then(if (pinned) Modifier.padding(top = topPad) else Modifier)) {
+            if (pinned) controls()
+            PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.load(refresh = true) }, modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = listState,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (pinned) 0.dp else topPad, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                 if (!pinned) item(key = "controls") { controls() }
                 if (isAddonAddress(query)) item(key = "address") { AddressCard(query, busy, addons) { query = "" } }
                 if (own.isNotEmpty()) {
@@ -229,6 +231,8 @@ fun BrowseAddonsScreen(
                 }
             }
         }
+        }
+        ScreenHeader("Addons", modifier = Modifier.align(Alignment.TopCenter), onBack = onBack)
     }
 }
 

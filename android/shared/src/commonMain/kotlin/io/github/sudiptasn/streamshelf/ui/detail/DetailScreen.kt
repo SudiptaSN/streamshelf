@@ -1,7 +1,9 @@
 package io.github.sudiptasn.streamshelf.ui.detail
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -345,8 +347,11 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    /** [DetailState.backdrop] cannot be loaded. */
-    fun backdropFailed() = _state.update { it.copy(backdrop = it.meta?.background) }
+    /** [DetailState.backdrop] cannot be loaded — fall back to poster instead of retrying the same URL. */
+    fun backdropFailed() = _state.update { s ->
+        val fallback = (s.meta?.poster ?: s.hint?.poster)?.takeIf { it.isNotBlank() && it != s.backdrop }
+        s.copy(backdrop = fallback ?: s.backdrop)
+    }
 
     fun load(quiet: Boolean = false) {
         loadJob?.cancel()
@@ -655,6 +660,7 @@ fun DetailScreen(
     var similar by remember(id) { mutableStateOf<List<io.github.sudiptasn.streamshelf.platform.SimilarItem>>(emptyList()) }
     var movieCollection by remember(id) { mutableStateOf<io.github.sudiptasn.streamshelf.platform.MovieCollectionInfo?>(null) }
     var watchedDialog by remember(id) { mutableStateOf(false) }
+    var showTrailer by remember(id) { mutableStateOf(false) }
     var libraryWatchedIds by remember(id) { mutableStateOf<Set<String>>(emptySet()) }
     val offlineLib by app.offline.collectAsStateWithLifecycle()
     LaunchedEffect(id) {
@@ -696,7 +702,8 @@ fun DetailScreen(
             )
         } else if (m.kind == "movie" && !state.fromDevice) {
             movieCollection = runCatching {
-                Platform.current.fetchMovieCollection(m.id, m.name, addonUrls)
+                val anchorYr = m.year ?: m.releaseInfo?.take(4)?.toIntOrNull()
+                Platform.current.fetchMovieCollection(m.id, m.name, addonUrls, anchorYear = anchorYr)
             }.getOrNull()?.also { found ->
                 CollectionContext.remember(m.id, found.name)
                 found.movies.forEach { CollectionContext.remember(it.id, found.name) }
@@ -915,7 +922,20 @@ fun DetailScreen(
                     )
                 }
                 meta.trailerUrl?.let { trailer ->
-                    add(TitleAction("Trailer", Icons.Rounded.Movie, spoken = "Trailer. Opens ${placeOf(trailer)}") { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
+                    val inlineId = if (!onTv) extractYouTubeId(trailer) else null
+                    if (inlineId != null) {
+                        add(
+                            TitleAction(
+                                if (showTrailer) "Hide trailer" else "Trailer",
+                                Icons.Rounded.Movie,
+                                if (showTrailer) Palette.Amber else Palette.TextDim,
+                                state = if (showTrailer) "Playing inline" else "Preview inline",
+                                does = if (showTrailer) "Hide inline trailer preview" else "Play trailer inline",
+                            ) { showTrailer = !showTrailer },
+                        )
+                    } else {
+                        add(TitleAction("Trailer", Icons.Rounded.Movie, spoken = "Trailer. Opens ${placeOf(trailer)}") { if (!uriHandler.openOutside(trailer)) app.say("No app can open the trailer") })
+                    }
                 }
                 // The last: whether it is there turns out a moment later.
                 if (canPlay && direct) add(TitleAction("Streams", Icons.AutoMirrored.Rounded.List, spoken = "Other streams") { streams.open(targetOf(meta, primaryEpisode, collection = effectiveCollection)) })
@@ -1033,6 +1053,23 @@ fun DetailScreen(
                         Column(Modifier.padding(horizontal = PageSide, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("On now: ${onNow.title}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             onNow.next?.let { Text("Next: $it", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
+                val trailerUrl = meta.trailerUrl
+                val inlineTrailerId = trailerUrl?.let(::extractYouTubeId)
+                if (inlineTrailerId != null && trailerUrl != null) {
+                    item(key = "trailer", contentType = "trailer") {
+                        AnimatedVisibility(visible = showTrailer) {
+                            InlineTrailerPlayer(
+                                videoId = inlineTrailerId,
+                                title = meta.name,
+                                modifier = Modifier
+                                    .padding(horizontal = PageSide, vertical = 8.dp)
+                                    .clip(RoundedCornerShape(20.dp)),
+                                onClose = { showTrailer = false },
+                                onOpenOutside = { if (!uriHandler.openOutside(trailerUrl)) app.say("No app can open the trailer") },
+                            )
                         }
                     }
                 }

@@ -31,7 +31,7 @@ private object NoFadeFromDisk : Interceptor {
  */
 fun pictureLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
-        .crossfade(160)
+        .crossfade(80)
         // A third of app heap: keeps Home + Detail + More Like This posters warm in RAM.
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.30).build() }
         .diskCache {

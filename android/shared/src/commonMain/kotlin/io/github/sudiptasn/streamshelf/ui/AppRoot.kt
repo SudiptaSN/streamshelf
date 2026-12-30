@@ -2,6 +2,7 @@ package io.github.sudiptasn.streamshelf.ui
 
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -10,15 +11,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,10 +41,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -76,6 +78,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -107,6 +113,7 @@ import io.github.sudiptasn.streamshelf.ui.addons.AddonsViewModel
 import io.github.sudiptasn.streamshelf.ui.addons.BrowseAddonsScreen
 import io.github.sudiptasn.streamshelf.ui.addons.Provides
 import io.github.sudiptasn.streamshelf.ui.common.BAR_TEXT_MOST
+import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.TextScale
 import io.github.sudiptasn.streamshelf.ui.common.fittingTextScale
@@ -272,6 +279,9 @@ fun StreamShelfRoot(startRoute: String? = null) {
             val lowWindow = maxHeight < 480.dp
             val barWidth = maxWidth
             val showRail = !onTv && wide && (topLevel || !lowWindow)
+            val floatingBottom = !onTv && !wide && topLevel
+            val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val floatingBarClearance = if (floatingBottom) navBarInset + 96.dp else 0.dp
 
             Row(Modifier.fillMaxSize()) {
                 if (showRail) {
@@ -308,9 +318,12 @@ fun StreamShelfRoot(startRoute: String? = null) {
                     modifier = Modifier.weight(1f).then(if (showRail) Modifier else Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))),
                     containerColor = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onBackground,
-                    contentWindowInsets = WindowInsets.navigationBars,
+                    contentWindowInsets = if (floatingBottom) WindowInsets(0, 0, 0, 0) else WindowInsets.navigationBars,
                     snackbarHost = {
-                        SnackbarHost(snackbar) { data ->
+                        SnackbarHost(
+                            snackbar,
+                            modifier = if (floatingBottom) Modifier.padding(bottom = floatingBarClearance) else Modifier,
+                        ) { data ->
                             if (onTv) TvNote(data.visuals.message)
                             else {
                                 val msg = data.visuals.message
@@ -355,39 +368,7 @@ fun StreamShelfRoot(startRoute: String? = null) {
                             }
                         }
                     },
-                    bottomBar = belowListenBar(atTheEdge = wide || !topLevel) {
-                        if (!wide && topLevel) {
-                            val tabTextScale = barTextScale(barWidth)
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    .royalGlass(RoundedCornerShape(28.dp), strong = true),
-                            ) {
-                                NavigationBar(
-                                    modifier = Modifier.height(66.dp),
-                                    containerColor = Color.Transparent,
-                                    tonalElevation = 0.dp,
-                                    windowInsets = WindowInsets(0, 0, 0, 0),
-                                ) {
-                                    Tab.entries.forEach { tab ->
-                                        NavigationBarItem(
-                                            selected = route == tab.route,
-                                            onClick = { tabTap(tab) },
-                                            icon = { TabIcon(tab, activeCount) },
-                                            label = { TabLabel(tab, tabTextScale) },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = Palette.Amber, selectedTextColor = Palette.Amber,
-                                                indicatorColor = Palette.AmberDeep,
-                                                unselectedIconColor = Palette.TextFaint, unselectedTextColor = Palette.TextFaint,
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    bottomBar = if (floatingBottom) ({}) else belowListenBar(atTheEdge = wide || !topLevel) {},
                 ) { padding ->
                     // Consumed: a page's imePadding() then adds only what the keyboard covers more than the bar.
                     // On a television a page that opens has the remote, not the tabs beside it.
@@ -410,7 +391,10 @@ fun StreamShelfRoot(startRoute: String? = null) {
                                 { if (from.isFront()) nav.popBackStack() }
                             }
                             val signIn = { nav.navigate(Routes.SIGN_IN) { launchSingleTop = true } }
-                            CompositionLocalProvider(LocalFrontPage provides entry?.id) { NavHost(
+                            CompositionLocalProvider(
+                                LocalFrontPage provides entry?.id,
+                                LocalFloatingBarBottom provides floatingBarClearance,
+                            ) { NavHost(
                                 navController = nav, startDestination = start,
                                 // The pages' own movements are for a tap on Back. This is the swipe: the page goes with the finger.
                                 predictivePopEnterTransition = { edge ->
@@ -527,6 +511,21 @@ fun StreamShelfRoot(startRoute: String? = null) {
                                 val wanted = otherStreams ?: return@LaunchedEffect
                                 if (nav.currentDestination?.route != Routes.DETAIL) nav.navigate(Routes.detail(wanted.kind, wanted.metaId))
                             }
+                            // Floating translucent glass bottom tab bar: content scrolls cleanly underneath,
+                            // and the active tinted pill covers BOTH the icon and the text label.
+                            if (floatingBottom) {
+                                val tabTextScale = barTextScale(barWidth - 40.dp)
+                                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                    belowListenBar(atTheEdge = false) {
+                                        FloatingGlassTabBar(
+                                            currentRoute = route,
+                                            activeDownloads = activeCount,
+                                            tabTextScale = tabTextScale,
+                                            onTap = tabTap,
+                                        )
+                                    }()
+                                }
+                            }
                             // Over the page and after it: Up from the first thing on a page leads here.
                             if (onTv && (topLevel || route == Routes.SEARCH || route == Routes.LIVE || route == Routes.ADDONS)) {
                                 val settings = route == Tab.Settings.route || route == Routes.ADDONS
@@ -554,6 +553,89 @@ fun StreamShelfRoot(startRoute: String? = null) {
                 }
             }
             if (onTv) StartScene()
+        }
+    }
+}
+
+/** Floating translucent glass capsule tab bar whose active pill wraps BOTH icon and label. */
+@Composable
+private fun FloatingGlassTabBar(
+    currentRoute: String?,
+    activeDownloads: Int,
+    tabTextScale: Float,
+    onTap: (Tab) -> Unit,
+) {
+    val barShape = RoundedCornerShape(30.dp)
+    val itemShape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .shadow(
+                elevation = 16.dp,
+                shape = barShape,
+                ambientColor = Color.Black.copy(alpha = 0.28f),
+                spotColor = Color.Black.copy(alpha = 0.36f),
+            )
+            .royalGlass(barShape, strong = true),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Tab.entries.forEach { tab ->
+                val isSelected = currentRoute == tab.route
+                val pillFill by animateColorAsState(
+                    if (isSelected) Palette.Amber.copy(alpha = if (Palette.isLight) 0.16f else 0.18f)
+                    else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "tabPillFill",
+                )
+                val pillRim by animateColorAsState(
+                    if (isSelected) Palette.Amber.copy(alpha = if (Palette.isLight) 0.38f else 0.34f)
+                    else Color.Transparent,
+                    animationSpec = tween(180),
+                    label = "tabPillRim",
+                )
+                val contentColor by animateColorAsState(
+                    if (isSelected) Palette.Amber else Palette.TextFaint,
+                    animationSpec = tween(180),
+                    label = "tabContentColor",
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(itemShape)
+                        .background(pillFill, itemShape)
+                        .border(0.8.dp, pillRim, itemShape)
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                        }
+                        .clickable(onClick = { onTap(tab) })
+                        .padding(horizontal = 4.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    CompositionLocalProvider(LocalContentColor provides contentColor) {
+                        TabIcon(tab, activeDownloads)
+                        TextScale(tabTextScale) {
+                            Text(
+                                tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

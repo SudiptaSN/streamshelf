@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -84,6 +85,7 @@ import io.github.sudiptasn.streamshelf.ui.common.BlankPosterRow
 import io.github.sudiptasn.streamshelf.ui.common.DropdownMenuItem
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
+import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.Menu
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
 import io.github.sudiptasn.streamshelf.ui.common.PageTop
@@ -99,6 +101,7 @@ import io.github.sudiptasn.streamshelf.ui.common.ThinProgress
 import io.github.sudiptasn.streamshelf.ui.common.Titled
 import io.github.sudiptasn.streamshelf.ui.common.WidePicture
 import io.github.sudiptasn.streamshelf.ui.common.episodeCode
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.formatEta
 import io.github.sudiptasn.streamshelf.ui.common.hasRemote
 import io.github.sudiptasn.streamshelf.ui.common.loading
@@ -386,83 +389,49 @@ fun HomeScreen(
     }
 
     val remote = rememberRemotePlace()
-    Column(Modifier.fillMaxSize()) {
-        val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
-        if (!onTv) {
-            HomeBar(app, onSearch, onSignIn)
-            if (incognito) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = PageSide)
-                        .padding(bottom = 6.dp)
-                        .clip(CircleShape)
-                        .background(Palette.SlateHigh)
-                        .border(0.75.dp, Palette.Outline, CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Incognito mode · browsing privately",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Palette.Text,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "Turn off",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Palette.Amber,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { IncognitoState.setEnabled(false) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-            }
-        }
-        // Offline, or the catalogs failed: when the connection is there they load by themselves
-        // (no second error screen that says to check a connection that is back). Also when the
-        // rows of the last time are shown meanwhile.
-        val reconnecting = retryOnReconnect(
-            online = online,
-            failed = state.error != null,
-            busy = state.updating || state.refreshing,
-            retry = vm::load,
-        )
+    val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
+    val topBarPad = floatingHeaderPadding(if (incognito) 38.dp else 6.dp)
+    val bottomBarPad = LocalFloatingBarBottom.current
+    // Offline, or the catalogs failed: when the connection is there they load by themselves
+    // (no second error screen that says to check a connection that is back). Also when the
+    // rows of the last time are shown meanwhile.
+    val reconnecting = retryOnReconnect(
+        online = online,
+        failed = state.error != null,
+        busy = state.updating || state.refreshing,
+        retry = vm::load,
+    )
+    Box(Modifier.fillMaxSize()) {
         if (state.loading || (reconnecting && state.rows.isEmpty())) {
-            if (onTv) TvBlankHome() else BlankHome()
-            return@Column
-        }
-        if (onTv && state.rows.isEmpty() && state.continueWatching.isEmpty()) {
-            Show(null, Plan.Dark)
-        }
-        // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
-        PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize(), enabled = !onTv) {
-            when {
-                state.error != null && state.rows.isEmpty() -> {
-                    if (!online && onTv) {
-                        MessagePage("No connection", "Your downloads still play.", "Try again", vm::load, lit = false, more = listOf("Downloads" to onOpenDownloads))
-                    } else if (!online) {
-                        PullableMessage(
-                            Icons.Rounded.CloudOff, "You are offline",
-                            actionLabel = "Open downloads", onAction = onOpenDownloads,
-                        )
-                    } else {
-                        PullableMessage(Icons.Rounded.CloudOff, "Could not load the catalog", detail = state.error, actionLabel = "Try again", onAction = vm::load)
+            if (onTv) TvBlankHome() else BlankHome(Modifier.padding(top = topBarPad))
+        } else {
+            if (onTv && state.rows.isEmpty() && state.continueWatching.isEmpty()) {
+                Show(null, Plan.Dark)
+            }
+            // Pulling down syncs the account and loads the catalogs again, also from an empty or failed screen.
+            PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = { vm.refresh(online, app::say) }, modifier = Modifier.fillMaxSize(), enabled = !onTv) {
+                when {
+                    state.error != null && state.rows.isEmpty() -> {
+                        if (!online && onTv) {
+                            MessagePage("No connection", "Your downloads still play.", "Try again", vm::load, lit = false, more = listOf("Downloads" to onOpenDownloads))
+                        } else if (!online) {
+                            PullableMessage(
+                                Icons.Rounded.CloudOff, "You are offline",
+                                actionLabel = "Open downloads", onAction = onOpenDownloads,
+                            )
+                        } else {
+                            PullableMessage(Icons.Rounded.CloudOff, "Could not load the catalog", detail = state.error, actionLabel = "Try again", onAction = vm::load)
+                        }
                     }
-                }
-                state.rows.isEmpty() && state.continueWatching.isEmpty() -> PullableMessage(
-                    Icons.Rounded.Extension, "Nothing to show yet",
-                    actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
-                )
-                onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
-                else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-                    val carouselItems = if (feedPrefs.showFeatured) state.featuredItems.ifEmpty { listOfNotNull(state.featured) } else emptyList()
-                    if (carouselItems.isNotEmpty()) {
-                        item(key = "featured", contentType = "featured") {
+                    state.rows.isEmpty() && state.continueWatching.isEmpty() -> PullableMessage(
+                        Icons.Rounded.Extension, "Nothing to show yet",
+                        actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
+                    )
+                    onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
+                    else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = topBarPad, bottom = bottomBarPad + 24.dp)) {
+                        val carouselItems = if (feedPrefs.showFeatured) state.featuredItems.ifEmpty { listOfNotNull(state.featured) } else emptyList()
+                        if (carouselItems.isNotEmpty()) {
+                            item(key = "featured", contentType = "featured") {
                             FeaturedCarousel(carouselItems, remote = remote, onOpen = { item ->
                                 TitleCache.tapped(item)
                                 onOpen(item.kind, item.id)
@@ -506,13 +475,49 @@ fun HomeScreen(
                 } }
             }
         }
+        }
+        if (!onTv) {
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                HomeBar(app, onSearch, onSignIn)
+                if (incognito) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PageSide)
+                            .padding(bottom = 6.dp)
+                            .royalGlass(CircleShape, strong = true)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Incognito mode · browsing privately",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Palette.Text,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "Turn off",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Palette.Amber,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { IncognitoState.setEnabled(false) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 /** The page before anything is known: its picture and its rows as shapes. */
 @Composable
-private fun BlankHome() {
-    Column(Modifier.fillMaxSize().clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).pulse(rememberPulse()).loading()) {
+private fun BlankHome(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).pulse(rememberPulse()).loading()) {
         Box(Modifier.padding(horizontal = PageSide, vertical = 6.dp).fillMaxWidth().height(featuredHeight()).background(Palette.Slate, MaterialTheme.shapes.large))
         repeat(3) { BlankPosterRow() }
     }
@@ -531,22 +536,36 @@ private fun featuredHeight(): Dp {
     }
 }
 
-/** The top of the home page: the app's mark, a field that opens the search, and the account. */
+/** The floating top of the home page: frosted mark, glass search capsule, and frosted account control. */
 @Composable
 private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = PageSide, end = PageSide - 8.dp, top = PageTop, bottom = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        StreamShelfMark(
-            modifier = Modifier.clip(CircleShape).border(0.75.dp, Palette.CardRimTop, CircleShape),
-            size = 40.dp,
-        )
-        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .size(48.dp)
+                .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.28f))
+                .royalGlass(CircleShape, strong = true),
+            contentAlignment = Alignment.Center,
+        ) {
+            StreamShelfMark(
+                modifier = Modifier.clip(CircleShape),
+                size = 36.dp,
+            )
+        }
         Box(Modifier.weight(1f)) {
             Row(
-                Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 48.dp).royalGlass(CircleShape)
-                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Search", onClick = onSearch).padding(horizontal = 16.dp),
+                Modifier
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.28f))
+                    .royalGlass(CircleShape, strong = true)
+                    .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Search", onClick = onSearch)
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -554,8 +573,15 @@ private fun HomeBar(app: AppViewModel, onSearch: () -> Unit, onSignIn: () -> Uni
                 TextScale { Text("Search", style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
-        Spacer(Modifier.width(6.dp))
-        AccountButton(app, onSignIn)
+        Box(
+            Modifier
+                .size(48.dp)
+                .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.22f), spotColor = Color.Black.copy(alpha = 0.28f))
+                .royalGlass(CircleShape, strong = true),
+            contentAlignment = Alignment.Center,
+        ) {
+            AccountButton(app, onSignIn)
+        }
     }
 }
 

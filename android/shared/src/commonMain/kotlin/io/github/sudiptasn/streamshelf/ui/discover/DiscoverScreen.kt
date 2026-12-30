@@ -56,12 +56,14 @@ import io.github.sudiptasn.streamshelf.ui.common.BlankPoster
 import io.github.sudiptasn.streamshelf.ui.common.Button
 import io.github.sudiptasn.streamshelf.ui.common.FilterChip
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
+import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
 import io.github.sudiptasn.streamshelf.ui.common.PosterTile
 import io.github.sudiptasn.streamshelf.ui.common.RemotePlace
 import io.github.sudiptasn.streamshelf.ui.common.ScreenHeader
 import io.github.sudiptasn.streamshelf.ui.common.TextButton
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.loading
 import io.github.sudiptasn.streamshelf.ui.common.onTv
 import io.github.sudiptasn.streamshelf.ui.common.pulse
@@ -323,25 +325,25 @@ fun DiscoverScreen(
     LaunchedEffect(gridState, state.loading) { if (state.loading) gridState.scrollToItem(0) }
 
     if (onTv) return TvDiscover(state, vm, gridState, remote, asking, reconnecting, onOpen)
-    Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Discover") {
-            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
-        }
-        if (pinned && state.ready && state.catalog != null) {
-            Filters(state, vm, PaddingValues(horizontal = PageSide), Modifier.padding(bottom = 8.dp))
-        }
-        when {
-            !state.ready || (state.catalog == null && state.error != null && reconnecting) -> BlankCatalog(light)
-            state.catalog == null && state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
-            state.catalog == null -> MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(108.dp),
-                modifier = Modifier.fillMaxSize(),
-                state = gridState,
-                contentPadding = PaddingValues(start = PageSide, end = PageSide, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
+    Box(Modifier.fillMaxSize()) {
+        val topPad = floatingHeaderPadding()
+        val bottomPad = LocalFloatingBarBottom.current
+        Column(Modifier.fillMaxSize().then(if (pinned) Modifier.padding(top = topPad) else Modifier)) {
+            if (pinned && state.ready && state.catalog != null) {
+                Filters(state, vm, PaddingValues(horizontal = PageSide), Modifier.padding(bottom = 8.dp))
+            }
+            when {
+                !state.ready || (state.catalog == null && state.error != null && reconnecting) -> BlankCatalog(light, if (pinned) Modifier else Modifier.padding(top = topPad))
+                state.catalog == null && state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Could not load the catalogs", detail = state.error, actionLabel = "Try again", onAction = vm::retry)
+                state.catalog == null -> MessageBox(Icons.Rounded.Extension, "No catalogs", actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) })
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(108.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    state = gridState,
+                    contentPadding = PaddingValues(start = PageSide, end = PageSide, top = if (pinned) 0.dp else topPad, bottom = bottomPad + 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
                 if (!pinned) {
                     item(key = "filters", span = { GridItemSpan(maxLineSpan) }, contentType = "filters") {
                         Filters(state, vm, PaddingValues(0.dp))
@@ -386,6 +388,10 @@ fun DiscoverScreen(
                     }
                 }
             }
+        }
+        }
+        ScreenHeader("Discover", modifier = Modifier.align(Alignment.TopCenter)) {
+            IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
         }
     }
 }
@@ -451,8 +457,8 @@ private const val BLANKS = 30
 
 /** The page before its catalogs are known. */
 @Composable
-private fun BlankCatalog(light: State<Float>) {
-    Column(Modifier.fillMaxSize().pulse(light).loading()) {
+private fun BlankCatalog(light: State<Float>, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().pulse(light).loading()) {
         repeat(2) { row ->
             Row(Modifier.fillMaxWidth().padding(start = PageSide).height(50.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 (if (row == 0) listOf(72, 72) else listOf(92, 76, 104)).forEach { Blank(Modifier.size(it.dp, 32.dp)) }

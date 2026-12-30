@@ -331,6 +331,12 @@ public interface BridgeInterface {
     fun `inspectAndCacheTorrent`(`data`: kotlin.ByteArray): TorrentMeta
     
     /**
+     * Fetches a magnet link's file list from peers (or returns cached metadata) without adding a
+     * download, so users can choose which files to download or stream.
+     */
+    suspend fun `inspectMagnet`(`magnetUri`: kotlin.String, `extraTrackers`: List<kotlin.String>): TorrentMeta
+    
+    /**
      * Installs the addon at `url` (a `.../manifest.json` URL or a `stremio://` link).
      * Errors: `InvalidInput` (not an addon / already installed), `Network`.
      */

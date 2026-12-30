@@ -35,6 +35,9 @@ impl Torrents {
     pub fn inspect_and_cache_torrent(&self, _: &[u8]) -> CoreResult<TorrentMeta> {
         Err(CoreError::unsupported("Torrents do not work on this device"))
     }
+    pub async fn inspect_magnet(self: &Arc<Self>, _: &str, _: Vec<String>) -> CoreResult<TorrentMeta> {
+        Err(CoreError::unsupported("Torrents do not work on this device"))
+    }
 }
 
 pub(crate) fn hash_of(info_hash: &str) -> Option<String> {

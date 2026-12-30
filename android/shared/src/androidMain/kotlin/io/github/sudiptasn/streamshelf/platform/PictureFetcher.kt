@@ -22,7 +22,7 @@ private const val PICTURE_MAX_BYTES = 20L * 1024 * 1024
 
 /** A screen of posters comes from one CDN: keep concurrency smooth so visible rows load fast without throttling. */
 private const val PICTURES_MAX_TOTAL = 64
-private const val PICTURES_PER_HOST = 12
+private const val PICTURES_PER_HOST = 16
 
 /**
  * Coil's downloads, tuned for smooth parallel poster loading: balanced per-host concurrency, HTTP/2,
@@ -41,8 +41,8 @@ fun pictureFetcher(maxBytes: Long = PICTURE_MAX_BYTES): NetworkFetcher.Factory =
                 )
                 .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .addNetworkInterceptor(LongPosterCache)
                 .addInterceptor(SizeLimit(maxBytes))

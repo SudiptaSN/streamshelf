@@ -63,19 +63,22 @@ fun TitlePicture(
     }
 }
 
-/** Slightly longer than a network crossfade takes (160 ms). */
-private const val COVERED_MS = 220L
+/** Slightly longer than a network crossfade takes (80 ms). */
+private const val COVERED_MS = 140L
 
-/** [source] as a few soft patches of its colours: decoded tiny and drawn large, which costs next to nothing. */
+/** [source] as the already-cached card thumbnail when warm in RAM, otherwise a lightweight preview. */
 @Composable
 private fun SoftPicture(source: String, modifier: Modifier = Modifier, keep: Alignment = Alignment.Center) {
     val context = LocalPlatformContext.current
-    val request = remember(source) {
-        ImageRequest.Builder(context).data(imageModel(source, thumb = true)).size(16, 24).precision(Precision.EXACT).crossfade(false)
-            // Under a name of its own: it must not take the place of the full poster in memory.
-            .memoryCacheKey("soft|$source").build()
+    val thumbUrl = remember(source) { posterThumbUrl(source) }
+    val request = remember(thumbUrl, source) {
+        ImageRequest.Builder(context)
+            .data(imageModel(thumbUrl))
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
     }
-    AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, alignment = keep, alpha = 0.7f, modifier = modifier)
+    AsyncImage(request, contentDescription = null, contentScale = ContentScale.Crop, alignment = keep, alpha = 0.72f, modifier = modifier)
 }
 
 /**
@@ -93,26 +96,32 @@ fun WidePicture(
     keep: Alignment = Alignment.Center,
     onFailed: () -> Unit = {},
 ) {
+    val bgRaw = background?.takeIf { it.isNotBlank() }
+    val bgThumb = remember(bgRaw) { backdropThumbUrl(bgRaw) }
+    val posterThumbLarge = remember(poster) { posterThumbUrl(poster, large = true) }
     if (soft && !logo && !poster.isNullOrBlank()) {
-        val picture = background?.takeIf { it.isNotBlank() } ?: poster.takeIf { !waiting }
-        var shown by remember(picture) { mutableStateOf(false) }
-        var covered by remember(picture) { mutableStateOf(false) }
+        val rawPicture = bgRaw ?: poster.takeIf { !waiting }
+        val sizedPicture = if (bgRaw != null) bgThumb else posterThumbLarge
+        var shown by remember(rawPicture) { mutableStateOf(false) }
+        var covered by remember(rawPicture) { mutableStateOf(false) }
         // (The soft one goes when the picture over it has faded in, not before.)
-        if (shown) LaunchedEffect(picture) {
+        if (shown) LaunchedEffect(rawPicture) {
             delay(COVERED_MS)
             covered = true
         }
         Box(modifier.background(Palette.Slate)) {
-            // (The first one stays: the addon may name another poster than the row did.)
+            // Reuse the card thumbnail already cached in RAM while the crisp backdrop loads.
             val under = remember(poster) { poster }
             if (!covered) SoftPicture(under, Modifier.matchParentSize(), keep)
-            if (picture != null) Artwork(
-                picture, name, Modifier.matchParentSize(), showTitle = false, tile = SolidColor(Color.Transparent),
-                keep = keep, onShown = { shown = true }, onFailed = onFailed,
+            if (sizedPicture != null) Artwork(
+                sizedPicture, name, Modifier.matchParentSize(), showTitle = false, tile = SolidColor(Color.Transparent),
+                keep = keep, fallbackSource = rawPicture, onShown = { shown = true }, onFailed = onFailed,
             )
         }
-    } else if (!background.isNullOrBlank() || !logo) {
-        Artwork(background?.takeIf { it.isNotBlank() } ?: poster, name, modifier, showTitle = false, mark = true, keep = keep)
+    } else if (bgRaw != null || !logo) {
+        val raw = bgRaw ?: poster
+        val sized = if (bgRaw != null) bgThumb else posterThumbLarge
+        Artwork(sized, name, modifier, showTitle = false, mark = true, keep = keep, fallbackSource = raw)
     } else {
         Box(modifier.background(LogoTile)) {
             Artwork(

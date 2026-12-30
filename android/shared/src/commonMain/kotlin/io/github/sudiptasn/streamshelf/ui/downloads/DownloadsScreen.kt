@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
@@ -64,9 +67,11 @@ import androidx.compose.material3.OutlinedTextField
 import io.github.sudiptasn.streamshelf.ui.icons.Add
 import io.github.sudiptasn.streamshelf.ui.common.AlertDialog
 import io.github.sudiptasn.streamshelf.ui.common.Artwork
+import io.github.sudiptasn.streamshelf.ui.common.Button
 import io.github.sudiptasn.streamshelf.ui.common.EpisodeArtwork
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
 import io.github.sudiptasn.streamshelf.ui.common.LoadingBox
+import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.OutlinedButton
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
@@ -80,6 +85,7 @@ import io.github.sudiptasn.streamshelf.ui.common.TextButton
 import io.github.sudiptasn.streamshelf.ui.common.ThinProgress
 import io.github.sudiptasn.streamshelf.ui.common.clickableWithMenu
 import io.github.sudiptasn.streamshelf.ui.common.episodeCode
+import io.github.sudiptasn.streamshelf.ui.common.floatingHeaderPadding
 import io.github.sudiptasn.streamshelf.ui.common.formatBytes
 import io.github.sudiptasn.streamshelf.ui.common.formatEta
 import io.github.sudiptasn.streamshelf.ui.common.formatSpeed
@@ -88,6 +94,7 @@ import io.github.sudiptasn.streamshelf.ui.common.posterThumbUrl
 import io.github.sudiptasn.streamshelf.ui.common.rememberRowMenu
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.icons.CheckCircle
+import io.github.sudiptasn.streamshelf.ui.icons.CheckCircleOutline
 import io.github.sudiptasn.streamshelf.ui.icons.Close
 import io.github.sudiptasn.streamshelf.ui.icons.DeleteOutline
 import io.github.sudiptasn.streamshelf.ui.icons.Download
@@ -101,6 +108,7 @@ import io.github.sudiptasn.streamshelf.ui.icons.Refresh
 import io.github.sudiptasn.streamshelf.ui.theme.Overline
 import io.github.sudiptasn.streamshelf.ui.theme.Palette
 import io.github.sudiptasn.streamshelf.ui.theme.royalCard
+import io.github.sudiptasn.streamshelf.ui.theme.royalGlass
 import io.github.sudiptasn.streamshelf.ui.tv.episodeWords
 import kotlin.coroutines.resume
 import kotlinx.coroutines.cancel
@@ -138,6 +146,7 @@ fun DownloadsScreen(
     val storage by app.storage.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     var showMagnetDialog by remember { mutableStateOf(false) }
     var magnetInput by remember { mutableStateOf("") }
@@ -152,7 +161,33 @@ fun DownloadsScreen(
     val unifiedMovies = remember(movies, localLib.movies) { unifyMovies(movies, localLib.movies) }
     val hasOffline = shows.isNotEmpty() || movies.isNotEmpty()
     val hasAnyMedia = unifiedShows.isNotEmpty() || unifiedMovies.isNotEmpty()
-    LaunchedEffect(hasOffline) { if (!hasOffline) editing = false }
+    val allOfflineIds = remember(shows, movies) {
+        buildSet {
+            for (s in shows) for (sn in s.seasons) for (ep in sn.episodes) add(ep.downloadId)
+            for (m in movies) add(m.downloadId)
+        }
+    }
+    val selectedBytes = remember(shows, movies, selectedIds) {
+        if (selectedIds.isEmpty()) 0L else {
+            var sum = 0L
+            for (s in shows) for (sn in s.seasons) for (ep in sn.episodes) if (ep.downloadId in selectedIds) sum += ep.sizeBytes
+            for (m in movies) if (m.downloadId in selectedIds) sum += m.sizeBytes
+            sum
+        }
+    }
+    fun toggleIds(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val allIn = ids.all { it in selectedIds }
+        selectedIds = if (allIn) selectedIds - ids.toSet() else selectedIds + ids
+    }
+    LaunchedEffect(hasOffline, allOfflineIds) {
+        if (!hasOffline) {
+            editing = false
+            selectedIds = emptySet()
+        } else if (selectedIds.isNotEmpty()) {
+            selectedIds = selectedIds.intersect(allOfflineIds)
+        }
+    }
     LifecycleStartEffect(app) {
         app.refreshLibrary()
         onStopOrDispose { }
@@ -181,21 +216,20 @@ fun DownloadsScreen(
         !hasOffline && downloads.isEmpty() -> MessageBox(House.download, "No downloads yet", detail = "Movies and episodes you download play without a connection.", actionLabel = if (online) "Browse" else null, onAction = if (online) onBrowse else null)
         else -> TvDownloads(app, downloads, shows, movies, storage, folderNow, onOpenShow, onOpenTitle, otherStream, cancel, deleteShow, deleteMovie) { delete, request -> fileActions(app, delete, request) }
     }
-    else Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Downloads") {
-            IconButton(onClick = { showMagnetDialog = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add magnet or .torrent", tint = shade(Palette.Amber)) }
-            if (localLib.prefs.folders.isNotEmpty()) {
-                IconButton(onClick = { app.scanLocalLibrary() }) { Icon(Icons.Rounded.Refresh, contentDescription = "Rescan local library", tint = shade(Palette.TextDim)) }
-            }
-            if (hasOffline && !editing && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = shade(Palette.TextDim)) }
-            if (hasOffline) TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
-        }
+    else Box(Modifier.fillMaxSize()) {
+        val barBottom = LocalFloatingBarBottom.current
+        val topPad = floatingHeaderPadding()
         if (library == null) {
             LoadingBox()
-            return@Column
-        }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            val stats = storage
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = topPad,
+                    bottom = barBottom + if (editing) 88.dp else 24.dp,
+                ),
+            ) {
+                val stats = storage
             if (stats != null) {
                 item(key = "storage", contentType = "storage") { StorageBar(stats, online) }
                 if (stats.moving) item(key = "moving", contentType = "moving") { MoveRow(app, stats, Modifier.padding(start = PageSide, end = PageSide - 12.dp)) }
@@ -282,6 +316,10 @@ fun DownloadsScreen(
                 items(unifiedShows, key = { it.key }, contentType = { "title" }) { entry ->
                     val offlineShow = entry.offlineShow
                     val localShow = entry.localShow
+                    val showIds = remember(offlineShow) {
+                        offlineShow?.seasons?.flatMap { sn -> sn.episodes.map { it.downloadId } }.orEmpty()
+                    }
+                    val showSelected = showIds.isNotEmpty() && showIds.all { it in selectedIds }
                     val line = buildString {
                         append("${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}")
                         append("  ·  ${formatBytes(entry.sizeBytes)}")
@@ -293,8 +331,13 @@ fun DownloadsScreen(
                         name = entry.name,
                         line = line,
                         editing = editing && offlineShow != null,
+                        selected = showSelected,
                         progress = null,
                         onClick = {
+                            if (editing && offlineShow != null) {
+                                toggleIds(showIds)
+                                return@TitleRow
+                            }
                             when {
                                 offlineShow != null -> onOpenShow(offlineShow.metaId)
                                 localShow?.metaId != null -> onOpenTitle("series", localShow.metaId)
@@ -325,19 +368,33 @@ fun DownloadsScreen(
                         is UnifiedMovieEntry.CollectionGroup -> {
                             val expanded = expandedGroups[entry.key] == true
                             val chevronAngle by animateFloatAsState(if (expanded) 90f else 0f, label = "colChevron")
+                            val colIds = remember(entry.movies) { entry.movies.map { it.downloadId } }
+                            val colSelected = colIds.isNotEmpty() && colIds.all { it in selectedIds }
+                            val colPartial = !colSelected && colIds.any { it in selectedIds }
                             Column(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = PageSide, vertical = 6.dp)
-                                    .royalCard(RoundedCornerShape(20.dp)),
+                                    .royalCard(RoundedCornerShape(20.dp))
+                                    .then(
+                                        if (editing && (colSelected || colPartial)) {
+                                            Modifier.border(1.2.dp, Palette.Amber.copy(alpha = if (colSelected) 0.7f else 0.35f), RoundedCornerShape(20.dp))
+                                        } else Modifier,
+                                    ),
                             ) {
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .clickable { expandedGroups[entry.key] = !expanded }
+                                        .clickable {
+                                            if (editing && colIds.isNotEmpty()) toggleIds(colIds)
+                                            else expandedGroups[entry.key] = !expanded
+                                        }
                                         .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (editing && colIds.isNotEmpty()) {
+                                        SelectBadge(selected = colSelected, partial = colPartial, modifier = Modifier.padding(end = 10.dp))
+                                    }
                                     Artwork(
                                         posterThumbUrl(entry.poster),
                                         entry.name,
@@ -354,25 +411,32 @@ fun DownloadsScreen(
                                         }.joinToString("  ·  ")
                                         Text(info, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = if (expanded) "Collapse" else "Expand",
-                                        tint = Palette.TextDim,
-                                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevronAngle },
-                                    )
+                                    IconButton(onClick = { expandedGroups[entry.key] = !expanded }) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = if (expanded) "Collapse" else "Expand",
+                                            tint = Palette.TextDim,
+                                            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = chevronAngle },
+                                        )
+                                    }
                                 }
                                 AnimatedVisibility(visible = expanded) {
                                     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                                         entry.movies.forEach { movie ->
                                             val delete = { deleteMovie(movie) }
+                                            val movieSelected = movie.downloadId in selectedIds
                                             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(0.6.dp).background(Palette.Line))
                                             TitleRow(
                                                 poster = movie.posterPath,
                                                 name = movie.name,
                                                 line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), if (movie.watched) "Watched" else null).joinToString("  ·  "),
                                                 editing = editing,
+                                                selected = movieSelected,
                                                 progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
-                                                onClick = { PlayerLauncher.play(movie.playRequest()) },
+                                                onClick = {
+                                                    if (editing) toggleIds(listOf(movie.downloadId))
+                                                    else PlayerLauncher.play(movie.playRequest())
+                                                },
                                                 menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
                                                 onDelete = delete,
                                                 chevron = false,
@@ -387,17 +451,19 @@ fun DownloadsScreen(
                                                 editing = false,
                                                 progress = null,
                                                 onClick = {
-                                                    PlayerLauncher.play(
-                                                        PlayRequest(
-                                                            url = movie.uri,
-                                                            title = movie.displayTitle,
-                                                            subtitle = movie.year?.toString(),
-                                                            kind = "movie",
-                                                            metaId = movie.metaId ?: movie.uri,
-                                                            videoId = movie.videoId,
-                                                            poster = movie.poster,
-                                                        ),
-                                                    )
+                                                    if (!editing) {
+                                                        PlayerLauncher.play(
+                                                            PlayRequest(
+                                                                url = movie.uri,
+                                                                title = movie.displayTitle,
+                                                                subtitle = movie.year?.toString(),
+                                                                kind = "movie",
+                                                                metaId = movie.metaId ?: movie.uri,
+                                                                videoId = movie.videoId,
+                                                                poster = movie.poster,
+                                                            ),
+                                                        )
+                                                    }
                                                 },
                                                 menu = rememberRowMenu(
                                                     listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }),
@@ -413,13 +479,18 @@ fun DownloadsScreen(
                         is UnifiedMovieEntry.Single -> {
                             val movie = entry.movie
                             val delete = { deleteMovie(movie) }
+                            val movieSelected = movie.downloadId in selectedIds
                             TitleRow(
                                 poster = movie.posterPath,
                                 name = movie.name,
                                 line = listOfNotNull(movie.year?.toString(), formatBytes(movie.sizeBytes), if (movie.watched) "Watched" else null).joinToString("  ·  "),
                                 editing = editing,
+                                selected = movieSelected,
                                 progress = if (movie.durationMs > 0 && !movie.watched) movie.positionMs.toFloat() / movie.durationMs else null,
-                                onClick = { PlayerLauncher.play(movie.playRequest()) },
+                                onClick = {
+                                    if (editing) toggleIds(listOf(movie.downloadId))
+                                    else PlayerLauncher.play(movie.playRequest())
+                                },
                                 menu = rememberRowMenu(listOf(RowAction("Open details") { onOpenTitle(movie.kind, movie.metaId) }) + fileActions(app, delete) { movie.playRequest() }),
                                 onDelete = delete,
                                 chevron = false,
@@ -434,17 +505,19 @@ fun DownloadsScreen(
                                 editing = false,
                                 progress = null,
                                 onClick = {
-                                    PlayerLauncher.play(
-                                        PlayRequest(
-                                            url = movie.uri,
-                                            title = movie.displayTitle,
-                                            subtitle = movie.year?.toString(),
-                                            kind = "movie",
-                                            metaId = movie.metaId ?: movie.uri,
-                                            videoId = movie.videoId,
-                                            poster = movie.poster,
-                                        ),
-                                    )
+                                    if (!editing) {
+                                        PlayerLauncher.play(
+                                            PlayRequest(
+                                                url = movie.uri,
+                                                title = movie.displayTitle,
+                                                subtitle = movie.year?.toString(),
+                                                kind = "movie",
+                                                metaId = movie.metaId ?: movie.uri,
+                                                videoId = movie.videoId,
+                                                poster = movie.poster,
+                                            ),
+                                        )
+                                    }
                                 },
                                 menu = rememberRowMenu(
                                     listOfNotNull(movie.metaId?.let { id -> RowAction("Open details") { onOpenTitle("movie", id) } }),
@@ -463,6 +536,77 @@ fun DownloadsScreen(
                         actionLabel = if (online) "Browse" else null, onAction = if (online) onBrowse else null,
                         modifier = Modifier.fillParentMaxHeight(0.7f),
                     )
+                }
+            }
+        }
+        }
+        ScreenHeader(
+            if (editing) (if (selectedIds.isEmpty()) "Select downloads" else "${selectedIds.size} selected") else "Downloads",
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            if (!editing) {
+                IconButton(onClick = { showMagnetDialog = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add magnet or .torrent", tint = shade(Palette.Amber)) }
+                if (localLib.prefs.folders.isNotEmpty()) {
+                    IconButton(onClick = { app.scanLocalLibrary() }) { Icon(Icons.Rounded.Refresh, contentDescription = "Rescan local library", tint = shade(Palette.TextDim)) }
+                }
+                if (hasOffline && folderNow?.canOpen == true) IconButton(onClick = { app.changeFolder { it.open() } }) { Icon(Icons.Rounded.FolderOpen, contentDescription = "Open folder", tint = shade(Palette.TextDim)) }
+                if (hasOffline) TextButton(onClick = { editing = true; selectedIds = emptySet() }) { Text("Select") }
+            } else {
+                val allSelected = allOfflineIds.isNotEmpty() && selectedIds.size == allOfflineIds.size
+                TextButton(onClick = { selectedIds = if (allSelected) emptySet() else allOfflineIds }) {
+                    Text(if (allSelected) "None" else "All")
+                }
+                TextButton(onClick = { editing = false; selectedIds = emptySet() }) { Text("Cancel") }
+            }
+        }
+        AnimatedVisibility(
+            visible = editing && hasOffline,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 14.dp)
+                .padding(bottom = barBottom + 8.dp),
+        ) {
+            val barShape = RoundedCornerShape(24.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(14.dp, barShape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.35f))
+                    .royalGlass(barShape, strong = true, accentRim = selectedIds.isNotEmpty())
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        if (selectedIds.isEmpty()) "Tap items to select" else "${selectedIds.size} ${if (selectedIds.size == 1) "file" else "files"} selected",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Palette.Text,
+                        maxLines = 1,
+                    )
+                    if (selectedIds.isNotEmpty()) {
+                        Text(formatBytes(selectedBytes), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
+                    }
+                }
+                Button(
+                    enabled = selectedIds.isNotEmpty(),
+                    onClick = {
+                        val ids = selectedIds.toList()
+                        val count = ids.size
+                        pending = PendingDelete(
+                            "Delete $count selected ${if (count == 1) "download" else "downloads"}?",
+                            "Frees ${formatBytes(selectedBytes)} from your device.",
+                            confirm = "Delete $count",
+                        ) {
+                            app.deleteOffline(ids)
+                            selectedIds = emptySet()
+                            editing = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Rose, contentColor = Color.White),
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (selectedIds.isEmpty()) "Delete" else "Delete (${selectedIds.size})", maxLines = 1)
                 }
             }
         }
@@ -930,16 +1074,39 @@ internal fun downloadLines(item: DownloadItem): List<List<String>> {
 }
 
 @Composable
+private fun SelectBadge(selected: Boolean, partial: Boolean = false, modifier: Modifier = Modifier) {
+    val tint = if (selected || partial) Palette.Amber else Palette.TextFaint
+    Icon(
+        imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.CheckCircleOutline,
+        contentDescription = if (selected) "Selected" else if (partial) "Partially selected" else "Not selected",
+        tint = tint,
+        modifier = modifier.size(24.dp),
+    )
+}
+
+@Composable
 private fun TitleRow(
     poster: String?, name: String, line: String, editing: Boolean, progress: Float?,
     onClick: () -> Unit, onDelete: () -> Unit, chevron: Boolean,
     menu: RowMenu? = null,
+    selected: Boolean = false,
 ) {
     val actions = menu ?: rememberRowMenu(emptyList())
+    val rowModifier = if (editing) {
+        Modifier
+            .fillMaxWidth()
+            .background(if (selected) Palette.Amber.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(onClick = onClick)
+    } else {
+        Modifier.fillMaxWidth().clickableWithMenu(actions, onClick = onClick)
+    }
     Row(
-        Modifier.fillMaxWidth().clickableWithMenu(actions, onClick = onClick).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
+        rowModifier.padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (editing) {
+            SelectBadge(selected = selected, modifier = Modifier.padding(end = 10.dp))
+        }
         Box(Modifier.width(54.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.extraSmall)) {
             Artwork(posterThumbUrl(poster), name, Modifier.fillMaxSize(), showTitle = false, fallbackSource = poster)
             if (progress != null && progress > 0f) ThinProgress(progress, Modifier.align(Alignment.BottomCenter))
@@ -968,6 +1135,7 @@ private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> Pl
 fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onOpenTitle: (kind: String, metaId: String) -> Unit) {
     val offline by app.offline.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
     val library = offline
     val show = remember(library, metaId) { library?.shows?.firstOrNull { it.metaId == metaId } }
@@ -989,57 +1157,66 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
             onDelete = { episode -> pending = PendingDelete("Delete this episode?", "${episodeWords(episode.season, episode.episode)} ${episode.title}, ${formatBytes(episode.sizeBytes)}") { app.deleteOffline(listOf(episode.downloadId)) } },
         ) { delete, request -> fileActions(app, delete, request) }
     }
-    else Column(Modifier.fillMaxSize()) {
+    else Box(Modifier.fillMaxSize()) {
         // The name is large at the top of the page: up here only when that has been scrolled away.
         val list = rememberLazyListState()
         val far = with(LocalDensity.current) { 40.dp.toPx() }
-        ScreenHeader(show?.name.orEmpty(), onBack = onBack, titleAlpha = {
-            if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / far - 1f).coerceIn(0f, 1f)
-        }) {
-            if (show != null) {
-                TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
-            }
-        }
         if (show == null) {
             LoadingBox()
-            return@Column
-        }
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
-            item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
-            if (editing) {
-                item(key = "deleteAll", contentType = "deleteAll") {
-                    TextButton(
-                        onClick = {
-                            pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") {
-                                app.deleteTitle(show.metaId)
-                            }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    ) { Text("Delete all episodes", color = shade(Palette.Rose)) }
-                }
-            }
-            show.seasons.forEach { season ->
-                item(key = "season:${season.season}", contentType = "label") {
-                    val size = season.episodes.sumOf { it.sizeBytes }
-                    SectionLabel(if (season.season == 0) "Specials" else "Season ${season.season}") {
-                        Text(formatBytes(size), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = list,
+                contentPadding = PaddingValues(top = floatingHeaderPadding(), bottom = 24.dp),
+            ) {
+                item(key = "summary", contentType = "summary") { ShowSummary(show, onOpen = { onOpenTitle(show.kind, show.metaId) }) }
+                if (editing) {
+                    item(key = "deleteAll", contentType = "deleteAll") {
+                        TextButton(
+                            onClick = {
+                                pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") {
+                                    app.deleteTitle(show.metaId)
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        ) { Text("Delete all episodes", color = shade(Palette.Rose)) }
                     }
                 }
-                items(season.episodes, key = { "ep:${it.downloadId}" }, contentType = { "episode" }) { episode ->
-                    val delete = {
-                        pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
-                            app.deleteOffline(listOf(episode.downloadId))
+                show.seasons.forEach { season ->
+                    item(key = "season:${season.season}", contentType = "label") {
+                        val size = season.episodes.sumOf { it.sizeBytes }
+                        SectionLabel(if (season.season == 0) "Specials" else "Season ${season.season}") {
+                            Text(formatBytes(size), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
                         }
                     }
-                    OfflineEpisodeRow(
-                        episode = episode,
-                        showPicture = show.posterPath,
-                        editing = editing,
-                        onClick = { PlayerLauncher.play(episode.playRequest(show)) },
-                        menu = rememberRowMenu(fileActions(app, delete) { episode.playRequest(show) }),
-                        onDelete = delete,
-                    )
+                    items(season.episodes, key = { "ep:${it.downloadId}" }, contentType = { "episode" }) { episode ->
+                        val delete = {
+                            pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
+                                app.deleteOffline(listOf(episode.downloadId))
+                            }
+                        }
+                        OfflineEpisodeRow(
+                            episode = episode,
+                            showPicture = show.posterPath,
+                            editing = editing,
+                            onClick = { PlayerLauncher.play(episode.playRequest(show)) },
+                            menu = rememberRowMenu(fileActions(app, delete) { episode.playRequest(show) }),
+                            onDelete = delete,
+                        )
+                    }
                 }
+            }
+        }
+        ScreenHeader(
+            show?.name.orEmpty(),
+            modifier = Modifier.align(Alignment.TopCenter),
+            onBack = onBack,
+            titleAlpha = {
+                if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / far - 1f).coerceIn(0f, 1f)
+            },
+        ) {
+            if (show != null) {
+                TextButton(onClick = { editing = !editing }) { Text(if (editing) "Done" else "Edit") }
             }
         }
     }
@@ -1058,7 +1235,7 @@ private fun ShowSummary(show: OfflineShow, onOpen: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClickLabel = "All episodes", onClick = onOpen).padding(start = PageSide, end = PageSide - 8.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(show.posterPath, show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false)
+        Artwork(posterThumbUrl(show.posterPath), show.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false, fallbackSource = show.posterPath)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(listOfNotNull(show.name, show.year?.let { "($it)" }).joinToString(" "), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(

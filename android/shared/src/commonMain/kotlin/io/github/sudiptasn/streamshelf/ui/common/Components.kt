@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -30,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Brush
@@ -55,6 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import io.github.sudiptasn.streamshelf.bridge.MetaPreview
 import io.github.sudiptasn.streamshelf.bridge.PosterShape
 import io.github.sudiptasn.streamshelf.live.Kinds
@@ -64,6 +72,7 @@ import io.github.sudiptasn.streamshelf.ui.icons.House
 import io.github.sudiptasn.streamshelf.ui.icons.Icons
 import io.github.sudiptasn.streamshelf.ui.icons.Movie
 import io.github.sudiptasn.streamshelf.ui.theme.Palette
+import io.github.sudiptasn.streamshelf.ui.theme.royalGlass
 import io.github.sudiptasn.streamshelf.ui.tv.BarHeight
 import io.github.sudiptasn.streamshelf.ui.tv.Front
 import io.github.sudiptasn.streamshelf.ui.tv.MessagePage
@@ -73,15 +82,44 @@ import io.github.sudiptasn.streamshelf.ui.tv.TvTile
 import io.github.sudiptasn.streamshelf.ui.tv.front
 
 /**
- * Optimizes oversized CDN poster URLs for card thumbnails (e.g. TMDB `/original/` -> `/w500/`,
- * Metahub `/poster/large/` -> `/poster/medium/`), cutting payload sizes up to 10x without
- * losing sharpness on mobile cards. Backdrops are left untouched.
+ * Optimizes oversized CDN poster URLs for card thumbnails.
+ * Uses compact sizes for mobile grid/row cards (`small` / `w342`) and larger tiers for wide/TV cards
+ * (`medium` / `w500`). Always pair with `fallbackSource = original` so CDNs missing a tier recover cleanly.
  */
-fun posterThumbUrl(source: String?): String? {
+fun posterThumbUrl(source: String?, large: Boolean = false): String? {
+    if (source.isNullOrBlank() || source.startsWith("/")) return source
+    val tmdbTier = if (large) "/t/p/w500/" else "/t/p/w342/"
+    val metahubTier = if (large) "/poster/medium/" else "/poster/small/"
+    return when {
+        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", tmdbTier)
+        source.contains("image.tmdb.org/t/p/w1280/") -> source.replace("/t/p/w1280/", tmdbTier)
+        source.contains("image.tmdb.org/t/p/w780/") -> source.replace("/t/p/w780/", tmdbTier)
+        !large && source.contains("image.tmdb.org/t/p/w500/") -> source.replace("/t/p/w500/", tmdbTier)
+        source.contains("metahub.space/poster/large/") -> source.replace("/poster/large/", metahubTier)
+        !large && source.contains("metahub.space/poster/medium/") -> source.replace("/poster/medium/", metahubTier)
+        else -> source
+    }
+}
+
+/** Optimizes oversized hero/featured backdrop URLs (pair with `fallbackSource = original`). */
+fun backdropThumbUrl(source: String?): String? {
     if (source.isNullOrBlank() || source.startsWith("/")) return source
     return when {
-        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", "/t/p/w500/")
-        source.contains("metahub.space/poster/large/") -> source.replace("/poster/large/", "/poster/medium/")
+        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", "/t/p/w780/")
+        source.contains("image.tmdb.org/t/p/w1280/") -> source.replace("/t/p/w1280/", "/t/p/w780/")
+        source.contains("metahub.space/background/large/") -> source.replace("/background/large/", "/background/medium/")
+        else -> source
+    }
+}
+
+/** Optimizes episode thumbnail URLs on TMDB (leaves other CDNs untouched; pair with `fallbackSource = original`). */
+fun episodeThumbUrl(source: String?): String? {
+    if (source.isNullOrBlank() || source.startsWith("/")) return source
+    return when {
+        source.contains("image.tmdb.org/t/p/original/") -> source.replace("/t/p/original/", "/t/p/w300/")
+        source.contains("image.tmdb.org/t/p/w1280/") -> source.replace("/t/p/w1280/", "/t/p/w300/")
+        source.contains("image.tmdb.org/t/p/w780/") -> source.replace("/t/p/w780/", "/t/p/w300/")
+        source.contains("image.tmdb.org/t/p/w500/") -> source.replace("/t/p/w500/", "/t/p/w300/")
         else -> source
     }
 }
@@ -150,8 +188,15 @@ fun Artwork(
         }
         if (mark && (model == null || failed)) if (onTv) PrintedGround(title, Modifier.fillMaxSize()) else NoPicture(Modifier.fillMaxSize())
         if (model != null) {
+            val context = LocalPlatformContext.current
+            val request = remember(context, model) {
+                ImageRequest.Builder(context)
+                    .data(model)
+                    .precision(Precision.INEXACT)
+                    .build()
+            }
             AsyncImage(
-                model = model,
+                model = request,
                 contentDescription = title,
                 contentScale = contentScale,
                 alignment = keep,
@@ -182,17 +227,19 @@ fun Artwork(
 fun EpisodeArtwork(
     picture: String?, instead: String?, title: String, modifier: Modifier = Modifier, number: String? = null, showTitle: Boolean = true, onNothing: () -> Unit = {},
 ) {
+    val thumbPicture = remember(picture) { episodeThumbUrl(picture) }
+    val thumbInstead = remember(instead) { episodeThumbUrl(instead)?.let { posterThumbUrl(it, large = true) } }
     var missing by remember(picture) { mutableStateOf(imageModel(picture) == null) }
     val quiet = !showTitle || number != null
     if (!missing) {
-        Artwork(picture, title, modifier, showTitle = !quiet, mark = quiet, onFailed = {
+        Artwork(thumbPicture, title, modifier, showTitle = !quiet, mark = quiet, fallbackSource = picture, onFailed = {
             missing = true
             if (imageModel(instead) == null) onNothing()
         })
         return
     }
     Box(modifier) {
-        Artwork(instead, title, Modifier.fillMaxSize(), showTitle = !quiet, mark = quiet, onFailed = onNothing)
+        Artwork(thumbInstead, title, Modifier.fillMaxSize(), showTitle = !quiet, mark = quiet, fallbackSource = instead, onFailed = onNothing)
         if (!number.isNullOrEmpty()) {
             Box(Modifier.fillMaxSize().background(Palette.Ink.copy(alpha = 0.4f)))
             Text(
@@ -211,7 +258,7 @@ fun EpisodeArtwork(
  */
 @Composable
 fun TextTile(name: String, modifier: Modifier = Modifier, backdrop: String? = null, icon: ImageVector? = null) {
-    val model = imageModel(backdrop)
+    val model = imageModel(posterThumbUrl(backdrop), thumb = false)
     Box(modifier.background(PlaceholderBrush).border(0.75.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)) {
         if (model != null) {
             AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Crop, alpha = 0.18f, modifier = Modifier.fillMaxSize())
@@ -393,7 +440,18 @@ fun Modifier.takesClearedFocus(): Modifier {
     return focusProperties { canFocus = input.inputMode == InputMode.Touch }.focusTarget()
 }
 
-/** Large screen title with optional actions; pads for the status bar. [titleAlpha]: read when it is drawn. */
+/** Total bottom clearance reserved for the floating glass navigation capsule on top-level tabs. */
+val LocalFloatingBarBottom = compositionLocalOf { 0.dp }
+
+/** Height of the floating glass header capsule (excluding system status bar inset). */
+val FloatingHeaderSpace = 72.dp
+
+/** Top content padding so scrollable content starts cleanly below the floating [ScreenHeader] and scrolls behind it. */
+@Composable
+fun floatingHeaderPadding(extra: Dp = 6.dp): Dp =
+    if (onTv) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + FloatingHeaderSpace + extra
+
+/** Floating translucent glass screen title bar with optional actions; pads for the status bar. [titleAlpha]: read when it is drawn. */
 @Composable
 fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null, titleAlpha: (() -> Float)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     // The menu says which page it is, and a remote has a button for Back.
@@ -404,21 +462,43 @@ fun ScreenHeader(title: String, modifier: Modifier = Modifier, onBack: (() -> Un
         if (onBack == null) Spacer(Modifier.weight(1f)) else Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         actions()
     }
-    Row(
-        modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack != null) ButtonSide else PageSide, end = PageSide - 12.dp, top = PageTop, bottom = 8.dp).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val pillShape = RoundedCornerShape(26.dp)
+    val glassAlpha = if (titleAlpha != null) titleAlpha() else 1f
+    Box(
+        modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        if (onBack != null) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = pillShape,
+                    ambientColor = Color.Black.copy(alpha = 0.22f),
+                    spotColor = Color.Black.copy(alpha = 0.30f),
+                )
+                .royalGlass(pillShape, strong = true)
+                .padding(start = if (onBack != null) 6.dp else 18.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+            }
+            Text(
+                title,
+                style = if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+                    .graphicsLayer { alpha = glassAlpha },
+            )
+            actions()
         }
-        Text(
-            title,
-            style = if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).then(if (titleAlpha != null) Modifier.graphicsLayer { alpha = titleAlpha() } else Modifier),
-        )
-        actions()
     }
 }
 

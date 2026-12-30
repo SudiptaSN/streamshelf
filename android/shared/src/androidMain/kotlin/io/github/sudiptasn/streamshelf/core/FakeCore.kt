@@ -833,6 +833,9 @@ class FakeCore : StreamCore {
     override fun inspectAndCacheTorrent(data: ByteArray): TorrentMeta =
         throw CoreException.Unsupported("Torrent parsing requires the Rust core.")
 
+    override suspend fun inspectMagnet(magnetUri: String, extraTrackers: List<String>): TorrentMeta =
+        throw CoreException.Unsupported("Magnet metadata lookup requires the Rust core.")
+
     override fun torrentStatus(stream: StreamItem): TorrentStatus? {
         if (stream.source !is StreamSource.Torrent || torrents?.enabled != true || torrentSince == 0L) return null
         val secs = (System.currentTimeMillis() - torrentSince) / 1000
