@@ -132,7 +132,7 @@ object DownloadWork {
                 if (AppStartup.isAppVisible) resumeSystemPaused(app, core)
                 core.hasActiveDownloads().also { active ->
                     if (active) {
-                        val items = core.downloads()
+                        val items = core.allDownloads()
                         remaining = DownloadMonitor.remainingBytes(items)
                         waitsForWifi = DownloadNotifications.waitsForWifi(items)
                     }
@@ -198,7 +198,7 @@ object DownloadWork {
                 val core = CoreProvider.get()
                 // (The videos left are offered on the Downloads page.)
                 core.stopMovingLibrary()
-                val ids = core.downloads().filter(DownloadNotifications::isActive).map { it.id }
+                val ids = core.allDownloads().filter(DownloadNotifications::isActive).map { it.id }
                 if (ids.isNotEmpty()) {
                     // Noted first, and on disk before the pause: the process can be killed right after.
                     val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -234,7 +234,7 @@ object DownloadWork {
         }
         if (ids.isEmpty()) return
         try {
-            val toResume = core.downloads().filter { it.state == DownloadState.PAUSED && it.id in ids }
+            val toResume = core.allDownloads().filter { it.state == DownloadState.PAUSED && it.id in ids }
             toResume.forEach { item -> runCatching { core.resumeDownload(item.id) } }
             if (toResume.isNotEmpty()) {
                 io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record("SYSTEM", "Auto-resumed ${toResume.size} download(s) after system stop")
@@ -252,7 +252,7 @@ object DownloadWork {
         val app = context.applicationContext
         AppStartup.appScope.launch(Dispatchers.IO) {
             try {
-                val items = CoreProvider.get().downloads()
+                val items = CoreProvider.get().allDownloads()
                 if (!running.get()) DownloadNotifications.showStatus(app, items)
             } catch (t: Throwable) {
                 Log.w(TAG, "downloads: the core is not available (${t.javaClass.simpleName})")

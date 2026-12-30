@@ -94,6 +94,7 @@ pub struct Ctx {
     torrents: RwLock<Option<TorrentOptions>>,
     download_engine: RwLock<DownloadEngineOptions>,
     metered: AtomicBool,
+    who: RwLock<String>,
 }
 
 impl Ctx {
@@ -124,9 +125,20 @@ impl Ctx {
             torrents: RwLock::new(config.torrents.clone()),
             download_engine: RwLock::new(config.download_engine.clone().unwrap_or_default()),
             metered: AtomicBool::new(config.metered),
+            who: RwLock::default(),
             config,
         });
         Ok(ctx)
+    }
+
+    /// Whose downloads and places in videos are shown: the id of the profile that is open. Signed out it stays the one
+    /// that was open last; "" until somebody signs in for the first time.
+    pub fn who(&self) -> String {
+        self.who.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_who(&self, id: &str) {
+        *self.who.write().unwrap_or_else(|e| e.into_inner()) = id.to_owned();
     }
 
     /// The data key for secrets at rest (`BridgeConfig.storage_key`), if the app gave a usable
@@ -192,8 +204,10 @@ impl Ctx {
         self.online.load(Relaxed)
     }
 
-    pub fn set_online(&self, online: bool) {
-        self.online.store(online, Relaxed);
+    /// True: the network has just come back.
+    pub fn set_online(&self, online: bool) -> bool {
+        let before = self.online.swap(online, Relaxed);
+        online && !before
     }
 
     /// What Settings say about torrents. None where the app has no torrent engine (iOS, or an app

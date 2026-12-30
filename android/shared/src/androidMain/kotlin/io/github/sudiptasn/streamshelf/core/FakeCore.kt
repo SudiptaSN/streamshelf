@@ -30,6 +30,8 @@ import io.github.sudiptasn.streamshelf.bridge.OfflineShow
 import io.github.sudiptasn.streamshelf.bridge.PlayableStream
 import io.github.sudiptasn.streamshelf.bridge.PlaybackEvent
 import io.github.sudiptasn.streamshelf.bridge.PosterShape
+import io.github.sudiptasn.streamshelf.bridge.Profile
+import io.github.sudiptasn.streamshelf.bridge.ProfileDraft
 import io.github.sudiptasn.streamshelf.bridge.ProgressReport
 import io.github.sudiptasn.streamshelf.bridge.StorageStats
 import io.github.sudiptasn.streamshelf.bridge.StreamGroup
@@ -165,12 +167,32 @@ class FakeCore : StreamCore {
         return "Hello, $name, from FakeCore"
     }
 
+    private var fakeProfiles: List<Profile> = emptyList()
+    private var fakePins: MutableMap<String, String> = mutableMapOf()
+    private var fakeLockedProfile: Profile? = null
+
     override suspend fun login(email: String, password: String): User {
         delay(600)
         if (!email.contains('@') || password.isEmpty()) throw CoreException.Auth("Wrong email or password")
         val user = User(id = "fake-user", email = email, avatar = null)
         currentUser = user
+        fakeProfiles = listOf(
+            Profile(
+                id = "fake-user",
+                name = email.substringBefore('@').replaceFirstChar { it.uppercase() },
+                picture = null,
+                avatar = 0,
+                main = true,
+                needsPin = false,
+                managesAddons = true,
+                locked = false,
+                `open` = true,
+            ),
+        )
+        fakePins.clear()
+        fakeLockedProfile = null
         flow.tryEmit(CoreEvent.AccountChanged(user))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
         flow.tryEmit(CoreEvent.LibraryChanged)
         return user
     }
@@ -190,10 +212,97 @@ class FakeCore : StreamCore {
 
     override suspend fun logout() {
         currentUser = null
+        fakeProfiles = emptyList()
+        fakePins.clear()
+        fakeLockedProfile = null
         flow.tryEmit(CoreEvent.AccountChanged(null))
+        flow.tryEmit(CoreEvent.ProfilesChanged)
     }
 
     override fun user(): User? = currentUser
+
+    override fun profiles(): List<Profile> = synchronized(lock) { fakeProfiles }
+
+    override suspend fun refreshProfiles(): List<Profile> = synchronized(lock) { fakeProfiles }
+
+    override suspend fun switchProfile(id: String, pin: String?) {
+        delay(150)
+        val target = synchronized(lock) { fakeProfiles.firstOrNull { it.id == id } }
+            ?: throw CoreException.NotFound("This profile no longer exists")
+        if (target.locked) throw CoreException.Locked("This profile is locked by your plan")
+        val expected = synchronized(lock) { fakePins[id] }
+        if (expected != null && pin != expected) throw CoreException.WrongPin("Wrong PIN")
+        synchronized(lock) {
+            fakeProfiles = fakeProfiles.map { it.copy(`open` = it.id == id) }
+            fakeLockedProfile = null
+            currentUser = currentUser?.copy(id = target.id, avatar = target.picture)
+        }
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+        flow.tryEmit(CoreEvent.AccountChanged(currentUser))
+        flow.tryEmit(CoreEvent.AddonsChanged)
+        flow.tryEmit(CoreEvent.LibraryChanged)
+        flow.tryEmit(CoreEvent.OfflineLibraryChanged)
+    }
+
+    override fun pinNeeded(): Profile? = synchronized(lock) { fakeLockedProfile }
+
+    override fun profileLimit(): UInt = if (currentUser == null) 0u else 5u
+
+    override suspend fun saveProfile(id: String?, draft: ProfileDraft) {
+        delay(150)
+        val trimmed = draft.name.trim()
+        if (trimmed.isEmpty()) throw CoreException.InvalidInput("Enter a profile name")
+        synchronized(lock) {
+            if (fakeProfiles.none { it.main && it.`open` }) throw CoreException.Unsupported("Only the main profile can edit profiles")
+            if (id == null) {
+                if (fakeProfiles.size >= 5) throw CoreException.InvalidInput("Profile limit reached")
+                val newId = "fake-profile-${fakeProfiles.size + 1}"
+                fakeProfiles = fakeProfiles + Profile(
+                    id = newId,
+                    name = trimmed,
+                    picture = null,
+                    avatar = draft.avatar ?: (fakeProfiles.size % 12),
+                    main = false,
+                    needsPin = !draft.pin.isNullOrEmpty(),
+                    managesAddons = draft.managesAddons,
+                    locked = false,
+                    `open` = false,
+                )
+                draft.pin?.takeIf { it.isNotEmpty() }?.let { fakePins[newId] = it }
+            } else {
+                val idx = fakeProfiles.indexOfFirst { it.id == id }
+                if (idx < 0) throw CoreException.NotFound("This profile no longer exists")
+                val old = fakeProfiles[idx]
+                when (draft.pin) {
+                    null -> {}
+                    "" -> fakePins.remove(id)
+                    else -> fakePins[id] = draft.pin!!
+                }
+                fakeProfiles = fakeProfiles.toMutableList().apply {
+                    this[idx] = old.copy(
+                        name = trimmed,
+                        avatar = draft.avatar ?: old.avatar,
+                        needsPin = fakePins.containsKey(id),
+                        managesAddons = if (old.main) true else draft.managesAddons,
+                    )
+                }
+            }
+        }
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+    }
+
+    override suspend fun deleteProfile(id: String) {
+        delay(150)
+        synchronized(lock) {
+            val target = fakeProfiles.firstOrNull { it.id == id } ?: throw CoreException.NotFound("This profile no longer exists")
+            if (target.main) throw CoreException.InvalidInput("The main profile cannot be deleted")
+            fakeProfiles = fakeProfiles.filterNot { it.id == id }
+            fakePins.remove(id)
+        }
+        flow.tryEmit(CoreEvent.ProfilesChanged)
+    }
+
+    override fun allDownloads(): List<DownloadItem> = downloads()
 
     override suspend fun sync() {
         delay(300)
@@ -807,7 +916,7 @@ class FakeCore : StreamCore {
 
     override fun storageStats(): StorageStats = synchronized(lock) {
         val used = finished.values.sumOf { it.item.totalBytes ?: 0 } + queue.values.sumOf { it.item.downloadedBytes }
-        StorageStats(downloadsBytes = used, freeBytes = 64_000_000_000 - used, totalBytes = 128_000_000_000, downloadsDir = "/fake/Downloads", elsewhere = 0, moving = false)
+        StorageStats(downloadsBytes = used, othersBytes = 0, freeBytes = 64_000_000_000 - used, totalBytes = 128_000_000_000, downloadsDir = "/fake/Downloads", elsewhere = 0, moving = false)
     }
 
     override suspend fun setLibraryDir(dir: String) {}

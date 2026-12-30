@@ -3,14 +3,17 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod profiles;
+
 use super::*;
 use crate::offline::db::RowState;
 use crate::offline::{paths, subs};
-use crate::offline::tests::{snapshot, test_ctx, test_ctx_full, test_ctx_with, Events};
+use crate::offline::tests::{snapshot, test_ctx, test_ctx_config, test_ctx_full, test_ctx_with, Events};
 
 /// A small, public, legal test file (Big Buck Bunny, 10 s, CC-BY, 991,017 bytes).
 const TEST_FILE: &str = "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4";
@@ -133,6 +136,8 @@ struct Server {
     dying_bytes: Arc<AtomicU64>,
     /// Requests that carried the header `X-StreamDL-Test: yes`.
     with_header: Arc<AtomicUsize>,
+    /// Total requests received.
+    asked: Arc<AtomicUsize>,
 }
 
 impl Server {
@@ -150,12 +155,14 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
     let live_bytes = Arc::new(AtomicU64::new(0));
     let dying_bytes = Arc::new(AtomicU64::new(0));
     let with_header = Arc::new(AtomicUsize::new(0));
-    let (live, dying, seen) = (live_bytes.clone(), dying_bytes.clone(), with_header.clone());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (live, dying, seen, count) = (live_bytes.clone(), dying_bytes.clone(), with_header.clone(), asked.clone());
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(mut conn) = conn else { continue };
-            let (content, live, dying, seen) = (content.clone(), live.clone(), dying.clone(), seen.clone());
+            let (content, live, dying, seen, count) = (content.clone(), live.clone(), dying.clone(), seen.clone(), count.clone());
             std::thread::spawn(move || {
+                count.fetch_add(1, SeqCst);
                 let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
                 let mut buf = Vec::new();
                 let mut byte = [0u8; 1];
@@ -166,7 +173,7 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
                     }
                 }
                 let head = String::from_utf8_lossy(&buf).to_string();
-                if head.to_ascii_lowercase().contains("x-streamshelf-test: yes") {
+                if head.to_ascii_lowercase().contains("x-streamdl-test: yes") {
                     seen.fetch_add(1, SeqCst);
                 }
                 let mut lines = head.lines();
@@ -217,7 +224,7 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
             });
         }
     });
-    Server { port, live_bytes, dying_bytes, with_header }
+    Server { port, live_bytes, dying_bytes, with_header, asked }
 }
 
 fn test_content(len: usize) -> Arc<Vec<u8>> {

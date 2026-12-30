@@ -768,6 +768,7 @@ private fun StorageBar(stats: StorageStats, online: Boolean) {
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Legend(Palette.Amber, "StreamShelf ${formatBytes(stats.downloadsBytes)}")
+            if (stats.othersBytes > 0) Legend(Palette.TextFaint, "Other profiles ${formatBytes(stats.othersBytes)}")
             if (known) Legend(Palette.OtherStorage, "Other ${formatBytes(otherBytes)}")
             Legend(Palette.TrackBg, "Free ${formatBytes(stats.freeBytes)}", outlined = true)
             if (!online) Text("OFFLINE", style = Overline, color = Palette.Rose)

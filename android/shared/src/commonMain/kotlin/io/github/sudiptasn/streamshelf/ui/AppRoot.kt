@@ -61,6 +61,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -110,7 +111,9 @@ import io.github.sudiptasn.streamshelf.platform.Platform
 import io.github.sudiptasn.streamshelf.player.PlayerLauncher
 import io.github.sudiptasn.streamshelf.ui.account.AccountSheet
 import io.github.sudiptasn.streamshelf.ui.account.FirstStart
+import io.github.sudiptasn.streamshelf.ui.account.ProfileSheet
 import io.github.sudiptasn.streamshelf.ui.account.SignInScreen
+import io.github.sudiptasn.streamshelf.ui.account.WhoPage
 import io.github.sudiptasn.streamshelf.ui.addons.AddonHost
 import io.github.sudiptasn.streamshelf.ui.addons.AddonsViewModel
 import io.github.sudiptasn.streamshelf.ui.addons.BrowseAddonsScreen
@@ -192,6 +195,8 @@ object Routes {
     const val OFFLINE_SHOW = "offline/{metaId}"
     const val NEW_EPISODES = "episodes"
     const val SIGN_IN = "signin"
+    const val WHO = "who?id={id}"
+    fun who(id: String? = null) = if (id.isNullOrBlank()) "who" else "who?id=${uriEncode(id)}"
     fun detail(kind: String, id: String) = "detail/${uriEncode(kind)}/${uriEncode(id)}"
     /** [provides]: the name of a [Provides], the filter the list opens with. */
     fun addons(provides: String?) = if (provides == null) "addons" else "addons?provides=$provides"
@@ -251,6 +256,24 @@ fun StreamShelfRoot(startRoute: String? = null) {
             if (onTv) StartScene()
             LaunchedEffect(firstStart) { if (firstStart == true) Start.ready = true }
             return@StreamShelfTheme
+        }
+        val profilesLocked by app.profiles.locked.collectAsStateWithLifecycle()
+        val profilesState by app.profiles.state.collectAsStateWithLifecycle()
+        if (startRoute == null && profilesLocked) {
+            Surface(
+                Modifier.fillMaxSize().then(if (onTv) Modifier else Modifier.royalBackdrop()),
+                color = if (onTv) MaterialTheme.colorScheme.background else Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+            ) {
+                WhoPage(app, first = profilesState.open?.id, onBack = null)
+            }
+            if (onTv) StartScene()
+            LaunchedEffect(Unit) { Start.ready = true }
+            return@StreamShelfTheme
+        }
+        val editedProfile by app.profiles.edited.collectAsStateWithLifecycle()
+        editedProfile?.let { edit ->
+            key(edit) { ProfileSheet(app, edit.profile, onClose = { app.profiles.edited.value = null }) }
         }
         TorrentQuestions()
         LifecycleResumeEffect(app) {
@@ -454,6 +477,13 @@ fun StreamShelfRoot(startRoute: String? = null) {
                                 page(Routes.SIGN_IN) {
                                     SignInScreen(app, onBack = back(it), onDone = back(it))
                                 }
+                                page(Routes.WHO) { backStack ->
+                                    WhoPage(
+                                        app = app,
+                                        first = backStack.arguments?.read { getStringOrNull("id") },
+                                        onBack = back(backStack),
+                                    )
+                                }
                                 page(Tab.Discover.route) {
                                     DiscoverScreen(app = app, onOpen = open(it), onSearch = { nav.navigate(Routes.SEARCH) { launchSingleTop = true } })
                                 }
@@ -509,6 +539,26 @@ fun StreamShelfRoot(startRoute: String? = null) {
                                     )
                                 }
                             } }
+                            // Profile picker trigger & clean backstack reset on active profile switch.
+                            val askedProfile by app.profiles.asked.collectAsStateWithLifecycle()
+                            LaunchedEffect(askedProfile) {
+                                val targetId = askedProfile ?: return@LaunchedEffect
+                                nav.navigate(Routes.who(targetId)) { launchSingleTop = true }
+                                app.profiles.asked.value = null
+                            }
+                            LaunchedEffect(nav) {
+                                var previousId: String? = null
+                                app.user.collect { current ->
+                                    val nowId = current?.id
+                                    if (previousId != null && nowId != null && previousId != nowId) {
+                                        nav.navigate(start) {
+                                            popUpTo(nav.graph.findStartDestination().id) { inclusive = false }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                    previousId = nowId
+                                }
+                            }
                             // [platform] A download notification was tapped (see DownloadWork.EXTRA_OPEN_DOWNLOADS).
                             val openDownloads by Platform.current.openDownloadsRequest.collectAsStateWithLifecycle()
                             LaunchedEffect(openDownloads) {

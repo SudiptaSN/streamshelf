@@ -208,6 +208,12 @@ pub enum CoreError {
     /// A bug or an unexpected state.
     #[error("{reason}")]
     Internal { reason: String },
+    /// `switch_profile`: the PIN is missing or wrong.
+    #[error("{reason}")]
+    WrongPin { reason: String },
+    /// `switch_profile`: the account's plan does not have this profile (any more).
+    #[error("{reason}")]
+    Locked { reason: String },
 }
 
 impl CoreError {
@@ -292,6 +298,10 @@ pub enum CoreEvent {
     /// (a row of `saved_home` can stay there; a place with neither a row nor a failure is empty
     /// now). `error` only when every addon that was asked failed; then no row came.
     HomeFinished { request_id: i64, failed: Vec<i32>, error: Option<String> },
+    /// The list of profiles changed, another one is open, or the PIN of the open one is not needed
+    /// any more: ask `profiles()` and `pin_needed()` again. When another one was opened,
+    /// `AccountChanged`, `AddonsChanged` and `LibraryChanged` come too.
+    ProfilesChanged,
 }
 
 /// A download the app moves itself (external transfers).
@@ -323,6 +333,47 @@ pub struct User {
     pub id: String,
     pub email: String,
     pub avatar: Option<String>,
+}
+
+/// A profile of the signed-in account (`Bridge.profiles`). Its `id` is that of `User`.
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    /// A web address of its picture.
+    pub picture: Option<String>,
+    /// The number of one of Stremio's own pictures, when it has one of those.
+    pub avatar: Option<i32>,
+    /// The account itself: the profile that cannot be deleted.
+    pub main: bool,
+    pub needs_pin: bool,
+    /// False: its addons cannot be installed, removed, configured or put in another order.
+    pub manages_addons: bool,
+    /// Not in the account's plan (any more): it cannot be opened.
+    pub locked: bool,
+    /// This one is open now.
+    pub open: bool,
+}
+
+/// What `Bridge.save_profile` makes of a profile.
+#[derive(Clone, uniffi::Record)]
+pub struct ProfileDraft {
+    pub name: String,
+    /// One of Stremio's own pictures (0 to 11). None: its picture stays as it is.
+    pub avatar: Option<i32>,
+    /// Four digits. Empty: it has none (any more). None: it stays as it is.
+    pub pin: Option<String>,
+    /// Not for the main one, which always may.
+    pub manages_addons: bool,
+    /// Only for a new one: it begins with the main one's addons, not with those every account has.
+    pub copy_addons: bool,
+}
+
+/// (A name is nobody's business in a log.)
+impl std::fmt::Debug for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Profile").field("main", &self.main).field("open", &self.open).finish_non_exhaustive()
+    }
 }
 
 /// Signing in on Stremio's own page (`start_browser_login`). Whoever has the code while it is in
@@ -1101,18 +1152,23 @@ pub struct OfflineMovie {
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct StorageStats {
-    /// Bytes used by the app's downloads (finished and partial).
+    /// Bytes used by the downloads this profile has (finished and partial).
     pub downloads_bytes: i64,
     /// Bytes the app can still write on the volume that holds the downloads folder.
     pub free_bytes: i64,
     /// The real size of that volume (statvfs: `f_blocks * f_frsize`), not a sum of the two
-    /// fields above. "Other" in the storage bar = `total - free - downloads`, floored at 0.
+    /// free ones. "Other" in the storage bar = `total - free - downloads` (`- others`, where that has
+    /// a part of its own), floored at 0.
     /// 0 = the size could not be read: show no bar.
     pub total_bytes: i64,
     /// Where finished downloads go (`BridgeConfig.library_dir`, `Bridge.set_library_dir`).
     pub downloads_dir: String,
-    /// Finished downloads that are in another folder than that one (`Bridge.move_library`).
+    /// Finished downloads, of all profiles, that are in another folder than that one
+    /// (`Bridge.move_library`).
     pub elsewhere: i32,
     /// They are being moved there now.
     pub moving: bool,
+    /// Bytes used by the downloads that only other profiles have. 0 with one profile.
+    #[uniffi(default = 0)]
+    pub others_bytes: i64,
 }

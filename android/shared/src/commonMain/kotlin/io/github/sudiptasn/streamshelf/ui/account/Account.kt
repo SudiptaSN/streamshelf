@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,9 +71,13 @@ import io.github.sudiptasn.streamshelf.ui.common.markIn
 import io.github.sudiptasn.streamshelf.ui.common.onTv
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.common.sheetHandle
+import io.github.sudiptasn.streamshelf.ui.icons.Add
+import io.github.sudiptasn.streamshelf.ui.icons.Check
 import io.github.sudiptasn.streamshelf.ui.icons.Icons
+import io.github.sudiptasn.streamshelf.ui.icons.KeyboardArrowRight
 import io.github.sudiptasn.streamshelf.ui.icons.Person
 import io.github.sudiptasn.streamshelf.ui.icons.VisibilityOff
+import io.github.sudiptasn.streamshelf.ui.theme.Overline
 import io.github.sudiptasn.streamshelf.ui.theme.Palette
 import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
@@ -217,9 +223,11 @@ private const val NO_BROWSER = "No browser found."
 fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
     val user by app.user.collectAsStateWithLifecycle()
     val known by app.userKnown.collectAsStateWithLifecycle()
+    val profiles by app.profiles.state.collectAsStateWithLifecycle()
     val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
     val current = user
+    val activeProfile = profiles.open
     when {
         // The first moment of the app: neither is said before it is known.
         !known -> Spacer(Modifier.size(48.dp))
@@ -248,7 +256,13 @@ fun AccountButton(app: AppViewModel, onSignIn: () -> Unit) {
                     .clickable(interactionSource = null, indication = markIn(CircleShape), role = Role.Button, onClickLabel = "Open your account") { open = true }
                     .semantics { contentDescription = "Signed in as ${current.email}" },
                 contentAlignment = Alignment.Center,
-            ) { Avatar(current, 36.dp) }
+            ) {
+                if (activeProfile != null) {
+                    ProfileFace(activeProfile.name, profilePictureOf(activeProfile), activeProfile.avatar ?: 0, 36.dp)
+                } else {
+                    Avatar(current, 36.dp)
+                }
+            }
             if (open) AccountSheet(app, current, onDismiss = { open = false })
         }
         else -> Box(
@@ -288,6 +302,9 @@ internal fun initialOf(email: String): String = email.firstOrNull { it.isLetterO
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
+    val profiles by app.profiles.state.collectAsStateWithLifecycle()
+    val activeProfile = profiles.open
+    LaunchedEffect(Unit) { app.profiles.refresh() }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -301,9 +318,94 @@ fun AccountSheet(app: AppViewModel, user: User, onDismiss: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(user, 52.dp)
+                if (activeProfile != null) {
+                    ProfileFace(activeProfile.name, profilePictureOf(activeProfile), activeProfile.avatar ?: 0, 52.dp)
+                } else {
+                    Avatar(user, 52.dp)
+                }
                 Spacer(Modifier.width(14.dp))
-                Text(user.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        activeProfile?.name ?: user.email,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (activeProfile != null) {
+                        Text(user.email, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (profiles.all.isNotEmpty() || profiles.mayEdit) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("PROFILES", style = Overline, color = Palette.Amber, modifier = Modifier.weight(1f))
+                        if (profiles.several) {
+                            TextButton(onClick = {
+                                onDismiss()
+                                app.profiles.asked.value = activeProfile?.id ?: profiles.all.firstOrNull()?.id
+                            }) { Text("Switch all", color = Palette.Amber) }
+                        }
+                    }
+                    profiles.all.forEachIndexed { idx, profile ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (profile.`open`) Palette.SlateHigh else Palette.Slate)
+                                .border(0.75.dp, if (profile.`open`) Palette.Amber.copy(alpha = 0.7f) else Palette.Outline, RoundedCornerShape(14.dp))
+                                .clickable(enabled = !profile.locked && profiles.opening == null) {
+                                    if (!profile.`open`) {
+                                        onDismiss()
+                                        app.profiles.choose(profile) { app.say(it) }
+                                    } else {
+                                        IncognitoState.setEnabled(false)
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ProfileFace(profile.name, profilePictureOf(profile), profile.avatar ?: idx, 36.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(profile.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val tags = buildList {
+                                    if (profile.main) add("Main")
+                                    if (profile.needsPin) add("PIN")
+                                    if (profile.locked) add("Locked")
+                                }
+                                if (tags.isNotEmpty()) Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+                            }
+                            if (profile.`open`) Icon(Icons.Rounded.Check, contentDescription = "Active", tint = Palette.Amber, modifier = Modifier.size(18.dp))
+                            if (profiles.mayEdit) {
+                                TextButton(onClick = {
+                                    onDismiss()
+                                    app.profiles.edit(profile)
+                                }) { Text("Edit", color = Palette.TextDim) }
+                            }
+                        }
+                    }
+                    if (profiles.mayEdit) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Palette.Slate)
+                                .border(0.75.dp, Palette.Outline, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onDismiss()
+                                    app.profiles.add { most -> app.say("Your account allows up to $most profiles.") }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Palette.Amber, modifier = Modifier.size(20.dp))
+                            Text("Add profile", style = MaterialTheme.typography.bodyMedium, color = Palette.Text, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
             IncognitoToggleCard()
             AccountActions(app, user, onSignedOut = onDismiss)

@@ -132,7 +132,13 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
             item(key = "account") {
                 Card {
                     val current = user
-                    if (current != null) PageRow(current.email, start = { Avatar(current, 32.dp) }) { account = true }
+                    val profilesState by app.profiles.state.collectAsStateWithLifecycle()
+                    val activeProfile = profilesState.open
+                    if (current != null) PageRow(
+                        activeProfile?.name ?: current.email,
+                        value = if (profilesState.several) "Switch" else if (activeProfile != null) current.email else null,
+                        start = { Avatar(current, 32.dp) },
+                    ) { account = true }
                     else PageRow("Sign in", onClick = onSignIn)
                     PageRow("Addons", value = installed.size.takeIf { it > 0 }?.let { "$it installed" }) { AppLinks.browseAddons() }
                     PageRow("AIOStreams Auto Preset", value = "New config") { showAioPreset = true }

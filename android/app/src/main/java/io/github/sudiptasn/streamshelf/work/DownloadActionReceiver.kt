@@ -22,7 +22,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     ACTION_PAUSE -> core.pauseAllDownloads()
                     // Cancel = what the notification shows: everything queued, preparing or running.
                     // Paused and failed items stay in the queue.
-                    ACTION_CANCEL -> core.downloads().filter(DownloadNotifications::isActive).forEach { core.cancelDownload(it.id) }
+                    ACTION_CANCEL -> core.allDownloads().filter(DownloadNotifications::isActive).forEach { core.cancelDownload(it.id) }
                     ACTION_STOP_MOVING -> core.stopMovingLibrary()
                     // Resume = the button of the "Paused" notification: everything that is paused.
                     ACTION_RESUME -> {
@@ -35,7 +35,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     action == ACTION_RESUME -> DownloadNotifications.cancelStatus(app)
                     // With no job or service alive nobody else brings the notification up to date
                     // (paused now, or nothing left). A running one does it itself.
-                    !DownloadWork.running.get() -> DownloadNotifications.showStatus(app, core.downloads())
+                    !DownloadWork.running.get() -> DownloadNotifications.showStatus(app, core.allDownloads())
                 }
             } catch (t: Throwable) {
                 Log.w("StreamShelf", "download action failed: ${t.javaClass.simpleName}")

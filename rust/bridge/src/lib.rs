@@ -107,10 +107,15 @@ impl Bridge {
         let stremio = stremio::Stremio::new(ctx.clone())?;
         let offline = offline::Offline::open_with(ctx.clone(), folders)?;
         let downloads = downloads::Downloads::new(ctx.clone(), stremio.clone(), offline.clone())?;
-        // The last played streams hold the links of the account's addons: they go at every
-        // logout, also one the server causes (the session ended).
-        let streams = offline.clone();
-        stremio.on_logged_out(move || streams.forget_streams());
+        // (Weak: the downloads know the account.)
+        let (streams, queue) = (offline.clone(), Arc::downgrade(&downloads));
+        stremio.on_change(move |change| match change {
+            // The last played streams hold the links of the account's addons: they go at every
+            // logout, also one the server causes (the session ended).
+            stremio::AccountChange::LoggedOut => streams.forget_streams(),
+            stremio::AccountChange::Person { before } => drop(queue.upgrade().map(|q| q.person_changed(&before))),
+            stremio::AccountChange::Profiles { ids, main } => drop(queue.upgrade().map(|q| q.profiles_known(&ids, &main))),
+        });
         Ok(Arc::new(Bridge { ctx, stremio, downloads, offline }))
     }
 }
@@ -189,8 +194,59 @@ impl Bridge {
         self.stremio.user()
     }
 
-    /// Pulls addons and library from the account (does nothing when logged out). Call at
-    /// start-up when online and on pull-to-refresh.
+    /// The profiles of the signed-in account, the main one first. No network. Empty: logged out, or
+    /// an account without profiles. `sync` and `refresh_profiles` ask Stremio for the list again.
+    pub fn profiles(&self) -> Vec<Profile> {
+        self.stremio.profiles()
+    }
+
+    /// Asks Stremio for the list of profiles. Errors: `Network`, `Auth`.
+    pub async fn refresh_profiles(&self) -> Result<Vec<Profile>, CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.refresh_profiles().await }).await
+    }
+
+    /// Opens another profile of the account. Everything of the open one that waits is sent first,
+    /// and the other one's addons and library are loaded; then it takes the place in one step. With
+    /// any error, or when it is cancelled (the coroutine), the open one stays open as it was.
+    /// With the id of the open one: its PIN after a start (`pin_needed`), also without a network
+    /// when Stremio took it on this device before.
+    /// Errors: `WrongPin`, `Locked`, `NotFound` (the profile is gone), `Network`, `Auth` (Stremio
+    /// refused).
+    pub async fn switch_profile(&self, id: String, pin: Option<String>) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime_or_stop(async move { s.switch_profile(id, pin).await }).await
+    }
+
+    /// How many profiles the account may have, the main one too. No network.
+    pub fn profile_limit(&self) -> u32 {
+        self.stremio.profile_limit()
+    }
+
+    /// Changes a profile of the account, or makes a new one (`id` None). Only while the main one is
+    /// open. Emits ProfilesChanged. Errors: `Unsupported` (another one is open), `InvalidInput`,
+    /// `NotFound`, `Network`, `Auth` (Stremio refused).
+    pub async fn save_profile(&self, id: Option<String>, draft: ProfileDraft) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.save_profile(id, draft).await }).await
+    }
+
+    /// Deletes a profile of the account with its library and addons, on all devices. Its downloads
+    /// go to the main one. Not the main one. Otherwise as `save_profile`.
+    pub async fn delete_profile(&self, id: String) -> Result<(), CoreError> {
+        let s = self.stremio.clone();
+        on_runtime(async move { s.delete_profile(id).await }).await
+    }
+
+    /// The app was started in this profile, and its PIN was not entered yet: nothing of it is to be
+    /// shown, and nothing is pulled. The PIN goes to `switch_profile`; opening another profile and
+    /// logging out are possible, too. No network.
+    pub fn pin_needed(&self) -> Option<Profile> {
+        self.stremio.pin_needed()
+    }
+
+    /// Pulls addons and library from the account (does nothing when logged out, or while the PIN is
+    /// needed). Call at start-up when online and on pull-to-refresh.
     pub async fn sync(&self) -> Result<(), CoreError> {
         let s = self.stremio.clone();
         on_runtime(async move { s.sync().await }).await
@@ -492,6 +548,9 @@ impl Bridge {
         let o = self.offline.clone();
         on_runtime(async move {
             let mut report = report.settled();
+            if s.is_of_another_profile(&report) {
+                return Ok(());
+            }
             o.record_progress(&report);
             // From the Downloads tab the poster is a file on the device, not a web address.
             report.poster = o.web_poster(&report);
@@ -577,7 +636,8 @@ impl Bridge {
         self.downloads.retry(id)
     }
 
-    /// Removes an unfinished download from the queue and deletes its partial file.
+    /// Removes an unfinished download from the queue and deletes its partial file. One that another
+    /// profile has too goes on for that one.
     pub fn cancel_download(&self, id: String) {
         self.downloads.cancel(id)
     }
@@ -609,15 +669,17 @@ impl Bridge {
         self.downloads.active_transfers()
     }
 
+    /// Pauses what this profile has, not what only others have.
     pub fn pause_all_downloads(&self) {
         self.downloads.pause_all()
     }
 
+    /// As `pause_all_downloads`.
     pub fn resume_all_downloads(&self) {
         self.downloads.resume_all()
     }
 
-    /// The queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
+    /// This profile's queue (everything not finished), in order. Same list as `DownloadsChanged.items`.
     pub fn downloads(&self) -> Vec<DownloadItem> {
         self.downloads.list()
     }
@@ -630,13 +692,19 @@ impl Bridge {
         on_runtime_or_stop(async move { d.open_active(download_id).await }).await
     }
 
+    /// The queue of all profiles: for what keeps the app awake or has to stop everything. Not to
+    /// be shown.
+    pub fn all_downloads(&self) -> Vec<DownloadItem> {
+        self.downloads.list_all()
+    }
+
     /// Download state of a title's videos (queued, downloading, downloaded), for the small
     /// badges on episode rows. Videos with no download are not in the list.
     pub fn download_badges(&self, meta_id: String) -> Vec<DownloadBadge> {
         self.downloads.badges(meta_id)
     }
 
-    /// True while a download is queued, preparing or running, or `move_library` runs: keep the background job /
+    /// True while a download of any profile is queued, preparing or running, or `move_library` runs: keep the background job /
     /// foreground service alive.
     pub fn has_active_downloads(&self) -> bool {
         self.downloads.has_active() || self.offline.is_moving()
@@ -650,7 +718,8 @@ impl Bridge {
         self.offline.library()
     }
 
-    /// Deletes finished downloads by `download_id` (episodes or movies).
+    /// Deletes finished downloads by `download_id` (episodes or movies). The file stays while another
+    /// profile has it.
     pub fn delete_offline(&self, download_ids: Vec<String>) -> Result<(), CoreError> {
         self.offline.delete(download_ids)
     }
@@ -725,9 +794,9 @@ impl Bridge {
     /// Connectivity from Android's ConnectivityManager. Offline: network calls fail fast and
     /// downloads wait; back online: they continue.
     pub fn set_online(&self, online: bool) {
-        self.ctx.set_online(online);
+        let back = self.ctx.set_online(online);
         self.downloads.online_changed();
-        self.stremio.online_changed();
+        self.stremio.online_changed(back);
     }
 
     /// Whether the network is a metered one (mobile data). Torrents that the app fetches itself

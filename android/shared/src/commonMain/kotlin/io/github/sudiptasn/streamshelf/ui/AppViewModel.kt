@@ -113,6 +113,9 @@ class AppViewModel : ViewModel() {
 
     private val appPrefs = Platform.current.settings("app")
 
+    /** Native Stremio account profiles, PIN locking, and switching. */
+    val profiles = io.github.sudiptasn.streamshelf.ui.account.Profiles(viewModelScope, appPrefs)
+
     /** The app is new here and nobody is signed in: it opens on the welcome page. Null: not known yet. */
     private val _firstStart = MutableStateFlow(if (appPrefs.getBoolean(WELCOMED, false)) false else null)
     val firstStart: StateFlow<Boolean?> = _firstStart
@@ -183,6 +186,7 @@ class AppViewModel : ViewModel() {
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 _coreError.value = t.userMessage()
+                profiles.unknown()
                 // The app says so, not the welcome page.
                 if (_firstStart.value == null) _firstStart.value = false
                 return@launch
@@ -206,9 +210,24 @@ class AppViewModel : ViewModel() {
                             if (event.items.any { it.state == DownloadState.DOWNLOADING }) reloadStorageSoon(core)
                         }
                         is CoreEvent.OfflineLibraryChanged -> libraryChanges.trySend(Unit)
+                        is CoreEvent.ProfilesChanged -> {
+                            profiles.read(core)
+                            if (!profiles.locked.value) {
+                                withContext(ioDispatcher) { setDownloads(core.downloads()) }
+                                libraryChanges.trySend(Unit)
+                            }
+                        }
                         is CoreEvent.AccountChanged -> {
+                            val previous = _user.value?.id
                             _user.value = event.user
                             io.github.sudiptasn.streamshelf.ui.detail.TitleCache.clear()
+                            profiles.read(core)
+                            if (previous != event.user?.id) {
+                                synced = false
+                                withContext(ioDispatcher) { setDownloads(core.downloads()) }
+                                libraryChanges.trySend(Unit)
+                                syncAtStart()
+                            }
                         }
                         is CoreEvent.AddonsChanged -> {
                             io.github.sudiptasn.streamshelf.ui.detail.TitleCache.clear()
@@ -274,7 +293,7 @@ class AppViewModel : ViewModel() {
      * app shows what it had (pull-to-refresh on Home and Library asks again, with a message).
      */
     private fun syncAtStart() {
-        if (synced || !_online.value || _user.value == null) return
+        if (synced || !_online.value || _user.value == null || profiles.locked.value) return
         synced = true
         viewModelScope.launch {
             try {
@@ -293,6 +312,7 @@ class AppViewModel : ViewModel() {
                 _user.value = core.user()
                 setDownloads(core.downloads())
             }
+            profiles.read(core)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
         }

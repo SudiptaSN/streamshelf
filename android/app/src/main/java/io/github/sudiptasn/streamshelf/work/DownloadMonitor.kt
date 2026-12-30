@@ -107,7 +107,7 @@ internal class DownloadMonitor(
                 val reread = latest == null || tick % 5 == 0
                 val eventsBefore = eventCount
                 val (active, fresh) = withContext(Dispatchers.IO) {
-                    core.hasActiveDownloads() to if (reread) core.downloads() else null
+                    core.hasActiveDownloads() to if (reread) core.allDownloads() else null
                 }
                 // An event that came in while the queue was read is the newer of the two.
                 if (fresh != null && eventCount == eventsBefore) latest = fresh
@@ -129,7 +129,7 @@ internal class DownloadMonitor(
                     // Two checks in a row: one item finishing right before the next starts is not "idle".
                     // The queue above can be a few seconds old: look once more, so that the download
                     // that finished last gets its notification too (and its last bytes are counted).
-                    track(core, withContext(Dispatchers.IO) { core.downloads() })
+                    track(core, withContext(Dispatchers.IO) { core.allDownloads() })
                     onIdle(transferred)
                     return@launch
                 }

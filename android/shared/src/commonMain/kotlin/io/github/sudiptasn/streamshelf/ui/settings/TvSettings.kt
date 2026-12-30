@@ -104,8 +104,10 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
 
     val gigabytes = { gb: Int -> if (gb == 0) "No limit" else "$gb GB" }
     val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
+    val profilesState by app.profiles.state.collectAsStateWithLifecycle()
+    val activeProfile = profilesState.open
     val rows = listOfNotNull(
-        if (user != null) Setting(Part.Account, user.email, null, House.right, onAccount) else Setting(Part.Account, "Sign in", "Not signed in", House.right, onSignIn),
+        if (user != null) Setting(Part.Account, activeProfile?.name ?: user.email, if (profilesState.several) "Switch profile" else null, House.right, onAccount) else Setting(Part.Account, "Sign in", "Not signed in", House.right, onSignIn),
         Setting(Part.Addons, "Addons", if (addons == 0) "None" else "$addons installed", House.right) { AppLinks.browseAddons() },
         if (folder != null && folderNow != null) Setting(Part.Downloads, "Folder", folderNow.name, House.updown) {
             choice = Choice(
