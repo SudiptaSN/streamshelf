@@ -49,14 +49,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sudiptasn.streamshelf.bridge.DownloadItem
 import io.github.sudiptasn.streamshelf.bridge.DownloadState
+import io.github.sudiptasn.streamshelf.bridge.MetaDetail
 import io.github.sudiptasn.streamshelf.bridge.OfflineEpisode
 import io.github.sudiptasn.streamshelf.bridge.OfflineMovie
 import io.github.sudiptasn.streamshelf.bridge.OfflineShow
 import io.github.sudiptasn.streamshelf.bridge.StorageStats
+import io.github.sudiptasn.streamshelf.ui.detail.TitleCache
 import io.github.sudiptasn.streamshelf.platform.Platform
 import io.github.sudiptasn.streamshelf.player.OtherPlayer
 import io.github.sudiptasn.streamshelf.player.PlayRequest
@@ -1190,37 +1193,32 @@ private fun fileActions(app: AppViewModel, delete: () -> Unit, request: () -> Pl
 
 /** One episode shown on the unified show preview screen (either StreamShelf offline or local file). */
 private sealed class UnifiedEpisode {
-    abstract val season: Int
-    abstract val episode: Int
-    abstract val title: String
-    abstract val sizeBytes: Long
     abstract val key: String
+    abstract val display: ResolvedEpisodeDisplay
 
-    data class Offline(val item: OfflineEpisode) : UnifiedEpisode() {
-        override val season get() = item.season
-        override val episode get() = item.episode
-        override val title get() = item.title
-        override val sizeBytes get() = item.sizeBytes
+    data class Offline(val item: OfflineEpisode, override val display: ResolvedEpisodeDisplay) : UnifiedEpisode() {
         override val key get() = "ep:${item.downloadId}"
     }
 
-    data class Local(val item: io.github.sudiptasn.streamshelf.local.LocalVideoItem) : UnifiedEpisode() {
-        override val season get() = item.parsed.season ?: 1
-        override val episode get() = item.parsed.episode ?: 0
-        override val title get() = item.parsed.title.takeIf { it.isNotBlank() && !it.equals(item.displayTitle, ignoreCase = true) }
-            ?: item.fileName.substringBeforeLast('.')
-        override val sizeBytes get() = item.sizeBytes
+    data class Local(val item: io.github.sudiptasn.streamshelf.local.LocalVideoItem, override val display: ResolvedEpisodeDisplay) : UnifiedEpisode() {
         override val key get() = "loc:${item.uri}"
     }
 }
 
-/** The downloaded AND local episodes of one show, by season. Works completely offline. */
+/** The downloaded AND local episodes of one show, by season. Works offline with local fallback when metadata is unavailable. */
 @Composable
 fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onOpenTitle: (kind: String, metaId: String) -> Unit) {
     val offline by app.offline.collectAsStateWithLifecycle()
     val localLib by app.localLibrary.collectAsStateWithLifecycle()
+    val online by app.online.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PendingDelete?>(null) }
+    var resumeCount by remember { mutableStateOf(0) }
+    var seenPause by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (seenPause) resumeCount++
+        onPauseOrDispose { seenPause = true }
+    }
     val library = offline
     val unifiedShows = remember(library?.shows, localLib.shows) {
         unifyShows(library?.shows.orEmpty(), localLib.shows)
@@ -1230,6 +1228,20 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
     }
     val show = entry?.offlineShow
     val localShow = entry?.localShow
+    val lookupMetaId = show?.metaId ?: localShow?.metaId
+    var resolvedMeta by remember(lookupMetaId, entry?.key) {
+        mutableStateOf<MetaDetail?>(lookupMetaId?.let { TitleCache.details("series", it) })
+    }
+    LaunchedEffect(lookupMetaId, entry?.key, entry?.name, localShow?.year, online, localLib.prefs.matchMetadata, resumeCount) {
+        val current = entry ?: return@LaunchedEffect
+        app.loadShowMeta(
+            metaId = lookupMetaId,
+            fallbackName = current.name,
+            fallbackYear = show?.year ?: localShow?.year,
+            online = online,
+            allowMatch = localLib.prefs.matchMetadata,
+        ) { next -> resolvedMeta = next }
+    }
 
     // The last episode was deleted: nothing left to show (leave once).
     var left by remember { mutableStateOf(false) }
@@ -1252,21 +1264,28 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
         // The name is large at the top of the page: up here only when that has been scrolled away.
         val list = rememberLazyListState()
         val far = with(LocalDensity.current) { 40.dp.toPx() }
-        val groupedSeasons = remember(show, localShow) {
+        val groupedSeasons = remember(show, localShow, resolvedMeta) {
             val all = ArrayList<UnifiedEpisode>()
-            show?.seasons?.forEach { sn -> sn.episodes.forEach { all += UnifiedEpisode.Offline(it) } }
-            localShow?.episodes?.forEach { all += UnifiedEpisode.Local(it) }
-            all.groupBy { it.season }
+            show?.seasons?.forEach { sn ->
+                sn.episodes.forEach { ep ->
+                    all += UnifiedEpisode.Offline(ep, resolveOfflineEpisodeDisplay(ep, resolvedMeta))
+                }
+            }
+            localShow?.episodes?.forEach { item ->
+                all += UnifiedEpisode.Local(item, resolveLocalEpisodeDisplay(item, resolvedMeta))
+            }
+            all.groupBy { it.display.season }
                 .toList()
                 .sortedWith(compareBy({ it.first == 0 }, { it.first }))
                 .map { (season, eps) ->
-                    season to eps.sortedWith(compareBy({ it.episode }, { it.title.lowercase() }))
+                    season to eps.sortedWith(compareBy({ it.display.episode }, { it.display.title.lowercase() }))
                 }
         }
         if (entry == null) {
             LoadingBox()
         } else {
-            val openMetaId = show?.metaId ?: localShow?.metaId
+            val summary = remember(entry, resolvedMeta) { resolveShowSummary(entry, resolvedMeta) }
+            val openMetaId = lookupMetaId ?: resolvedMeta?.id
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = list,
@@ -1275,78 +1294,97 @@ fun OfflineShowScreen(app: AppViewModel, metaId: String, onBack: () -> Unit, onO
                 item(key = "summary", contentType = "summary") {
                     UnifiedShowSummary(
                         entry = entry,
-                        year = show?.year ?: localShow?.year,
-                        description = show?.description,
+                        poster = summary.poster,
+                        year = summary.year,
+                        description = summary.description,
                         canOpenOnline = openMetaId != null,
                         onOpen = { openMetaId?.let { onOpenTitle(show?.kind ?: "series", it) } },
                     )
                 }
-                if (editing) {
-                    item(key = "deleteAll", contentType = "deleteAll") {
-                        TextButton(
-                            onClick = {
-                                pending = PendingDelete(
-                                    "Delete ${entry.name}?",
-                                    "${entry.episodeCount} ${if (entry.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(entry.sizeBytes)}",
-                                ) {
-                                    if (show != null) app.deleteTitle(show.metaId)
-                                    val locUris = localShow?.episodes?.map { it.uri }.orEmpty()
-                                    if (locUris.isNotEmpty()) app.deleteLocalFiles(locUris)
-                                }
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        ) { Text("Delete all episodes", color = shade(Palette.Rose)) }
-                    }
-                }
                 groupedSeasons.forEach { (seasonNum, eps) ->
                     item(key = "season:$seasonNum", contentType = "label") {
-                        val size = eps.sumOf { it.sizeBytes }
-                        SectionLabel(if (seasonNum == 0) "Specials" else "Season $seasonNum") {
-                            Text(formatBytes(size), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint, modifier = Modifier.padding(end = 12.dp))
+                        val size = eps.sumOf { it.display.sizeBytes }
+                        val seasonLabel = if (seasonNum == 0) "Specials" else "Season $seasonNum"
+                        SectionLabel(seasonLabel) {
+                            Text(
+                                formatBytes(size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Palette.TextFaint,
+                                modifier = Modifier.padding(end = if (editing) 4.dp else 12.dp),
+                            )
+                            if (editing) {
+                                val seasonOfflineIds = eps.filterIsInstance<UnifiedEpisode.Offline>().map { it.item.downloadId }
+                                val seasonLocalUris = eps.filterIsInstance<UnifiedEpisode.Local>().map { it.item.uri }
+                                TextButton(
+                                    onClick = {
+                                        pending = PendingDelete(
+                                            "Delete $seasonLabel?",
+                                            "${eps.size} ${if (eps.size == 1) "episode" else "episodes"}, ${formatBytes(size)}",
+                                        ) {
+                                            if (seasonOfflineIds.isNotEmpty()) app.deleteOffline(seasonOfflineIds)
+                                            if (seasonLocalUris.isNotEmpty()) app.deleteLocalFiles(seasonLocalUris)
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete $seasonLabel",
+                                        tint = shade(Palette.Rose),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Delete", color = shade(Palette.Rose), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                }
+                            }
                         }
                     }
                     items(eps, key = { it.key }, contentType = { "episode" }) { ep ->
+                        val d = ep.display
                         when (ep) {
                             is UnifiedEpisode.Offline -> {
                                 val episode = ep.item
                                 val owner = show ?: return@items
+                                val req = episode.playRequest(owner).copy(
+                                    subtitle = "${episodeCode(d.season, d.episode)} - ${d.title}",
+                                    poster = summary.poster ?: owner.posterPath,
+                                )
                                 val delete = {
-                                    pending = PendingDelete("Delete this episode?", "${episodeCode(episode.season, episode.episode)} - ${episode.title}, ${formatBytes(episode.sizeBytes)}") {
+                                    pending = PendingDelete("Delete this episode?", "${episodeCode(d.season, d.episode)} - ${d.title}, ${formatBytes(d.sizeBytes)}") {
                                         app.deleteOffline(listOf(episode.downloadId))
                                     }
                                 }
-                                OfflineEpisodeRow(
-                                    episode = episode,
-                                    showPicture = owner.posterPath,
+                                ShowEpisodeRow(
+                                    display = d,
+                                    showPicture = summary.poster ?: owner.posterPath,
                                     editing = editing,
-                                    onClick = { PlayerLauncher.play(episode.playRequest(owner)) },
-                                    menu = rememberRowMenu(fileActions(app, delete) { episode.playRequest(owner) }),
+                                    onClick = { PlayerLauncher.play(req) },
+                                    menu = rememberRowMenu(fileActions(app, delete) { req }),
                                     onDelete = delete,
                                 )
                             }
                             is UnifiedEpisode.Local -> {
                                 val item = ep.item
+                                val code = episodeCode(d.season, d.episode.takeIf { d.showNumber })
                                 val deleteLocal = {
-                                    pending = PendingDelete("Delete this local episode?", "${episodeCode(ep.season, ep.episode) ?: ""} ${ep.title}, ${formatBytes(item.sizeBytes)}".trim()) {
+                                    pending = PendingDelete("Delete this local episode?", "${code.orEmpty()} ${d.title}, ${formatBytes(d.sizeBytes)}".trim()) {
                                         app.deleteLocalFiles(listOf(item.uri))
                                     }
                                 }
                                 val req = PlayRequest(
                                     url = item.uri,
                                     title = entry.name,
-                                    subtitle = listOfNotNull(episodeCode(ep.season, ep.episode.takeIf { it > 0 }), ep.title).joinToString(" - "),
+                                    subtitle = listOfNotNull(code, d.title).joinToString(" - "),
                                     kind = "series",
                                     metaId = openMetaId ?: entry.key,
-                                    videoId = item.videoId,
-                                    poster = entry.poster,
+                                    videoId = d.videoId,
+                                    poster = summary.poster,
                                     season = item.parsed.season,
                                     episode = item.parsed.episode,
                                 )
-                                LocalEpisodeRow(
-                                    number = ep.episode.takeIf { it > 0 },
-                                    title = ep.title,
-                                    sizeBytes = item.sizeBytes,
-                                    showPicture = entry.poster,
+                                ShowEpisodeRow(
+                                    display = d,
+                                    showPicture = summary.poster,
                                     editing = editing,
                                     onClick = { PlayerLauncher.play(req) },
                                     menu = rememberRowMenu(fileActions(app, deleteLocal) { req }),
@@ -1383,6 +1421,7 @@ internal fun OfflineEpisode.playRequest(show: OfflineShow) = PlayRequest(
 @Composable
 private fun UnifiedShowSummary(
     entry: UnifiedShowEntry,
+    poster: String?,
     year: Int?,
     description: String?,
     canOpenOnline: Boolean,
@@ -1396,7 +1435,7 @@ private fun UnifiedShowSummary(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(posterThumbUrl(entry.poster), entry.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false, fallbackSource = entry.poster)
+        Artwork(posterThumbUrl(poster), entry.name, Modifier.width(92.dp).aspectRatio(2f / 3f).clip(MaterialTheme.shapes.small), showTitle = false, fallbackSource = poster)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(listOfNotNull(entry.name, year?.let { "($it)" }).joinToString(" "), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = buildString {
@@ -1415,57 +1454,46 @@ private fun UnifiedShowSummary(
 }
 
 @Composable
-private fun LocalEpisodeRow(
-    number: Int?,
-    title: String,
-    sizeBytes: Long,
+private fun ShowEpisodeRow(
+    display: ResolvedEpisodeDisplay,
     showPicture: String?,
     editing: Boolean,
     onClick: () -> Unit,
     menu: RowMenu,
     onDelete: () -> Unit,
 ) {
+    val label = if (display.showNumber) "${display.episode}. ${display.title}" else display.title
+    val description = if (display.showNumber) "episode ${display.episode}, ${display.title}" else display.title
     Row(
         Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.extraSmall)) {
-            EpisodeArtwork(null, showPicture, title, Modifier.fillMaxSize(), number = number?.toString())
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(if (number != null) "$number. $title" else title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${formatBytes(sizeBytes)}  ·  Local", style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
-        }
-        if (editing) {
-            IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete $title", tint = shade(Palette.Rose)) }
-        } else {
-            RowMenuButton(menu, title)
-        }
-    }
-}
-
-@Composable
-private fun OfflineEpisodeRow(episode: OfflineEpisode, showPicture: String?, editing: Boolean, onClick: () -> Unit, menu: RowMenu, onDelete: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickableWithMenu(menu, onClick = onClick).padding(start = PageSide, end = PageSide - 12.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.extraSmall)) {
-            EpisodeArtwork(episode.thumbnailPath, showPicture, episode.episode.toString(), Modifier.fillMaxSize(), number = episode.episode.toString())
-            if (episode.watched) {
+            EpisodeArtwork(
+                display.thumbnail,
+                showPicture,
+                display.title,
+                Modifier.fillMaxSize(),
+                number = if (display.showNumber) display.episode.toString() else null,
+            )
+            if (display.watched) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = "Watched", tint = Palette.Amber, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp))
-            } else if (episode.durationMs > 0 && episode.positionMs > 0) {
-                ThinProgress(episode.positionMs.toFloat() / episode.durationMs, Modifier.align(Alignment.BottomCenter))
+            } else if (display.progress > 0f) {
+                ThinProgress(display.progress, Modifier.align(Alignment.BottomCenter))
             }
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("${episode.episode}. ${episode.title}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(formatBytes(episode.sizeBytes), style = MaterialTheme.typography.labelSmall, color = Palette.TextFaint)
+            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (display.isLocal) "${formatBytes(display.sizeBytes)}  ·  Local" else formatBytes(display.sizeBytes),
+                style = MaterialTheme.typography.labelSmall,
+                color = Palette.TextFaint,
+            )
         }
         if (editing) {
-            IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete episode ${episode.episode}, ${episode.title}", tint = shade(Palette.Rose)) }
+            IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete $description", tint = shade(Palette.Rose)) }
         } else {
-            RowMenuButton(menu, "episode ${episode.episode}, ${episode.title}")
+            RowMenuButton(menu, description)
         }
     }
 }

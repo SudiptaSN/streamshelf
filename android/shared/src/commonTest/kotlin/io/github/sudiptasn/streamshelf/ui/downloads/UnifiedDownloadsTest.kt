@@ -2,10 +2,12 @@ package io.github.sudiptasn.streamshelf.ui.downloads
 
 import io.github.sudiptasn.streamshelf.bridge.DownloadItem
 import io.github.sudiptasn.streamshelf.bridge.DownloadState
+import io.github.sudiptasn.streamshelf.bridge.MetaDetail
 import io.github.sudiptasn.streamshelf.bridge.OfflineEpisode
 import io.github.sudiptasn.streamshelf.bridge.OfflineMovie
 import io.github.sudiptasn.streamshelf.bridge.OfflineSeason
 import io.github.sudiptasn.streamshelf.bridge.OfflineShow
+import io.github.sudiptasn.streamshelf.bridge.Video
 import io.github.sudiptasn.streamshelf.local.LocalLibraryState
 import io.github.sudiptasn.streamshelf.local.LocalShowGroup
 import io.github.sudiptasn.streamshelf.local.LocalVideoItem
@@ -279,5 +281,107 @@ class UnifiedDownloadsTest {
         assertEquals(1, dune.movies.size)
         assertEquals(1, dune.localMovies.size)
         assertTrue(entries.any { it is UnifiedMovieEntry.LocalSingle && it.movie.metaId == "tt1375666" })
+    }
+
+    @Test
+    fun resolveLocalAndOfflineEpisodeDisplayEnrichesFromMetaAndFallsBackCleanly() {
+        val localEp = LocalVideoItem(
+            uri = "/local/Friends.S06E01.1080p.mkv",
+            fileName = "Friends.S06E01.1080p.mkv",
+            relativePath = "Shows/Friends/Season 06/Friends.S06E01.1080p.mkv",
+            sizeBytes = 600_000L,
+            root = "/local",
+            parsed = ParsedMedia(title = "Friends", year = 1994, isSeries = true, season = 6, episode = 1),
+            metaId = "tt0108778",
+            matchedKind = "series",
+            displayTitle = "Friends",
+            description = "Cached local overview",
+        )
+        val localShow = LocalShowGroup(
+            key = "tt0108778",
+            metaId = "tt0108778",
+            name = "Friends",
+            year = 1994,
+            poster = null,
+            totalBytes = 600_000L,
+            episodes = listOf(localEp),
+            description = "Cached local overview",
+        )
+        val entry = unifyShows(emptyList(), listOf(localShow)).single()
+        val meta = MetaDetail(
+            id = "tt0108778",
+            kind = "series",
+            name = "Friends",
+            poster = "https://images.example/friends.jpg",
+            background = null,
+            logo = null,
+            description = "Six friends navigate life in New York.",
+            releaseInfo = "1994-2004",
+            year = 1994,
+            runtime = null,
+            imdbRating = null,
+            genres = emptyList(),
+            cast = emptyList(),
+            directors = emptyList(),
+            videos = listOf(
+                Video(
+                    id = "tt0108778:6:1",
+                    title = "The One After Vegas",
+                    season = 6,
+                    episode = 1,
+                    released = null,
+                    overview = "Ross and Rachel wake up married.",
+                    thumbnail = "https://episodes.example/s6e1.jpg",
+                    watched = true,
+                    progress = 0.5f,
+                ),
+            ),
+            defaultVideoId = null,
+            inLibrary = true,
+            watched = false,
+            resumeVideoId = null,
+            resumePositionMs = 0,
+        )
+
+        val richSummary = resolveShowSummary(entry, meta)
+        assertEquals("https://images.example/friends.jpg", richSummary.poster)
+        assertEquals("Six friends navigate life in New York.", richSummary.description)
+
+        val fallbackSummary = resolveShowSummary(entry, null)
+        assertEquals("Cached local overview", fallbackSummary.description)
+
+        val richLocal = resolveLocalEpisodeDisplay(localEp, meta)
+        assertEquals("The One After Vegas", richLocal.title)
+        assertEquals("https://episodes.example/s6e1.jpg", richLocal.thumbnail)
+        assertEquals("Ross and Rachel wake up married.", richLocal.overview)
+        assertTrue(richLocal.watched)
+        assertEquals(0f, richLocal.progress)
+        assertTrue(richLocal.showNumber)
+
+        val fallbackLocal = resolveLocalEpisodeDisplay(localEp, null)
+        assertEquals("Friends.S06E01.1080p", fallbackLocal.title)
+        assertEquals(null, fallbackLocal.thumbnail)
+        assertTrue(!fallbackLocal.watched)
+
+        val offlineEp = OfflineEpisode(
+            downloadId = "d1",
+            videoId = "tt0108778:6:1",
+            season = 6,
+            episode = 1,
+            title = "",
+            overview = null,
+            thumbnailPath = null,
+            filePath = "/dl/Friends.S06E01.mkv",
+            sizeBytes = 700_000L,
+            positionMs = 300_000L,
+            durationMs = 1_200_000L,
+            watched = false,
+            completedAt = 1L,
+        )
+        val enrichedOffline = resolveOfflineEpisodeDisplay(offlineEp, meta)
+        assertEquals("The One After Vegas", enrichedOffline.title)
+        assertEquals("https://episodes.example/s6e1.jpg", enrichedOffline.thumbnail)
+        assertEquals(0.25f, enrichedOffline.progress)
+        assertTrue(!enrichedOffline.watched)
     }
 }

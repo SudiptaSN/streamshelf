@@ -1,5 +1,7 @@
 package io.github.sudiptasn.streamshelf.ui.downloads
 
+import io.github.sudiptasn.streamshelf.bridge.MetaDetail
+import io.github.sudiptasn.streamshelf.bridge.OfflineEpisode
 import io.github.sudiptasn.streamshelf.bridge.OfflineMovie
 import io.github.sudiptasn.streamshelf.bridge.OfflineShow
 import io.github.sudiptasn.streamshelf.local.LocalLibraryState
@@ -303,4 +305,95 @@ internal fun pruneLocalLibrary(
 
     return if (remainingMovies.size == state.movies.size && remainingShows == state.shows) state
     else state.copy(shows = remainingShows, movies = remainingMovies)
+}
+
+internal data class ResolvedEpisodeDisplay(
+    val season: Int,
+    val episode: Int,
+    val showNumber: Boolean,
+    val title: String,
+    val overview: String?,
+    val thumbnail: String?,
+    val watched: Boolean,
+    val progress: Float,
+    val sizeBytes: Long,
+    val videoId: String,
+    val isLocal: Boolean,
+)
+
+internal data class ResolvedShowSummary(
+    val poster: String?,
+    val year: Int?,
+    val description: String?,
+)
+
+/**
+ * Picks the best show poster, year, and overview for [OfflineShowScreen]: prefers in-app offline
+ * info, enriches from Stremio [meta], and falls back to scanned [UnifiedShowEntry.localShow] data.
+ */
+internal fun resolveShowSummary(
+    entry: UnifiedShowEntry,
+    meta: MetaDetail?,
+): ResolvedShowSummary = ResolvedShowSummary(
+    poster = entry.poster?.takeIf { it.isNotBlank() } ?: meta?.poster?.takeIf { it.isNotBlank() },
+    year = entry.offlineShow?.year ?: meta?.year ?: entry.localShow?.year,
+    description = entry.offlineShow?.description?.takeIf { it.isNotBlank() }
+        ?: meta?.description?.takeIf { it.isNotBlank() }
+        ?: entry.localShow?.description?.takeIf { it.isNotBlank() },
+)
+
+/** Enriches a local episode row with [meta] when available, keeping parsed/filename fallback otherwise. */
+internal fun resolveLocalEpisodeDisplay(
+    item: LocalVideoItem,
+    meta: MetaDetail?,
+): ResolvedEpisodeDisplay {
+    val season = item.parsed.season ?: 1
+    val epNum = item.parsed.episode
+    val metaEp = if (epNum != null) {
+        meta?.videos?.firstOrNull { it.season == season && it.episode == epNum }
+    } else null
+    val fallbackTitle = item.parsed.title
+        .takeIf { it.isNotBlank() && !it.equals(item.displayTitle, ignoreCase = true) }
+        ?: item.fileName.substringBeforeLast('.')
+    val watched = metaEp?.watched == true
+    val progress = if (watched) 0f else (metaEp?.progress ?: 0f).coerceIn(0f, 1f)
+    return ResolvedEpisodeDisplay(
+        season = season,
+        episode = epNum ?: 0,
+        showNumber = epNum != null && epNum > 0,
+        title = metaEp?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle,
+        overview = metaEp?.overview?.takeIf { it.isNotBlank() },
+        thumbnail = metaEp?.thumbnail?.takeIf { it.isNotBlank() },
+        watched = watched,
+        progress = progress,
+        sizeBytes = item.sizeBytes,
+        videoId = metaEp?.id?.takeIf { it.isNotBlank() } ?: item.videoId,
+        isLocal = true,
+    )
+}
+
+/** Formats an in-app downloaded episode row, falling back to [meta] for missing title/thumbnail/overview. */
+internal fun resolveOfflineEpisodeDisplay(
+    episode: OfflineEpisode,
+    meta: MetaDetail?,
+): ResolvedEpisodeDisplay {
+    val metaEp = meta?.videos?.firstOrNull { it.season == episode.season && it.episode == episode.episode }
+    val progress = if (episode.durationMs > 0 && episode.positionMs > 0 && !episode.watched) {
+        (episode.positionMs.toFloat() / episode.durationMs).coerceIn(0f, 1f)
+    } else 0f
+    return ResolvedEpisodeDisplay(
+        season = episode.season,
+        episode = episode.episode,
+        showNumber = true,
+        title = episode.title.takeIf { it.isNotBlank() }
+            ?: metaEp?.title?.takeIf { it.isNotBlank() }
+            ?: "Episode ${episode.episode}",
+        overview = episode.overview?.takeIf { it.isNotBlank() } ?: metaEp?.overview?.takeIf { it.isNotBlank() },
+        thumbnail = episode.thumbnailPath?.takeIf { it.isNotBlank() } ?: metaEp?.thumbnail?.takeIf { it.isNotBlank() },
+        watched = episode.watched,
+        progress = progress,
+        sizeBytes = episode.sizeBytes,
+        videoId = episode.videoId,
+        isLocal = false,
+    )
 }

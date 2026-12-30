@@ -39,6 +39,7 @@ data class LocalShowGroup(
     val poster: String?,
     val totalBytes: Long,
     val episodes: List<LocalVideoItem>,
+    val description: String? = null,
 )
 
 /** Settings for read-only pre-downloaded local media scanning. */
@@ -191,6 +192,7 @@ object LocalLibraryScanner {
                     poster = sorted.firstNotNullOfOrNull { it.poster },
                     totalBytes = sorted.sumOf { it.sizeBytes },
                     episodes = sorted,
+                    description = sorted.firstNotNullOfOrNull { it.description },
                 )
             }
             .sortedBy { it.name.lowercase() }
@@ -207,6 +209,9 @@ object LocalLibraryScanner {
             null
         } else if (store.hasCachedEntry(cacheKey)) {
             store.getCachedMatch(cacheKey)
+        } else if (!Platform.current.isOnline()) {
+            // Avoid permanently caching a miss while offline so the next online scan matches cleanly.
+            null
         } else {
             runCatching { Platform.current.matchCinemeta(parsed.title, parsed.isSeries, parsed.year) }
                 .getOrNull()

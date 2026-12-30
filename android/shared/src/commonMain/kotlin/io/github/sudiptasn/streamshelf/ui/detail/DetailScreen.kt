@@ -532,13 +532,13 @@ class DetailViewModel : ViewModel() {
         }
     }
 
-    /** Marks an episode ([video]) or the movie (null) as watched or not. Shown at once, undone if it fails. */
-    fun setWatched(video: Video?, watched: Boolean, onError: (String) -> Unit) {
+    /** Marks an episode ([video]) or the movie (null) as watched or not. Shown at once, undone if it fails. Returns true if applied. */
+    fun setWatched(video: Video?, watched: Boolean, onError: (String) -> Unit): Boolean {
         if (IncognitoState.isEnabled()) {
             onError("Incognito mode is on — watched marks are paused")
-            return
+            return false
         }
-        val meta = _state.value.meta ?: return
+        val meta = _state.value.meta ?: return false
         val videoId = video?.id ?: meta.defaultVideoId ?: meta.id
         val before = marks.put(videoId, watched)
         showMarks(meta.id, mapOf(videoId to watched), movie = video == null)
@@ -552,6 +552,7 @@ class DetailViewModel : ViewModel() {
                 onError(t.userMessage())
             }
         }
+        return true
     }
 
     /** Marks several episodes at once (`WatchedCheck`): a season, all up to one. Shown at once, undone if it fails. */
@@ -561,7 +562,7 @@ class DetailViewModel : ViewModel() {
             return
         }
         val meta = _state.value.meta ?: return
-        videos.singleOrNull()?.let { return setWatched(it, watched, onError) }
+        videos.singleOrNull()?.let { setWatched(it, watched, onError); return }
         val before = videos.associate { it.id to marks.put(it.id, watched) }
         showMarks(meta.id, videos.associate { it.id to watched }, movie = false)
         viewModelScope.launch {
@@ -664,7 +665,32 @@ fun DetailScreen(
     var similar by remember(id) { mutableStateOf<List<io.github.sudiptasn.streamshelf.platform.SimilarItem>>(emptyList()) }
     var movieCollection by remember(id) { mutableStateOf<io.github.sudiptasn.streamshelf.platform.MovieCollectionInfo?>(null) }
     var watchedDialog by remember(id) { mutableStateOf(false) }
+    var pendingUnwatch by remember(id) { mutableStateOf<Pair<String, List<Video>>?>(null) }
     var showTrailer by remember(id) { mutableStateOf(false) }
+    val handleEpisodeMark: (List<Video>, Boolean) -> Unit = { videos, watched ->
+        val single = if (!watched) videos.singleOrNull() else null
+        when {
+            single != null -> {
+                if (vm.setWatched(single, false, app::say)) {
+                    val epTag = single.episode?.let { "E${it.toString().padStart(2, '0')}" }
+                        ?: single.title.ifBlank { "episode" }
+                    app.sayWithUndo("Marked $epTag unwatched") {
+                        vm.setWatched(single, true, app::say)
+                    }
+                }
+            }
+            !watched && videos.size > 1 -> {
+                val seasonsIn = videos.mapNotNull { it.season }.distinct()
+                val label = when {
+                    seasonsIn.size == 1 && seasonsIn.single() == 0 -> "Specials"
+                    seasonsIn.size == 1 -> "Season ${seasonsIn.single()}"
+                    else -> "whole show"
+                }
+                pendingUnwatch = label to videos
+            }
+            else -> vm.setWatched(videos, watched, app::say)
+        }
+    }
     var seasonPlan by remember(id) { mutableStateOf<AppViewModel.SeasonDownloadPlan?>(null) }
     val detailScope = rememberCoroutineScope()
     val detailContext = LocalPlatformContext.current
@@ -1006,7 +1032,7 @@ fun DetailScreen(
                         else -> null
                     }
                     val marks = remember(meta.videos, video) { if (fromDevice) emptyList() else markChoices(meta.videos, video, now) }
-                    EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = House.download) { fetchEpisode(video) } }) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { vm.setWatched(it.videos, it.watched, app::say) } })
+                    EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = House.download) { fetchEpisode(video) } }) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { handleEpisodeMark(it.videos, it.watched) } })
                 },
                 onEpisode = openEpisode,
             ) else
@@ -1130,7 +1156,9 @@ fun DetailScreen(
                                     selected = seasonAllWatched,
                                     onClick = {
                                         if (seasonAllWatched) {
-                                            vm.setWatched(state.episodes.filter { it.watched }, false, app::say)
+                                            val toUnwatch = state.episodes.filter { it.watched }
+                                            val seasonLabel = if (curSeason == 0) "Specials" else "Season $curSeason"
+                                            if (toUnwatch.isNotEmpty()) pendingUnwatch = seasonLabel to toUnwatch
                                         } else {
                                             val toMark = seasonReleased.filter { !it.watched }
                                             if (toMark.isNotEmpty()) vm.setWatched(toMark, true, app::say)
@@ -1185,7 +1213,7 @@ fun DetailScreen(
                         queued = queueByVideo[video.id],
                         offline = file,
                         onClick = { openEpisode(video) },
-                        watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, { videos, watched -> vm.setWatched(videos, watched, app::say) }, size = 36.dp) }),
+                        watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, handleEpisodeMark, size = 36.dp) }),
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
                         blurSpoiler = feedPrefs.blurUnwatchedThumbs && !video.watched,
@@ -1257,7 +1285,7 @@ fun DetailScreen(
                     if (seasonLabel != null && seasonDone.isNotEmpty()) {
                         BatchWatchedOption("Mark $seasonLabel as unwatched", "${seasonDone.size} episodes") {
                             watchedDialog = false
-                            vm.setWatched(seasonDone, false, app::say)
+                            pendingUnwatch = seasonLabel to seasonDone
                         }
                     }
                     if (showOpen.isNotEmpty()) {
@@ -1269,13 +1297,40 @@ fun DetailScreen(
                     if (showDone.isNotEmpty()) {
                         BatchWatchedOption("Mark whole show as unwatched", "${showDone.size} episodes") {
                             watchedDialog = false
-                            vm.setWatched(showDone, false, app::say)
+                            pendingUnwatch = "whole show" to showDone
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { watchedDialog = false }) { Text("Close", color = shade(Palette.TextDim)) }
+            },
+        )
+    }
+
+    val confirmUnwatch = pendingUnwatch
+    if (confirmUnwatch != null) {
+        val (targetLabel, targetVideos) = confirmUnwatch
+        val count = targetVideos.size
+        AlertDialog(
+            onDismissRequest = { pendingUnwatch = null },
+            containerColor = Palette.DialogSurface,
+            title = { Text("Mark $targetLabel as unwatched?") },
+            text = {
+                Text("This clears watched status for $count ${if (count == 1) "episode" else "episodes"}.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingUnwatch = null
+                    vm.setWatched(targetVideos, false, app::say)
+                }) {
+                    Text("Unwatch", color = shade(Palette.Rose))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUnwatch = null }) {
+                    Text("Cancel", color = shade(Palette.TextDim))
+                }
             },
         )
     }

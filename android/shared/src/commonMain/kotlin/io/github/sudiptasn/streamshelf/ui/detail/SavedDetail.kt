@@ -154,7 +154,7 @@ fun savedDetailOf(
             }
         return MetaDetail(
             id = metaId, kind = "series", name = show.name,
-            poster = show.poster, background = null, logo = null, description = null,
+            poster = show.poster, background = null, logo = null, description = show.description,
             releaseInfo = show.year?.toString(), year = show.year, runtime = null, imdbRating = null,
             genres = emptyList(), cast = emptyList(), directors = emptyList(),
             videos = videos, defaultVideoId = null,

@@ -47,8 +47,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
@@ -227,7 +229,15 @@ fun StreamShelfRoot(startRoute: String? = null) {
             .collectAsStateWithLifecycle(activeDownloads(app.downloads.value))
         val snackbar = remember { SnackbarHostState() }
         LaunchedEffect(Unit) {
-            app.messages.collect { snackbar.showSnackbar(it) }
+            app.notices.collectLatest { notice ->
+                snackbar.currentSnackbarData?.dismiss()
+                val result = snackbar.showSnackbar(
+                    message = notice.message,
+                    actionLabel = notice.actionLabel,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) notice.onAction?.invoke()
+            }
         }
         // The first start: the welcome page in place of the app. Nothing is shown until it is known whether it is one.
         // A link or a notification that started the app is taken up afterwards.

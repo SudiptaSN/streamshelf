@@ -77,6 +77,12 @@ import kotlinx.coroutines.withContext
 
 data class OfflineFile(val downloadId: String, val filePath: String)
 
+data class SnackbarNotice(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+)
+
 fun offlineKey(metaId: String, videoId: String) = "$metaId|$videoId"
 
 /**
@@ -128,6 +134,9 @@ class AppViewModel : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages
+
+    private val _notices = MutableSharedFlow<SnackbarNotice>(extraBufferCapacity = 8)
+    val notices: SharedFlow<SnackbarNotice> = _notices
 
     /**
      * Download id -> `DownloadItem.streamKey`, of every download seen in the queue since the app
@@ -317,6 +326,12 @@ class AppViewModel : ViewModel() {
 
     fun say(message: String) {
         _messages.tryEmit(message)
+        _notices.tryEmit(SnackbarNotice(message))
+    }
+
+    fun sayWithUndo(message: String, undoLabel: String = "Undo", onUndo: () -> Unit) {
+        _messages.tryEmit(message)
+        _notices.tryEmit(SnackbarNotice(message = message, actionLabel = undoLabel, onAction = onUndo))
     }
 
     /** Runs a core call off the main thread; a failure becomes a snackbar message. */
@@ -786,6 +801,76 @@ class AppViewModel : ViewModel() {
                 val failed = uris.distinct().size - deleted.size
                 say("Deleted ${deleted.size}, $failed failed: $firstError")
             }
+        }
+    }
+
+    /**
+     * Loads series [MetaDetail] for [OfflineShowScreen] using the same sources as [DetailScreen]:
+     * in-memory [TitleCache], saved offline metadata, and online addons when available.
+     * When [metaId] is null and [allowMatch] is true while online, performs a read-only Cinemeta
+     * lookup by [fallbackName]/[fallbackYear].
+     */
+    suspend fun loadShowMeta(
+        metaId: String?,
+        fallbackName: String,
+        fallbackYear: Int?,
+        online: Boolean,
+        allowMatch: Boolean,
+        onUpdate: (MetaDetail) -> Unit,
+    ) {
+        var resolvedId = metaId?.takeIf { it.isNotBlank() }
+        var fallbackMatch: CinemetaMatch? = null
+        if (resolvedId == null && allowMatch && online && fallbackName.trim().length >= 2) {
+            fallbackMatch = runCatching {
+                Platform.current.matchCinemeta(fallbackName.trim(), isSeries = true, year = fallbackYear)
+            }.getOrElse { if (it is CancellationException) throw it else null }
+            resolvedId = fallbackMatch?.id
+        }
+        val targetId = resolvedId ?: return
+        val cached = io.github.sudiptasn.streamshelf.ui.detail.TitleCache.details("series", targetId)
+        if (cached != null) {
+            onUpdate(cached)
+        } else {
+            val saved = runCatching {
+                withContext(ioDispatcher) { CoreProvider.await().savedMeta("series", targetId) }
+            }.getOrElse { if (it is CancellationException) throw it else null }
+            if (saved != null) onUpdate(saved)
+        }
+        if (online) {
+            val fresh = runCatching {
+                CoreProvider.await().meta("series", targetId)
+            }.getOrElse { if (it is CancellationException) throw it else null }
+            if (fresh != null) {
+                io.github.sudiptasn.streamshelf.ui.detail.TitleCache.loaded("series", targetId, fresh)
+                onUpdate(fresh)
+                return
+            }
+        }
+        if (cached == null && fallbackMatch != null) {
+            onUpdate(
+                MetaDetail(
+                    id = fallbackMatch.id,
+                    kind = "series",
+                    name = fallbackMatch.name,
+                    poster = fallbackMatch.poster,
+                    background = null,
+                    logo = null,
+                    description = fallbackMatch.description,
+                    releaseInfo = fallbackMatch.year?.toString(),
+                    year = fallbackMatch.year,
+                    runtime = null,
+                    imdbRating = null,
+                    genres = emptyList(),
+                    cast = emptyList(),
+                    directors = emptyList(),
+                    videos = emptyList(),
+                    defaultVideoId = null,
+                    inLibrary = false,
+                    watched = false,
+                    resumeVideoId = null,
+                    resumePositionMs = 0,
+                ),
+            )
         }
     }
 
