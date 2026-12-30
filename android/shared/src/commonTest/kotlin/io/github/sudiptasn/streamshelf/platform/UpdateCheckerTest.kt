@@ -1,5 +1,7 @@
 package io.github.sudiptasn.streamshelf.platform
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -82,5 +84,69 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.shouldShowPrompt(info, "1.0.1", ignoredVersion = "v1.0.2", manual = true))
         assertTrue(UpdateChecker.shouldShowPrompt(info, "1.0.1", ignoredVersion = "v1.0.1", manual = false))
         assertFalse(UpdateChecker.shouldShowPrompt(info, "1.0.2", ignoredVersion = "", manual = true))
+    }
+
+    @Test
+    fun cancelledDownloadCannotOverwriteRetryStateOrProgress() = runBlocking {
+        UpdateState.resetForTest()
+        val info = UpdateInfo(
+            tagName = "v1.0.5",
+            version = "1.0.5",
+            title = "StreamShelf v1.0.5",
+            notes = "Retry test",
+            htmlUrl = "https://github.com/SudiptaSN/streamshelf/releases/tag/v1.0.5",
+            apkUrl = "https://github.com/SudiptaSN/streamshelf/releases/download/v1.0.5/app.apk",
+            apkSizeBytes = 100L,
+        )
+        val firstStarted = CompletableDeferred<Unit>()
+        val firstGate = CompletableDeferred<Unit>()
+        var firstProgress: ((Long, Long, Long) -> Unit)? = null
+
+        // Attempt 1 hangs and tries to emit stale progress/failure after being cancelled.
+        val job1 = UpdateState.startDownloadInternal(
+            info = info,
+            downloader = { _, _, _, onProgress ->
+                firstProgress = onProgress
+                firstStarted.complete(Unit)
+                firstGate.await()
+                onProgress(50L, 100L, 10L)
+                Result.failure(IllegalStateException("stale failure"))
+            },
+            hasPermission = { false },
+            installer = { null },
+            coroutineScope = this,
+        )
+        firstStarted.await()
+        UpdateState.cancelDownload()
+        assertEquals(AppUpdatePhase.Idle, UpdateState.phase.value)
+
+        // Start retry (attempt 2) and emit stale progress from attempt 1 while attempt 2 is active.
+        val secondStarted = CompletableDeferred<Unit>()
+        val secondGate = CompletableDeferred<Unit>()
+        val job2 = UpdateState.startDownloadInternal(
+            info = info,
+            downloader = { _, _, _, onProgress ->
+                onProgress(20L, 100L, 5L)
+                secondStarted.complete(Unit)
+                secondGate.await()
+                Result.success("/tmp/update-2.apk")
+            },
+            hasPermission = { false },
+            installer = { null },
+            coroutineScope = this,
+        )
+        secondStarted.await()
+        firstProgress?.invoke(99L, 100L, 99L)
+        firstGate.complete(Unit)
+        job1?.join()
+
+        // Stale progress from attempt 1 must not clobber attempt 2.
+        val duringRetry = UpdateState.phase.value
+        assertTrue(duringRetry is AppUpdatePhase.Downloading && duringRetry.downloadedBytes == 20L)
+
+        secondGate.complete(Unit)
+        job2?.join()
+        assertEquals(AppUpdatePhase.Ready("/tmp/update-2.apk"), UpdateState.phase.value)
+        UpdateState.resetForTest()
     }
 }

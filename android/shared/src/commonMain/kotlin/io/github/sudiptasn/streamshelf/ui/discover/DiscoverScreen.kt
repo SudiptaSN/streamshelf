@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import io.github.sudiptasn.streamshelf.ui.common.picturesAheadGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -340,6 +342,7 @@ fun DiscoverScreen(
                     columns = GridCells.Adaptive(108.dp),
                     modifier = Modifier.fillMaxSize(),
                     state = gridState,
+                    cacheWindow = picturesAheadGrid(gridState),
                     contentPadding = PaddingValues(start = PageSide, end = PageSide, top = if (pinned) 0.dp else topPad, bottom = bottomPad + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),

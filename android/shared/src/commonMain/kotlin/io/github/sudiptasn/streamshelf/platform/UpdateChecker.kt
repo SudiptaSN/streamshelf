@@ -1,5 +1,7 @@
 package io.github.sudiptasn.streamshelf.platform
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -269,7 +271,10 @@ object UpdateState {
     private const val KEY_IGNORED_VERSION = "ignored_version"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = SynchronizedObject()
     private var downloadJob: Job? = null
+    private var downloadAttempt = 0L
+    private var activeTag: String? = null
 
     @kotlin.concurrent.Volatile
     private var loaded = false
@@ -333,65 +338,186 @@ object UpdateState {
     }
 
     fun showAvailableDialog() {
-        _available.value?.let { _dialogRelease.value = it }
+        _available.value?.let {
+            syncReleaseTag(it.tagName)
+            _dialogRelease.value = it
+        }
+    }
+
+    private fun syncReleaseTag(tagName: String) = synchronized(lock) {
+        if (activeTag != null && activeTag != tagName) {
+            val isBusy = _phase.value is AppUpdatePhase.Downloading || _phase.value is AppUpdatePhase.Verifying
+            if (!isBusy) {
+                activeTag = tagName
+                _phase.value = AppUpdatePhase.Idle
+            }
+        }
+    }
+
+    internal fun isCurrentAttempt(attempt: Long): Boolean = synchronized(lock) {
+        attempt == downloadAttempt
     }
 
     fun startDownloadAndInstall(info: UpdateInfo) {
+        val platform = Platform.current
+        startDownloadInternal(
+            info = info,
+            downloader = { url, expectedSize, expectedSha, onProgress ->
+                platform.downloadUpdateApk(
+                    url = url,
+                    expectedSizeBytes = expectedSize,
+                    expectedSha256 = expectedSha,
+                    onProgress = onProgress,
+                )
+            },
+            hasPermission = { platform.hasInstallPermission() },
+            installer = { path -> platform.installUpdateApk(path) },
+        )
+    }
+
+    internal fun startDownloadInternal(
+        info: UpdateInfo,
+        downloader: suspend (
+            url: String,
+            expectedSizeBytes: Long,
+            expectedSha256: String?,
+            onProgress: (Long, Long, Long) -> Unit,
+        ) -> Result<String>,
+        hasPermission: () -> Boolean,
+        installer: (String) -> String?,
+        coroutineScope: CoroutineScope = scope,
+    ): Job? {
         val url = info.apkUrl ?: run {
-            _phase.value = AppUpdatePhase.Failed("No APK asset attached to ${info.tagName}.")
-            return
+            synchronized(lock) {
+                downloadAttempt++
+                val prev = downloadJob
+                downloadJob = null
+                activeTag = info.tagName
+                _phase.value = AppUpdatePhase.Failed("No APK asset attached to ${info.tagName}.")
+                prev
+            }?.cancel()
+            return null
         }
-        downloadJob?.cancel()
-        _phase.value = AppUpdatePhase.Downloading(0L, info.apkSizeBytes, 0L)
-        downloadJob = scope.launch {
-            val platform = Platform.current
-            val res = platform.downloadUpdateApk(
-                url = url,
-                expectedSizeBytes = info.apkSizeBytes,
-                expectedSha256 = info.apkSha256,
-                onProgress = { downloaded, total, speed ->
-                    if (total > 0L && downloaded >= total) {
-                        _phase.value = AppUpdatePhase.Verifying
-                    } else {
-                        _phase.value = AppUpdatePhase.Downloading(downloaded, total, speed)
+        val (attempt, prevJob) = synchronized(lock) {
+            val next = ++downloadAttempt
+            val prev = downloadJob
+            downloadJob = null
+            activeTag = info.tagName
+            _phase.value = AppUpdatePhase.Downloading(0L, info.apkSizeBytes, 0L)
+            next to prev
+        }
+        prevJob?.cancel()
+        val job = coroutineScope.launch {
+            try {
+                val res = downloader(
+                    url,
+                    info.apkSizeBytes,
+                    info.apkSha256,
+                ) { downloaded, total, speed ->
+                    synchronized(lock) {
+                        if (attempt != downloadAttempt) return@synchronized
+                        _phase.value = if (total > 0L && downloaded >= total) {
+                            AppUpdatePhase.Verifying
+                        } else {
+                            AppUpdatePhase.Downloading(downloaded, total, speed)
+                        }
                     }
-                },
-            )
-            res.onSuccess { path ->
-                _phase.value = AppUpdatePhase.Ready(path)
-                if (platform.hasInstallPermission()) {
-                    installDownloaded(path)
                 }
-            }.onFailure { t ->
-                if (t is CancellationException) {
-                    _phase.value = AppUpdatePhase.Idle
-                } else {
-                    _phase.value = AppUpdatePhase.Failed(t.message ?: "Update download failed.")
+                if (!isCurrentAttempt(attempt)) return@launch
+                res.onSuccess { path ->
+                    val shouldInstall = synchronized(lock) {
+                        if (attempt != downloadAttempt) return@synchronized false
+                        _phase.value = AppUpdatePhase.Ready(path)
+                        true
+                    }
+                    if (shouldInstall && hasPermission() && isCurrentAttempt(attempt)) {
+                        val err = installer(path)
+                        synchronized(lock) {
+                            if (attempt != downloadAttempt) return@synchronized
+                            _phase.value = if (err != null) {
+                                AppUpdatePhase.Failed(err)
+                            } else {
+                                AppUpdatePhase.Installing(path)
+                            }
+                        }
+                    }
+                }.onFailure { t ->
+                    if (t is CancellationException) {
+                        synchronized(lock) {
+                            if (attempt == downloadAttempt) _phase.value = AppUpdatePhase.Idle
+                        }
+                    } else {
+                        synchronized(lock) {
+                            if (attempt == downloadAttempt) {
+                                _phase.value = AppUpdatePhase.Failed(t.message ?: "Update download failed.")
+                            }
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                synchronized(lock) {
+                    if (attempt == downloadAttempt) _phase.value = AppUpdatePhase.Idle
+                }
+                throw ce
+            } catch (t: Throwable) {
+                synchronized(lock) {
+                    if (attempt == downloadAttempt) {
+                        _phase.value = AppUpdatePhase.Failed(t.message ?: "Update download failed.")
+                    }
+                }
+            } finally {
+                synchronized(lock) {
+                    if (attempt == downloadAttempt) downloadJob = null
                 }
             }
         }
+        synchronized(lock) {
+            if (attempt == downloadAttempt && job.isActive) {
+                downloadJob = job
+            }
+        }
+        return job
     }
 
     fun installDownloaded(apkPath: String) {
         val platform = Platform.current
         val err = platform.installUpdateApk(apkPath)
-        if (err != null) {
-            _phase.value = AppUpdatePhase.Failed(err)
-        } else {
-            _phase.value = AppUpdatePhase.Installing(apkPath)
+        synchronized(lock) {
+            _phase.value = if (err != null) {
+                AppUpdatePhase.Failed(err)
+            } else {
+                AppUpdatePhase.Installing(apkPath)
+            }
         }
     }
 
     fun cancelDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
-        if (_phase.value is AppUpdatePhase.Downloading || _phase.value is AppUpdatePhase.Verifying) {
-            _phase.value = AppUpdatePhase.Idle
+        val prev = synchronized(lock) {
+            downloadAttempt++
+            val p = downloadJob
+            downloadJob = null
+            if (_phase.value is AppUpdatePhase.Downloading || _phase.value is AppUpdatePhase.Verifying) {
+                _phase.value = AppUpdatePhase.Idle
+            }
+            p
         }
+        prev?.cancel()
     }
 
-    fun resetPhase() {
+    fun resetPhase() = synchronized(lock) {
         if (_phase.value is AppUpdatePhase.Failed) _phase.value = AppUpdatePhase.Idle
+    }
+
+    internal fun resetForTest() {
+        val prev = synchronized(lock) {
+            downloadAttempt++
+            val p = downloadJob
+            downloadJob = null
+            activeTag = null
+            _phase.value = AppUpdatePhase.Idle
+            p
+        }
+        prev?.cancel()
     }
 
     suspend fun checkOnLaunchIfNeeded() {
@@ -433,6 +559,7 @@ object UpdateState {
                 val msg = "${info.tagName} available"
                 _status.value = msg
                 if (UpdateChecker.shouldShowPrompt(info, current, _prefs.value.ignoredVersion, manual)) {
+                    syncReleaseTag(info.tagName)
                     _dialogRelease.value = info
                 }
                 msg

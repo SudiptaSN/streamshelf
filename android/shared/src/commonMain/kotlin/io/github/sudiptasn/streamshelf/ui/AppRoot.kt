@@ -258,18 +258,20 @@ fun StreamShelfRoot(startRoute: String? = null) {
             app.runAutoDeleteWatched()
             onPauseOrDispose { }
         }
-        val rootContext = coil3.compose.LocalPlatformContext.current
-        LaunchedEffect(Unit) {
-            io.github.sudiptasn.streamshelf.platform.UpdateState.checkOnLaunchIfNeeded()
-            runCatching {
-                val core = io.github.sudiptasn.streamshelf.core.CoreProvider.await()
-                if (app.online.value) {
-                    val urls = kotlinx.coroutines.withContext(io.github.sudiptasn.streamshelf.core.ioDispatcher) {
-                        core.continueWatching().take(8).map { it.poster } + core.library().take(12).map { it.poster }
-                    }
-                    io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch.warmPosters(rootContext, urls, limit = 16)
+        val online by app.online.collectAsStateWithLifecycle()
+        var connections by remember { mutableStateOf(0) }
+        var wasOnline by remember { mutableStateOf(online) }
+        LaunchedEffect(online) {
+            if (online && !wasOnline) {
+                connections++
+                kotlinx.coroutines.withContext(io.github.sudiptasn.streamshelf.core.ioDispatcher) {
+                    runCatching { Platform.current.connectPictureHosts() }
                 }
             }
+            wasOnline = online
+        }
+        LaunchedEffect(Unit) {
+            io.github.sudiptasn.streamshelf.platform.UpdateState.checkOnLaunchIfNeeded()
         }
         val updateDialog by io.github.sudiptasn.streamshelf.platform.UpdateState.dialogRelease.collectAsStateWithLifecycle()
         updateDialog?.let { info ->
@@ -420,6 +422,7 @@ fun StreamShelfRoot(startRoute: String? = null) {
                             CompositionLocalProvider(
                                 LocalFrontPage provides entry?.id,
                                 LocalFloatingBarBottom provides floatingBarClearance,
+                                io.github.sudiptasn.streamshelf.ui.common.LocalConnections provides connections,
                             ) { NavHost(
                                 navController = nav, startDestination = start,
                                 // The pages' own movements are for a tap on Back. This is the swipe: the page goes with the finger.

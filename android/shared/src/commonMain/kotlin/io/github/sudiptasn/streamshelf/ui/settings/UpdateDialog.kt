@@ -248,7 +248,6 @@ fun UpdateAvailableDialog(
                 is AppUpdatePhase.Failed -> {
                     Button(onClick = {
                         if (info.apkUrl != null && platform.canInstallUpdates) {
-                            UpdateState.resetPhase()
                             UpdateState.startDownloadAndInstall(info)
                         } else {
                             uriHandler.openOutside(info.apkUrl ?: info.htmlUrl)

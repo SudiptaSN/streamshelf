@@ -62,7 +62,14 @@ object AppStartup {
             override fun onActivityStarted(activity: Activity) {
                 startedCount++
                 // Background work cannot always be started from the background: catch up now.
-                if (startedCount == 1) DownloadWork.ensureRunning(activity)
+                if (startedCount == 1) {
+                    DownloadWork.ensureRunning(activity)
+                    appScope.launch(Dispatchers.IO) {
+                        if (Connectivity.isOnline(activity)) {
+                            runCatching { Platform.current.connectPictureHosts() }
+                        }
+                    }
+                }
             }
 
             override fun onActivityStopped(activity: Activity) {

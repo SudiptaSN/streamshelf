@@ -36,7 +36,8 @@ import io.github.sudiptasn.streamshelf.core.CoreProvider
 import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import io.github.sudiptasn.streamshelf.core.userMessage
 import io.github.sudiptasn.streamshelf.ui.AppViewModel
-import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
+import androidx.compose.foundation.ExperimentalFoundationApi
+import io.github.sudiptasn.streamshelf.ui.common.picturesAheadGrid
 import io.github.sudiptasn.streamshelf.ui.common.LoadingBox
 import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
@@ -176,16 +177,7 @@ fun LibraryScreen(
     val user by app.user.collectAsStateWithLifecycle()
     val online by app.online.collectAsStateWithLifecycle()
     val chosen by filterVm.filter.collectAsStateWithLifecycle()
-    val context = LocalPlatformContext.current
-    LaunchedEffect(state.items, state.continueWatching) {
-        if (state.continueWatching.isNotEmpty() || state.items.isNotEmpty()) {
-            ImagePrefetch.warmPosters(
-                context,
-                state.continueWatching.map { it.poster } + state.items.take(24).map { it.poster },
-                limit = 32,
-            )
-        }
-    }
+    val gridState = rememberLazyGridState()
     val kinds = remember(state.items) { libraryKinds(state.items) }
     val filter = remember(chosen, kinds) { chosen.within(kinds) }
     val shown = remember(state.items, filter) { filter.of(state.items) }
@@ -217,6 +209,8 @@ fun LibraryScreen(
                     else -> LazyVerticalGrid(
                         columns = GridCells.Adaptive(108.dp),
                         modifier = Modifier.fillMaxSize(),
+                        state = gridState,
+                        cacheWindow = picturesAheadGrid(gridState),
                         contentPadding = PaddingValues(start = PageSide, end = PageSide, top = topPad, bottom = bottomPad + 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),

@@ -86,7 +86,8 @@ import io.github.sudiptasn.streamshelf.ui.common.BlankPosterRow
 import io.github.sudiptasn.streamshelf.ui.common.DropdownMenuItem
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
-import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
+import io.github.sudiptasn.streamshelf.ui.common.picturesAheadList
+import io.github.sudiptasn.streamshelf.ui.common.picturesAheadRow
 import io.github.sudiptasn.streamshelf.ui.common.LocalFloatingBarBottom
 import io.github.sudiptasn.streamshelf.ui.common.Menu
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
@@ -392,12 +393,12 @@ fun HomeScreen(
 
     val remote = rememberRemotePlace()
     val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
-    val homeContext = LocalPlatformContext.current
-    LaunchedEffect(state.rows, state.continueWatching) {
-        if (state.continueWatching.isNotEmpty() || state.rows.isNotEmpty()) {
-            val urls = state.continueWatching.map { it.poster } +
-                state.rows.take(4).flatMap { row -> row.items.take(8).map { it.poster } }
-            ImagePrefetch.warmPosters(homeContext, urls, limit = 32)
+    LaunchedEffect(state.rows) {
+        val sample = state.rows.take(3).mapNotNull { it.items.firstOrNull()?.poster }
+        if (sample.isNotEmpty()) {
+            kotlinx.coroutines.withContext(ioDispatcher) {
+                runCatching { io.github.sudiptasn.streamshelf.platform.Platform.current.connectPictureHosts(sample) }
+            }
         }
     }
     val topBarPad = floatingHeaderPadding(if (incognito) 38.dp else 6.dp)
@@ -438,7 +439,7 @@ fun HomeScreen(
                         actionLabel = "Browse addons", onAction = { AppLinks.browseAddons(Provides.Catalogs) },
                     )
                     onTv -> TvHome(state, listState, remote, onOpen, onSeeAll, onRemove = app::dismissContinueWatching)
-                    else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = topBarPad, bottom = bottomBarPad + 24.dp)) {
+                    else -> FromTop { LazyColumn(Modifier.fillMaxSize(), state = listState, cacheWindow = picturesAheadList(listState), contentPadding = PaddingValues(top = topBarPad, bottom = bottomBarPad + 24.dp)) {
                         val carouselItems = if (feedPrefs.showFeatured) state.featuredItems.ifEmpty { listOfNotNull(state.featured) } else emptyList()
                         if (carouselItems.isNotEmpty()) {
                             item(key = "featured", contentType = "featured") {
@@ -462,7 +463,8 @@ fun HomeScreen(
                                 val query = row.discover
                                 if (query != null) TextButton(onClick = { onSeeAll(query) }) { Text("See all") }
                             }
-                            LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val rowState = rememberLazyListState()
+                            LazyRow(state = rowState, cacheWindow = picturesAheadRow(rowState), contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
                                     PosterCard(
                                         item,

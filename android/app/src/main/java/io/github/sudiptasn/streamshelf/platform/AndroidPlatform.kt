@@ -186,6 +186,22 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         "GNU GPL, version 3. Uses librqbit by Igor Katson, modified (Apache License 2.0), " +
             "stremio-core (MIT), AndroidX (Apache License 2.0), FFmpeg through nextlib (GPL version 3), and on televisions the typefaces Alumni Sans and Albert Sans (SIL Open Font License 1.1)."
 
+    private val totalRamBytes: Long by lazy {
+        runCatching {
+            android.app.ActivityManager.MemoryInfo()
+                .also { app.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(it) }
+                .totalMem
+        }.getOrDefault(0L)
+    }
+
+    override val picturesAhead: Boolean by lazy { !isTv && totalRamBytes > 3L shl 30 }
+
+    override val pictureMemory: Long? by lazy { (160L shl 20).takeIf { !isTv && totalRamBytes > 5L shl 30 } }
+
+    override fun connectPictureHosts(addresses: List<String>) {
+        connectForPictures(addresses)
+    }
+
     override fun setUpPictures(parts: ComponentRegistry.Builder) {
         parts.add(pictureFetcher())
     }
@@ -1171,6 +1187,16 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }.getOrElse { "Open Android Settings > Apps > StreamShelf > Install unknown apps." }
     }
 
+    private val updateHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     override suspend fun downloadUpdateApk(
         url: String,
         expectedSizeBytes: Long,
@@ -1181,69 +1207,90 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             return@withContext Result.failure(IllegalArgumentException("Invalid update download URL."))
         }
         val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
-        // Clean stale APKs before writing the new one.
-        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
-        val target = File(updatesDir, "streamshelf-update.apk")
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(url).openConnection() as? HttpURLConnection)
-                ?: return@withContext Result.failure(IllegalStateException("Could not open connection."))
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 30_000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "StreamShelf/${BuildConfig.VERSION_NAME} (Android)")
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Server returned HTTP $code."))
+        // Only prune abandoned partial downloads older than 2 minutes so an overlapping retry never
+        // deletes another live attempt's temp file.
+        val cutoffMs = System.currentTimeMillis() - 120_000L
+        updatesDir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".part") && f.lastModified() < cutoffMs) {
+                runCatching { f.delete() }
             }
-            val headerLen = conn.contentLengthLong.takeIf { it > 0L } ?: 0L
-            val total = if (headerLen > 0L) headerLen else expectedSizeBytes.coerceAtLeast(0L)
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-            var downloaded = 0L
-            val startNs = System.nanoTime()
-            var lastEmitNs = 0L
-            val buf = ByteArray(32 * 1024)
-            conn.inputStream.use { input ->
-                target.outputStream().use { out ->
-                    while (true) {
-                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { job ->
-                            if (!job.isActive) throw kotlinx.coroutines.CancellationException()
-                        }
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        digest.update(buf, 0, n)
-                        downloaded += n
-                        val nowNs = System.nanoTime()
-                        if (nowNs - lastEmitNs >= 120_000_000L) {
-                            val elapsedSec = ((nowNs - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
-                            onProgress(downloaded, total, (downloaded / elapsedSec).toLong())
-                            lastEmitNs = nowNs
+        }
+        val tempFile = File.createTempFile("streamshelf-update-", ".part", updatesDir)
+        val finalTarget = File(updatesDir, "streamshelf-update.apk")
+        val request = okhttp3.Request.Builder()
+            .url(url)
+            .header("User-Agent", "StreamShelf/${BuildConfig.VERSION_NAME} (Android)")
+            .build()
+        val call = updateHttpClient.newCall(request)
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        // Abort the underlying TCP socket immediately on cancel so Retry/Cancel never hangs 20-30s.
+        val cancelHandle = job?.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { call.cancel() }
+        }
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(IllegalStateException("Server returned HTTP ${response.code}."))
+                }
+                val body = response.body ?: return@withContext Result.failure(IllegalStateException("Empty update response."))
+                val headerLen = body.contentLength().takeIf { it > 0L } ?: 0L
+                val total = if (headerLen > 0L) headerLen else expectedSizeBytes.coerceAtLeast(0L)
+                onProgress(0L, total, 0L)
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
+                val startNs = System.nanoTime()
+                var lastEmitNs = 0L
+                val buf = ByteArray(32 * 1024)
+                body.byteStream().use { input ->
+                    tempFile.outputStream().use { out ->
+                        while (true) {
+                            if (job != null && !job.isActive) throw kotlinx.coroutines.CancellationException()
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            digest.update(buf, 0, n)
+                            downloaded += n
+                            val nowNs = System.nanoTime()
+                            if (nowNs - lastEmitNs >= 120_000_000L) {
+                                val elapsedSec = ((nowNs - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                                onProgress(downloaded, total, (downloaded / elapsedSec).toLong())
+                                lastEmitNs = nowNs
+                            }
                         }
                     }
                 }
-            }
-            if (downloaded <= 0L) {
-                target.delete()
-                return@withContext Result.failure(IllegalStateException("Downloaded APK is empty."))
-            }
-            onProgress(downloaded, downloaded, 0L)
-            if (!expectedSha256.isNullOrBlank()) {
-                val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualHex.equals(expectedSha256.trim(), ignoreCase = true)) {
-                    target.delete()
-                    return@withContext Result.failure(IllegalStateException("SHA-256 checksum mismatch — download discarded."))
+                if (job != null && !job.isActive) throw kotlinx.coroutines.CancellationException()
+                if (downloaded <= 0L) {
+                    return@withContext Result.failure(IllegalStateException("Downloaded APK is empty."))
                 }
+                if (headerLen > 0L && downloaded < headerLen) {
+                    return@withContext Result.failure(IllegalStateException("Download interrupted — please retry."))
+                }
+                onProgress(downloaded, downloaded, 0L)
+                if (!expectedSha256.isNullOrBlank()) {
+                    val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualHex.equals(expectedSha256.trim(), ignoreCase = true)) {
+                        return@withContext Result.failure(IllegalStateException("SHA-256 checksum mismatch — download discarded."))
+                    }
+                }
+                if (job != null && !job.isActive) throw kotlinx.coroutines.CancellationException()
+                if (finalTarget.exists()) runCatching { finalTarget.delete() }
+                if (!tempFile.renameTo(finalTarget)) {
+                    tempFile.copyTo(finalTarget, overwrite = true)
+                    runCatching { tempFile.delete() }
+                }
+                Result.success(finalTarget.absolutePath)
             }
-            Result.success(target.absolutePath)
         } catch (ce: kotlinx.coroutines.CancellationException) {
-            runCatching { target.delete() }
+            runCatching { tempFile.delete() }
             throw ce
         } catch (t: Throwable) {
-            runCatching { target.delete() }
+            runCatching { tempFile.delete() }
+            if (job != null && !job.isActive) throw kotlinx.coroutines.CancellationException()
             Result.failure(t)
         } finally {
-            conn?.disconnect()
+            cancelHandle?.dispose()
+            if (tempFile.exists()) runCatching { tempFile.delete() }
         }
     }
 

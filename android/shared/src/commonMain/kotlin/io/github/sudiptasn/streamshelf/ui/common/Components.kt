@@ -143,6 +143,9 @@ fun PosterShape.ratio(): Float = when (this) {
     PosterShape.SQUARE -> 1f
 }
 
+/** Counts how often connectivity returned: images that failed offline retry automatically. */
+val LocalConnections = compositionLocalOf { 0 }
+
 private val PlaceholderBrush: Brush
     get() = Brush.linearGradient(listOf(Palette.SlateHigh, Palette.Slate))
 
@@ -168,12 +171,13 @@ fun Artwork(
     onShown: () -> Unit = {},
     onFailed: () -> Unit = {},
 ) {
-    var useFallback by remember(source, fallbackSource) { mutableStateOf(false) }
+    val connections = LocalConnections.current
+    var useFallback by remember(source, fallbackSource, connections) { mutableStateOf(false) }
     val activeSource = if (useFallback) fallbackSource else source
     val model = imageModel(activeSource)
     // Once the picture covers the cell, the title under it is not laid out or drawn any more.
     var loaded by remember(model) { mutableStateOf(false) }
-    var failed by remember(model) { mutableStateOf(false) }
+    var failed by remember(model, connections) { mutableStateOf(false) }
     Box(
         modifier.background(tile),
         contentAlignment = Alignment.Center,
@@ -317,7 +321,8 @@ private fun TileCaption(name: String?, year: Int?, room: Boolean = false) {
 /** A title's tile with what is under it. The name is there once: under the picture, or in its place. */
 @Composable
 private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, source: String?, asText: Boolean, progress: Float? = null, remote: Boolean = false) {
-    var failed by remember(source) { mutableStateOf(false) }
+    val connections = LocalConnections.current
+    var failed by remember(source, connections) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth().aspectRatio(Kinds.shape(kind, shape).ratio()).remoteFrame(remote, MaterialTheme.shapes.small).clip(MaterialTheme.shapes.small)
             .then(if (onTv) Modifier else Modifier.border(0.6.dp, Brush.verticalGradient(listOf(Palette.CardRimTop, Palette.CardRimBottom)), MaterialTheme.shapes.small)),
@@ -333,7 +338,7 @@ private fun Tile(name: String, year: Int?, kind: String, shape: PosterShape, sou
 fun PosterCard(item: MetaPreview, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (onTv) return TvTile(remember(item) { item.front() }, item.posterShape, onClick, modifier, width = PosterWidth, asText = remember(item) { item.showsAsText() })
     val touches = remember { MutableInteractionSource() }
-    Column(modifier.width(width).posterClick(touches, onClick)) {
+    Column(modifier.width(width).expectPictures(item.poster, item.background).posterClick(touches, onClick)) {
         val asText = remember(item.poster, item.name, item.kind) { item.showsAsText() }
         Tile(item.name, item.year, item.kind, item.posterShape, item.poster, asText, remote = touches.hasRemote())
     }

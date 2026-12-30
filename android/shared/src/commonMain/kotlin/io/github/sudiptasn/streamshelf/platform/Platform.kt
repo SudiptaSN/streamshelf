@@ -133,6 +133,15 @@ interface AppPlatform {
     /** Licence notes of the libraries this platform ships, for Settings -> About. Null: none shown. */
     val licenceNotice: String? get() = null
 
+    /** Whether this device has enough RAM to compose/preload scrolling grids ahead of view. */
+    val picturesAhead: Boolean get() = false
+
+    /** Optional fixed RAM image-cache cap in bytes (e.g. 160 MB on high-RAM phones). */
+    val pictureMemory: Long? get() = null
+
+    /** Pre-warms TLS/HTTP2 connections to image CDN origins (safe to call off the main thread). */
+    fun connectPictureHosts(addresses: List<String> = emptyList()) = Unit
+
     /** Adds to the app's image loader what this platform needs (Android: no download of a huge picture). */
     fun setUpPictures(parts: ComponentRegistry.Builder) = Unit
 

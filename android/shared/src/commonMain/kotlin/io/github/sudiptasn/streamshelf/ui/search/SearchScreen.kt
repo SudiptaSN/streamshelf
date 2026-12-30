@@ -51,7 +51,9 @@ import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
 import io.github.sudiptasn.streamshelf.ui.common.ButtonSide
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
 import io.github.sudiptasn.streamshelf.ui.common.IconButton
-import io.github.sudiptasn.streamshelf.ui.common.ImagePrefetch
+import androidx.compose.foundation.ExperimentalFoundationApi
+import io.github.sudiptasn.streamshelf.ui.common.picturesAheadList
+import io.github.sudiptasn.streamshelf.ui.common.picturesAheadRow
 import io.github.sudiptasn.streamshelf.ui.common.LoadingBox
 import io.github.sudiptasn.streamshelf.ui.common.MessageBox
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
@@ -229,13 +231,6 @@ fun SearchScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val recent by recentVm.searches.collectAsStateWithLifecycle()
-    val context = LocalPlatformContext.current
-    LaunchedEffect(state.rows) {
-        if (state.rows.isNotEmpty()) {
-            val urls = state.rows.flatMap { row -> row.items.take(10).map { it.poster } }
-            ImagePrefetch.warmPosters(context, urls, limit = 30)
-        }
-    }
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     // The words of a stremio:// link.
@@ -303,11 +298,12 @@ fun SearchScreen(
                     listed = state.resultQuery
                 }
                 val remote = rememberRemotePlace()
-                FromTop { LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                FromTop { LazyColumn(Modifier.fillMaxSize(), state = list, cacheWindow = picturesAheadList(list), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(state.rows, key = { it.id }, contentType = { "row" }) { row ->
                         Titled {
                             SectionLabel(row.title)
-                            LazyRow(contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val rowState = rememberLazyListState()
+                            LazyRow(state = rowState, cacheWindow = picturesAheadRow(rowState), contentPadding = PaddingValues(horizontal = PageSide), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(row.items, key = { it.id }, contentType = { "poster" }) { item ->
                                     PosterCard(item, width = if (item.posterShape == PosterShape.LANDSCAPE) 200.dp else 116.dp, onClick = {
                                         TitleCache.tapped(item)
