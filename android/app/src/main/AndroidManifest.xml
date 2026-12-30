@@ -23,6 +23,8 @@
     <!-- Optional All Files Access (user grants in Settings) for direct scanning of pre-downloaded folders
          such as Download/Movies without SAF overhead. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Optional: in-app APK updater ("Install from this source") when the user grants permission in Android Settings. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- TVs: no touch screen, a remote, and a launcher that only lists LEANBACK_LAUNCHER. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

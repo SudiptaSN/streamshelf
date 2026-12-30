@@ -221,6 +221,29 @@ interface AppPlatform {
     /** Opens a file picker and reads a backup JSON file as `(displayName, content)`, or `null` if cancelled. */
     suspend fun openBackupFile(): Result<Pair<String, String>?> =
         Result.failure(UnsupportedOperationException("Restore is not supported on this platform."))
+
+    /** True when this platform supports optional in-app APK updates. */
+    val canInstallUpdates: Boolean get() = false
+
+    /** True when Android's "Install unknown apps" permission is granted for this app. */
+    fun hasInstallPermission(): Boolean = false
+
+    /** Opens system settings for "Install from this source" / "Install unknown apps". Returns error text or null. */
+    fun openInstallPermissionSettings(): String? = "Not supported on this platform."
+
+    /**
+     * Downloads an update APK from [url] to app cache, verifies [expectedSha256] when non-blank,
+     * and returns the local file path.
+     */
+    suspend fun downloadUpdateApk(
+        url: String,
+        expectedSizeBytes: Long,
+        expectedSha256: String?,
+        onProgress: (downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit,
+    ): Result<String> = Result.failure(UnsupportedOperationException("In-app updates are not supported on this platform."))
+
+    /** Launches the system package installer for a downloaded APK at [apkPath]. Returns error text or null. */
+    fun installUpdateApk(apkPath: String): String? = "In-app updates are not supported on this platform."
 }
 
 /** Typed representation of one preference entry for portable JSON backups. */

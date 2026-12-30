@@ -13,6 +13,8 @@ internal fun normalizeMediaKey(raw: String): String {
     return stripped.lowercase()
 }
 
+private val MOVIES_SEGMENT_REGEX = Regex("""(?i)(?:^|/)Movies/""")
+
 private fun fileNameOf(path: String): String =
     path.replace('\\', '/').substringAfterLast('/').substringAfterLast("%2F").lowercase()
 
@@ -204,50 +206,51 @@ internal fun unifyMovies(
         true
     }
 
-    // Merge inferred collections into matching explicit collections so case-insensitive keys never collide.
-    for ((k, list) in inferredColMovies) {
-        if (k in explicitColMovies) {
-            explicitColMovies.getValue(k).addAll(list)
-        } else if (list.size >= 2) {
-            explicitDisplayNames.putIfAbsent(k, inferredDisplayNames[k] ?: k)
-            explicitColMovies[k] = list
-        } else {
-            standaloneOffline += list
-        }
-    }
-
     val localByCol = LinkedHashMap<String, MutableList<LocalVideoItem>>()
+    val localDisplayNames = LinkedHashMap<String, String>()
     val standaloneLocal = ArrayList<LocalVideoItem>()
     for (lm in uniqueLocal) {
         val clean = lm.relativePath.replace('\\', '/')
-        val colName = when {
-            clean.startsWith("Movies/", ignoreCase = true) -> {
-                val seg = clean.removePrefix("Movies/").removePrefix("movies/").substringBefore('/', "")
-                val standaloneNoYear = MovieCollections.sanitizeSegment(lm.displayTitle)
-                val standaloneWithYear = MovieCollections.titleFolderName(lm.displayTitle, lm.year)
-                seg.takeIf {
-                    it.isNotBlank() &&
-                        !it.equals(standaloneNoYear, ignoreCase = true) &&
-                        !it.equals(standaloneWithYear, ignoreCase = true) &&
-                        it.lowercase() in explicitColMovies
-                }
-            }
-            else -> null
+        val afterMovies = MOVIES_SEGMENT_REGEX.find(clean)?.let { clean.substring(it.range.last + 1) }
+        val seg = afterMovies?.substringBefore('/', "")
+        val standaloneNoYear = MovieCollections.sanitizeSegment(lm.displayTitle)
+        val standaloneWithYear = MovieCollections.titleFolderName(lm.displayTitle, lm.year)
+        val colName = seg?.takeIf {
+            it.isNotBlank() &&
+                !it.equals(standaloneNoYear, ignoreCase = true) &&
+                !it.equals(standaloneWithYear, ignoreCase = true)
         }
-        val matchedKey = colName?.lowercase()?.takeIf { it in explicitColMovies }
-        if (matchedKey != null) {
-            localByCol.getOrPut(matchedKey) { mutableListOf() }.add(lm)
+        if (colName != null) {
+            val k = colName.lowercase()
+            localDisplayNames.putIfAbsent(k, colName)
+            localByCol.getOrPut(k) { mutableListOf() }.add(lm)
         } else {
             standaloneLocal += lm
         }
     }
 
+    // Merge inferred offline collections with explicit offline and local movies sharing the same
+    // lowercase Movies/<Collection>/ folder name (e.g. organized by Smart Organize).
+    val allKeys = (explicitColMovies.keys + inferredColMovies.keys + localByCol.keys).toSet()
     val out = ArrayList<UnifiedMovieEntry>()
-    for ((k, list) in explicitColMovies) {
-        val display = explicitDisplayNames[k] ?: k
-        val sorted = list.sortedWith(compareBy({ it.year ?: 9999 }, { it.name.lowercase() }))
-        val locals = localByCol[k].orEmpty().sortedWith(compareBy({ it.year ?: 9999 }, { it.displayTitle.lowercase() }))
-        out += UnifiedMovieEntry.CollectionGroup(display, sorted, locals)
+    for (k in allKeys) {
+        val explicit = explicitColMovies[k].orEmpty()
+        val inferred = inferredColMovies[k].orEmpty()
+        val locals = localByCol[k].orEmpty()
+        val combinedOffline = explicit + inferred
+        val totalCount = combinedOffline.size + locals.size
+        when {
+            explicit.isNotEmpty() || totalCount >= 2 -> {
+                val display = explicitDisplayNames[k] ?: inferredDisplayNames[k] ?: localDisplayNames[k] ?: k
+                val sortedOffline = combinedOffline.sortedWith(compareBy({ it.year ?: 9999 }, { it.name.lowercase() }))
+                val sortedLocals = locals.sortedWith(compareBy({ it.year ?: 9999 }, { it.displayTitle.lowercase() }))
+                out += UnifiedMovieEntry.CollectionGroup(display, sortedOffline, sortedLocals)
+            }
+            else -> {
+                standaloneOffline += combinedOffline
+                standaloneLocal += locals
+            }
+        }
     }
     standaloneOffline.forEach { out += UnifiedMovieEntry.Single(it) }
     standaloneLocal.forEach { out += UnifiedMovieEntry.LocalSingle(it) }

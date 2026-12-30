@@ -1115,6 +1115,113 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }
     }
 
+    override val canInstallUpdates: Boolean = true
+
+    override fun hasInstallPermission(): Boolean =
+        runCatching { app.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+
+    override fun openInstallPermissionSettings(): String? {
+        val activity = AppStartup.resumedActivity ?: return "Open Android Settings > Apps > StreamShelf > Install unknown apps."
+        return runCatching {
+            activity.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")),
+            )
+            null
+        }.getOrElse { "Open Android Settings > Apps > StreamShelf > Install unknown apps." }
+    }
+
+    override suspend fun downloadUpdateApk(
+        url: String,
+        expectedSizeBytes: Long,
+        expectedSha256: String?,
+        onProgress: (downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid update download URL."))
+        }
+        val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+        // Clean stale APKs before writing the new one.
+        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+        val target = File(updatesDir, "streamshelf-update.apk")
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as? HttpURLConnection)
+                ?: return@withContext Result.failure(IllegalStateException("Could not open connection."))
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "StreamShelf/${BuildConfig.VERSION_NAME} (Android)")
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("Server returned HTTP $code."))
+            }
+            val headerLen = conn.contentLengthLong.takeIf { it > 0L } ?: 0L
+            val total = if (headerLen > 0L) headerLen else expectedSizeBytes.coerceAtLeast(0L)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            var downloaded = 0L
+            val startNs = System.nanoTime()
+            var lastEmitNs = 0L
+            val buf = ByteArray(32 * 1024)
+            conn.inputStream.use { input ->
+                target.outputStream().use { out ->
+                    while (true) {
+                        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { job ->
+                            if (!job.isActive) throw kotlinx.coroutines.CancellationException()
+                        }
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        digest.update(buf, 0, n)
+                        downloaded += n
+                        val nowNs = System.nanoTime()
+                        if (nowNs - lastEmitNs >= 120_000_000L) {
+                            val elapsedSec = ((nowNs - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                            onProgress(downloaded, total, (downloaded / elapsedSec).toLong())
+                            lastEmitNs = nowNs
+                        }
+                    }
+                }
+            }
+            if (downloaded <= 0L) {
+                target.delete()
+                return@withContext Result.failure(IllegalStateException("Downloaded APK is empty."))
+            }
+            onProgress(downloaded, downloaded, 0L)
+            if (!expectedSha256.isNullOrBlank()) {
+                val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualHex.equals(expectedSha256.trim(), ignoreCase = true)) {
+                    target.delete()
+                    return@withContext Result.failure(IllegalStateException("SHA-256 checksum mismatch — download discarded."))
+                }
+            }
+            Result.success(target.absolutePath)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            runCatching { target.delete() }
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { target.delete() }
+            Result.failure(t)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    override fun installUpdateApk(apkPath: String): String? {
+        val file = File(apkPath)
+        if (!file.isFile || file.length() <= 0L) return "Update APK file is missing."
+        if (!hasInstallPermission()) return openInstallPermissionSettings() ?: "Allow \"Install unknown apps\" for StreamShelf, then tap Install now."
+        return runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(intent)
+            null
+        }.getOrElse { t ->
+            t.message ?: "Could not launch the Android package installer."
+        }
+    }
+
     /** The core of this process (CoreProvider.factory): FakeCore for -PskipRust builds. */
     fun createCore(): StreamCore {
         if (BuildConfig.FAKE_CORE) return FakeCore().also { it.setTorrentOptions(torrentPrefs().options()) }

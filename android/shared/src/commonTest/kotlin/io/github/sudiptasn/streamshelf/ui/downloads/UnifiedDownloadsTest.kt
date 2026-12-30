@@ -231,4 +231,53 @@ class UnifiedDownloadsTest {
         assertEquals("Dune Collection", col.name)
         assertEquals(4, col.movies.size)
     }
+
+    @Test
+    fun unifyMoviesGroupsLocalOnlyAndNestedSmartOrganizedCollections() {
+        fun local(uri: String, rel: String, metaId: String, title: String, year: Int) = LocalVideoItem(
+            uri = uri,
+            fileName = rel.substringAfterLast('/'),
+            relativePath = rel,
+            sizeBytes = 1_000_000L,
+            root = "/storage/Download/StreamShelf",
+            parsed = ParsedMedia(title = title, year = year, isSeries = false, season = null, episode = null),
+            metaId = metaId,
+            displayTitle = title,
+            year = year,
+            poster = null,
+            description = null,
+        )
+        val l1 = local("u1", "Movies/John Wick Collection/John Wick (2014).mkv", "tt2911666", "John Wick", 2014)
+        val l2 = local("u2", "VeloDL/MOVIES/john wick collection/John Wick 2 (2017).mkv", "tt4425200", "John Wick: Chapter 2", 2017)
+        val solo = local("u3", "Movies/Inception (2010)/Inception (2010).mkv", "tt1375666", "Inception", 2010)
+        val off = OfflineMovie(
+            downloadId = "d9",
+            metaId = "tt1160419",
+            kind = "movie",
+            videoId = "tt1160419",
+            name = "Dune",
+            year = 2021,
+            posterPath = null,
+            description = null,
+            filePath = "/Download/StreamShelf/Movies/Dune Collection/Dune (2021).mkv",
+            sizeBytes = 2_000_000L,
+            positionMs = 0L,
+            durationMs = 0L,
+            watched = false,
+            completedAt = 1L,
+            collection = null,
+        )
+        val locDune = local("u4", "Movies/Dune Collection/Dune Part Two (2024).mkv", "tt15239678", "Dune: Part Two", 2024)
+
+        val entries = unifyMovies(listOf(off), listOf(l1, l2, solo, locDune))
+        assertEquals(3, entries.size)
+        assertEquals(entries.size, entries.map { it.key }.distinct().size)
+        val wick = entries.first { it.key == "col:john wick collection" } as UnifiedMovieEntry.CollectionGroup
+        assertEquals(0, wick.movies.size)
+        assertEquals(2, wick.localMovies.size)
+        val dune = entries.first { it.key == "col:dune collection" } as UnifiedMovieEntry.CollectionGroup
+        assertEquals(1, dune.movies.size)
+        assertEquals(1, dune.localMovies.size)
+        assertTrue(entries.any { it is UnifiedMovieEntry.LocalSingle && it.movie.metaId == "tt1375666" })
+    }
 }

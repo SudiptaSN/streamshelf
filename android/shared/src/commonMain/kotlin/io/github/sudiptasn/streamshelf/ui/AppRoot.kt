@@ -235,6 +235,18 @@ fun StreamShelfRoot(startRoute: String? = null) {
             return@StreamShelfTheme
         }
         TorrentQuestions()
+        LaunchedEffect(Unit) {
+            io.github.sudiptasn.streamshelf.platform.UpdateState.checkOnLaunchIfNeeded()
+        }
+        val updateDialog by io.github.sudiptasn.streamshelf.platform.UpdateState.dialogRelease.collectAsStateWithLifecycle()
+        updateDialog?.let { info ->
+            io.github.sudiptasn.streamshelf.ui.settings.UpdateAvailableDialog(
+                info = info,
+                currentVersion = Platform.current.appVersion,
+                onDismiss = { io.github.sudiptasn.streamshelf.platform.UpdateState.dismissDialog() },
+                onIgnore = { io.github.sudiptasn.streamshelf.platform.UpdateState.ignoreVersion(info.tagName) },
+            )
+        }
 
         BoxWithConstraints(Modifier.fillMaxSize().then(if (onTv) Modifier.watched() else Modifier.royalBackdrop())) {
             // Everything on a television stands before one picture.

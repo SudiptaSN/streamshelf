@@ -126,6 +126,7 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
             prefs.autoplayNext = autoplay
         },
         Setting(Part.About, "Version", Platform.current.appVersion, null) { },
+        Setting(Part.About, "Made with ❤️ by SudiptaSN", null, null) { },
         Platform.current.licenceNotice?.let { Setting(Part.About, "Licences", null, House.right) { licences = true } },
     )
 

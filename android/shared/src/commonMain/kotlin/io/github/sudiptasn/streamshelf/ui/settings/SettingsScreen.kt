@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,8 @@ import io.github.sudiptasn.streamshelf.bridge.StreamItem
 import io.github.sudiptasn.streamshelf.bridge.StreamSource
 import io.github.sudiptasn.streamshelf.platform.IncognitoState
 import io.github.sudiptasn.streamshelf.platform.Platform
+import io.github.sudiptasn.streamshelf.platform.UpdateChecker
+import io.github.sudiptasn.streamshelf.platform.UpdateState
 import io.github.sudiptasn.streamshelf.player.AddonSubtitles
 import io.github.sudiptasn.streamshelf.player.PictureFit
 import io.github.sudiptasn.streamshelf.player.PlayerPrefs
@@ -68,6 +71,7 @@ import io.github.sudiptasn.streamshelf.ui.common.ScreenHeader
 import io.github.sudiptasn.streamshelf.ui.common.Tag
 import io.github.sudiptasn.streamshelf.ui.common.TextButton
 import io.github.sudiptasn.streamshelf.ui.common.onTv
+import io.github.sudiptasn.streamshelf.ui.common.openOutside
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.downloads.FolderSettings
 import io.github.sudiptasn.streamshelf.ui.downloads.MoveQuestion
@@ -638,6 +642,74 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                 }
             }
 
+            item(key = "updates") {
+                UpdateState.ensureLoaded()
+                val updatePrefs by UpdateState.prefs.collectAsStateWithLifecycle()
+                val checkingUpdate by UpdateState.checking.collectAsStateWithLifecycle()
+                val updateStatus by UpdateState.status.collectAsStateWithLifecycle()
+                val availableUpdate by UpdateState.available.collectAsStateWithLifecycle()
+                val uriHandler = LocalUriHandler.current
+                val platform = Platform.current
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                var canInstallUpdates by remember { mutableStateOf(platform.hasInstallPermission()) }
+                androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                    val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                            canInstallUpdates = platform.hasInstallPermission()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(obs)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+                }
+                Card("Updates") {
+                    SwitchRow("Check for updates on launch", updatePrefs.checkOnLaunch) {
+                        UpdateState.setCheckOnLaunch(it)
+                    }
+                    if (platform.canInstallUpdates) {
+                        PageRow(
+                            "Allow in-app installs",
+                            value = if (canInstallUpdates) "Allowed" else "Not allowed",
+                        ) {
+                            platform.openInstallPermissionSettings()?.let { app.say(it) }
+                        }
+                    }
+                    PageRow(
+                        "Check for updates now",
+                        value = when {
+                            checkingUpdate -> "Checking..."
+                            availableUpdate != null -> "${availableUpdate!!.tagName} available"
+                            !updateStatus.isNullOrBlank() -> updateStatus
+                            else -> "v${platform.appVersion}"
+                        },
+                    ) {
+                        if (checkingUpdate) return@PageRow
+                        if (availableUpdate != null) {
+                            UpdateState.showAvailableDialog()
+                        } else {
+                            scope.launch {
+                                val msg = UpdateState.checkNow(manual = true)
+                                app.say(msg)
+                            }
+                        }
+                    }
+                    if (updatePrefs.ignoredVersion.isNotBlank()) {
+                        PageRow("Skipped update (${updatePrefs.ignoredVersion})", value = "Show again") {
+                            UpdateState.clearIgnoredVersion()
+                            app.say("Update prompt re-enabled for ${updatePrefs.ignoredVersion}")
+                        }
+                    }
+                    PageRow("View all releases", value = "GitHub") {
+                        uriHandler.openOutside(UpdateChecker.RELEASES_PAGE_URL)
+                    }
+                    Text(
+                        "Checks public GitHub Releases on launch with no tracking. Grant \"Install from this source\" to download, verify SHA-256, and install updates right inside StreamShelf.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+            }
+
             item(key = "cache") {
                 Card("Cache & Maintenance") {
                     PageRow("Clear image & metadata cache", value = "Free memory/disk") {
@@ -658,6 +730,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
             item(key = "about") {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("StreamShelf ${Platform.current.appVersion}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    Text("Made with ❤️ by SudiptaSN", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                     Text("Open source under GNU GPL v3.0.", style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint)
                     Platform.current.licenceNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextFaint) }
                     if (isFake) Tag("Sample data build (no Rust core)", Palette.Amber)
