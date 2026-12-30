@@ -1,3 +1,3 @@
 [bindings.kotlin]
-package_name = "io.github.sudiptasn.stremshelf.bridge"
+package_name = "io.github.sudiptasn.streamshelf.bridge"
 cdylib_name = "stremio_bridge"

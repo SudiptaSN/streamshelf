@@ -19,7 +19,7 @@ pub fn runtime() -> &'static Runtime {
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
-            .thread_name("stremshelf-rt")
+            .thread_name("streamshelf-rt")
             .enable_all()
             .build()
             .expect("cannot start the tokio runtime")
@@ -99,7 +99,7 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(config: BridgeConfig, listener: Box<dyn EventListener>) -> CoreResult<Arc<Ctx>> {
         let http = fastdl::net::client_builder_h2()
-            .user_agent(format!("StremShelf/{} ({})", config.app_version, if cfg!(target_os = "ios") { "iOS" } else { "Android" }))
+            .user_agent(format!("StreamShelf/{} ({})", config.app_version, if cfg!(target_os = "ios") { "iOS" } else { "Android" }))
             .connect_timeout(std::time::Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 // A server on the internet does not send the app to the router. (A server at home may.)

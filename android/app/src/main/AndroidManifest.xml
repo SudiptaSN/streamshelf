@@ -16,7 +16,7 @@
     <!-- Radio and other sound that goes on with the screen off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
-    <!-- Android 8 to 10 only: finished downloads go to Download/StremShelf. Newer versions need no
+    <!-- Android 8 to 10 only: finished downloads go to Download/StreamShelf. Newer versions need no
          permission for that. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -48,7 +48,7 @@
     </queries>
 
     <application
-        android:name=".StremShelfApp"
+        android:name=".StreamShelfApp"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -58,7 +58,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.StremShelf"
+        android:theme="@style/Theme.StreamShelf"
         android:usesCleartextTraffic="true">
         <!-- usesCleartextTraffic: a PlayRequest's url may be http:// (docs/CONTRACT.md, section 4;
              self-hosted addons and some stream servers use it). ExoPlayer opens links through

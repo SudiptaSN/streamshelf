@@ -3,7 +3,7 @@ import sys, os; from PIL import Image, ImageDraw, ImageFilter
 os.chdir(os.path.dirname(os.path.abspath(__file__))); R=os.path.abspath('../..'); OUT=sys.argv[1]; res=R+'/android/app/src/main/res'
 wide=Image.open('final-wide.webp').convert('RGB'); w=wide.width; c=round(w/6)
 icon=wide.crop((c,c,w-c,w-c)).resize((1024,1024),Image.LANCZOS); icon.save(OUT+'/icon-final-1024.png')
-icon.save(R+'/ios/StremShelf/Assets.xcassets/AppIcon.appiconset/icon-1024.png',optimize=True)
+icon.save(R+'/ios/StreamShelf/Assets.xcassets/AppIcon.appiconset/icon-1024.png',optimize=True)
 # the app's own cuts: the welcome page and the mark on the home page
 P=R+'/android/app/src/main/assets/pictures'; k=w/1728
 wide.crop(tuple(round(v*k) for v in (276,172,1452,1554))).resize((1440,1692),Image.LANCZOS).save(P+'/welcome.webp',quality=90,method=6)

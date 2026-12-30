@@ -1,6 +1,6 @@
-# Installing StremShelf on an iPhone or iPad from a Windows PC (SideStore, free Apple ID)
+# Installing StreamShelf on an iPhone or iPad from a Windows PC (SideStore, free Apple ID)
 
-StremShelf for iOS is not on the App Store. CI builds an **unsigned** `.ipa`. **SideStore**, an app
+StreamShelf for iOS is not on the App Store. CI builds an **unsigned** `.ipa`. **SideStore**, an app
 installer that runs on the iPhone, signs it with your own Apple ID and installs it. A free Apple
 ID is enough. The catch: apps signed with a free Apple ID stop opening after **7 days** unless
 SideStore refreshes them (part 6). Refreshing takes a few seconds and keeps all data.
@@ -90,20 +90,20 @@ Where the `.ipa` comes from:
 - **Releases** of this repository: `StreamDL-ios-<version>.ipa`.
 - **GitHub Actions** (newer builds): the repository -> **Actions** -> workflow **iOS** -> the newest
   run with a green **iOS (simulator test, framework, unsigned IPA)** job -> **Artifacts** ->
-  **StreamDL-ipa**. GitHub hands it out as a `.zip`; unzip it to get `StremShelf.ipa`. Artifacts
+  **StreamDL-ipa**. GitHub hands it out as a `.zip`; unzip it to get `StreamShelf.ipa`. Artifacts
   are kept for 14 days. With the GitHub CLI: `gh run download <run-id> -n StreamDL-ipa`.
 
-## Part 4: install StremShelf with SideStore
+## Part 4: install StreamShelf with SideStore
 
 1. Make sure the iPhone is on **Wi-Fi** and **LocalDevVPN** is connected.
 2. Open **SideStore** -> **My Apps** -> the **+** button at the top left.
 3. Pick the `.ipa` in the file picker (iCloud Drive, On My iPhone, wherever you saved it).
 4. Wait. SideStore signs the app with your Apple ID and installs it; this takes a minute. If it
-   asks about app extensions or optimising, accept the defaults: StremShelf has no extensions.
-5. StremShelf appears on the home screen and in **My Apps** with its own 7-day counter.
+   asks about app extensions or optimising, accept the defaults: StreamShelf has no extensions.
+5. StreamShelf appears on the home screen and in **My Apps** with its own 7-day counter.
 
-SideStore may add your team id to the app's id (`io.github.sudiptasn.stremshelf.XXXXXXXXXX`). That is
-normal; StremShelf reads its ids at run time.
+SideStore may add your team id to the app's id (`io.github.sudiptasn.streamshelf.XXXXXXXXXX`). That is
+normal; StreamShelf reads its ids at run time.
 
 ## Part 5: first start
 
@@ -112,7 +112,7 @@ normal; StremShelf reads its ids at run time.
   streams come from addons, so sign in or install addons (Settings -> Addons).
 - **Torrents:** the iPhone app plays and downloads links, not torrents. Streams that are torrents only
   are shown as such.
-- **Notifications:** the first time you download something, iOS asks whether StremShelf may send
+- **Notifications:** the first time you download something, iOS asks whether StreamShelf may send
   notifications. Allow it to get "Download finished".
 - **Where downloads go:** the **Files** app -> **On My iPhone** (or iPad) -> **StreamDL** ->
   `Movies` / `Shows/<Show>/Season NN`. They play offline from the **Downloads** tab, also in
@@ -121,25 +121,25 @@ normal; StremShelf reads its ids at run time.
 
 ## Part 6: refresh every 7 days
 
-A free Apple ID's signature lasts 7 days, for StremShelf and for SideStore itself. After that the
+A free Apple ID's signature lasts 7 days, for StreamShelf and for SideStore itself. After that the
 app does not open (its data is kept).
 
 - Every few days: connect to Wi-Fi, connect **LocalDevVPN**, open **SideStore** -> **My Apps** ->
-  **Refresh All**. This refreshes SideStore and StremShelf together. The counters go back to 7
+  **Refresh All**. This refreshes SideStore and StreamShelf together. The counters go back to 7
   days.
 - SideStore can also refresh in the background, but only when LocalDevVPN is connected. Do not
   rely on it: refresh by hand when the counter gets low.
-- If StremShelf expired: just refresh it in SideStore; it opens again with all its data.
+- If StreamShelf expired: just refresh it in SideStore; it opens again with all its data.
 - If **SideStore itself** expired: plug the phone into the PC and run iloader again (part 2,
-  steps 1 to 5). StremShelf and its data stay; refresh it afterwards.
+  steps 1 to 5). StreamShelf and its data stay; refresh it afterwards.
 
-## Updating StremShelf
+## Updating StreamShelf
 
 Install the newer `.ipa` the same way (part 4: **My Apps -> +**). Do **not** delete the old app
 first: installing over it keeps your downloads, settings and sign-in.
 
-**Deleting StremShelf deletes its downloads** (they live inside the app's folder). Copy anything
-you want to keep out of Files -> On My iPhone -> StremShelf first.
+**Deleting StreamShelf deletes its downloads** (they live inside the app's folder). Copy anything
+you want to keep out of Files -> On My iPhone -> StreamShelf first.
 
 ## Troubleshooting
 
@@ -148,11 +148,11 @@ you want to keep out of Files -> On My iPhone -> StremShelf first.
 | iloader does not see the iPhone | Use Apple's iTunes (part 1), unlock the phone, tap **Trust**, try another cable or USB port, restart iloader. |
 | SideStore: "AFC Connection Failure", or it hangs on install or refresh | Wi-Fi on and **LocalDevVPN connected** (switch to LocalDevVPN if you used WireGuard or StosVPN before); turn off DNS blockers / ad-blocking VPNs; close and reopen SideStore and LocalDevVPN. Still failing: make a new pairing file with iloader. |
 | SideStore login errors (503, -22441, -45063) | SideStore -> Settings -> Anisette: pick another server (for example "SideStore (new)"), then sign in again. |
-| "Maximum number of apps" / "App ID limit" | A free Apple ID may have **3** sideloaded apps at once (SideStore counts as one) and register **10 app ids per 7 days**. Remove a sideloaded app you do not need, or wait for the 7 days to pass. StremShelf uses one app id (no extensions). |
+| "Maximum number of apps" / "App ID limit" | A free Apple ID may have **3** sideloaded apps at once (SideStore counts as one) and register **10 app ids per 7 days**. Remove a sideloaded app you do not need, or wait for the 7 days to pass. StreamShelf uses one app id (no extensions). |
 | The app opens and closes at once | It expired (refresh it, part 6), or Developer Mode is off (part 2, step 7). |
 | "Untrusted Developer" | Settings -> General -> VPN & Device Management -> trust your Apple ID (part 2, step 6). |
-| "Could not locate signing certificate" when refreshing StremShelf | **My Apps -> +** and install the same `.ipa` again over it (keeps the data). |
-| Downloads stop | iOS runs them in its background download service: they continue when you leave the app or iOS closes it, but **swiping StremShelf away in the app switcher stops them**. When you open StremShelf again they start again by themselves: from where they stopped if iOS kept the partial file (it does when the server supports resuming), else from the start. If one shows an error, tap Retry in the Downloads tab. |
+| "Could not locate signing certificate" when refreshing StreamShelf | **My Apps -> +** and install the same `.ipa` again over it (keeps the data). |
+| Downloads stop | iOS runs them in its background download service: they continue when you leave the app or iOS closes it, but **swiping StreamShelf away in the app switcher stops them**. When you open StreamShelf again they start again by themselves: from where they stopped if iOS kept the partial file (it does when the server supports resuming), else from the start. If one shows an error, tap Retry in the Downloads tab. |
 | "This stream needs request headers that the iOS player cannot send yet" | The iOS player (VLC) can send only a User-Agent and a Referer. Pick another stream. |
 | Signed in on a new Apple ID, or reinstalled after deleting the app | The Keychain is tied to the signing Apple ID: sign in to Stremio again. |
 

@@ -166,7 +166,7 @@ fn serve(content: Arc<Vec<u8>>, dying_limit: u64) -> Server {
                     }
                 }
                 let head = String::from_utf8_lossy(&buf).to_string();
-                if head.to_ascii_lowercase().contains("x-stremshelf-test: yes") {
+                if head.to_ascii_lowercase().contains("x-streamshelf-test: yes") {
                     seen.fetch_add(1, SeqCst);
                 }
                 let mut lines = head.lines();
@@ -378,7 +378,7 @@ fn local_download_pause_cancel_and_restart() {
     drop(offline);
     // As if an older version had queued it: that one stored no stream key.
     {
-        let conn = rusqlite::Connection::open(ctx.data_dir.join("stremshelf.db")).unwrap();
+        let conn = rusqlite::Connection::open(ctx.data_dir.join("streamshelf.db")).unwrap();
         assert_eq!(conn.execute("UPDATE downloads SET stream_key = NULL", []).unwrap(), 1);
     }
     let offline = Offline::open(ctx.clone()).unwrap();
@@ -1097,7 +1097,7 @@ fn an_offline_start_waits_for_the_network() {
     d.shutdown();
     std::thread::sleep(Duration::from_millis(500));
     // The picked stream is in the database, but not readable there.
-    for name in ["stremshelf.db", "stremshelf.db-wal"] {
+    for name in ["streamshelf.db", "streamshelf.db-wal"] {
         let bytes = std::fs::read(ctx.data_dir.join(name)).unwrap_or_default();
         assert!(!bytes.windows(16).any(|w| w == b"not-a-real-token"), "the link is in {name}");
     }

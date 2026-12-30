@@ -1,6 +1,6 @@
 // The UI and view models of the app, Compose Multiplatform for Android and iOS
 // (docs/IOS_DESIGN.md 1). :app (Android) and :iosframework (iOS) supply the platform through
-// io.github.sudiptasn.stremshelf.platform.AppPlatform and create the core (io.github.sudiptasn.stremshelf.core.CoreProvider).
+// io.github.sudiptasn.streamshelf.platform.AppPlatform and create the core (io.github.sudiptasn.streamshelf.core.CoreProvider).
 // No cinterop in this module's graph: it compiles for iOS on Windows and Linux too.
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
@@ -18,7 +18,7 @@ val coilVersion = "3.7.0"
 
 kotlin {
     android {
-        namespace = "io.github.sudiptasn.stremshelf.shared"
+        namespace = "io.github.sudiptasn.streamshelf.shared"
         compileSdk { version = release(37) { minorApiLevel = 2 } }
         minSdk = 26
         // Host tests of the common logic (players' rules, formatting): :shared:testAndroidHostTest.

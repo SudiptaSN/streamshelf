@@ -9,7 +9,7 @@
 # -staticLibrary / -libraryPath, so the Kotlin side still compiles where it was not built.
 headers = stremio_bridgeFFI.h
 headerFilter = stremio_bridgeFFI.h
-package = io.github.sudiptasn.stremshelf.corebridge.ffi
+package = io.github.sudiptasn.streamshelf.corebridge.ffi
 linkerOpts.ios = -framework Security -framework CoreFoundation -framework SystemConfiguration -liconv
 linkerOpts.linux = -lpthread -ldl -lm
 
@@ -20,26 +20,26 @@ linkerOpts.linux = -lpthread -ldl -lm
  * EventListener.on_event with a RustBuffer by value, so this C trampoline takes it and hands
  * Kotlin a pointer to it. One such trampoline per callback method with a by-value struct.
  */
-typedef void (*StremShelfEventSink)(uint64_t handle, RustBuffer *_Nonnull event, RustCallStatus *_Nonnull status);
+typedef void (*StreamShelfEventSink)(uint64_t handle, RustBuffer *_Nonnull event, RustCallStatus *_Nonnull status);
 
-static StremShelfEventSink stremshelf_event_sink = 0;
+static StreamShelfEventSink streamshelf_event_sink = 0;
 
-static void stremshelf_on_event(uint64_t handle, RustBuffer event, void *_Nonnull out_return, RustCallStatus *_Nonnull status) {
+static void streamshelf_on_event(uint64_t handle, RustBuffer event, void *_Nonnull out_return, RustCallStatus *_Nonnull status) {
     (void)out_return;
-    stremshelf_event_sink(handle, &event, status);
+    streamshelf_event_sink(handle, &event, status);
 }
 
 /* The vtable must live as long as the process: Rust keeps the pointer. */
-static UniffiVTableCallbackInterfaceEventListener stremshelf_event_listener_vtable;
+static UniffiVTableCallbackInterfaceEventListener streamshelf_event_listener_vtable;
 
-static void stremshelf_register_event_listener(
-    StremShelfEventSink _Nonnull sink,
+static void streamshelf_register_event_listener(
+    StreamShelfEventSink _Nonnull sink,
     UniffiCallbackInterfaceFree _Nonnull free_fn,
     UniffiCallbackInterfaceClone _Nonnull clone_fn
 ) {
-    stremshelf_event_sink = sink;
-    stremshelf_event_listener_vtable.uniffiFree = free_fn;
-    stremshelf_event_listener_vtable.uniffiClone = clone_fn;
-    stremshelf_event_listener_vtable.onEvent = stremshelf_on_event;
-    uniffi_stremio_bridge_fn_init_callback_vtable_eventlistener(&stremshelf_event_listener_vtable);
+    streamshelf_event_sink = sink;
+    streamshelf_event_listener_vtable.uniffiFree = free_fn;
+    streamshelf_event_listener_vtable.uniffiClone = clone_fn;
+    streamshelf_event_listener_vtable.onEvent = streamshelf_on_event;
+    uniffi_stremio_bridge_fn_init_callback_vtable_eventlistener(&streamshelf_event_listener_vtable);
 }

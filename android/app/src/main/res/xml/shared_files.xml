@@ -2,7 +2,8 @@
 <!-- "Open in another app": the downloads. No app may read them but the one the user opens a file
      in, and that one only this file (OtherPlayerActivity). -->
 <paths>
-    <external-path name="public" path="Download/StremShelf/" />
+    <external-path name="public" path="Download/StreamShelf/" />
+    <external-path name="public-legacy-stremshelf" path="Download/StremShelf/" />
     <external-path name="public-legacy-velodl" path="Download/VeloDL/" />
     <external-path name="public-legacy-streamdl" path="Download/StreamDL/" />
     <external-files-path name="downloads" path="Downloads/" />

@@ -289,10 +289,10 @@ fn page_link(page: &str) -> AppLink {
         "detail" | "metadetails" => title(part(1), part(2), part(3)),
         // stream, its addon, the title's addon, type, title, video: the title is what can be opened.
         "player" if parts.len() >= 6 => title(part(4), part(5), part(6)),
-        "player" => AppLink::Unsupported { reason: "StremShelf cannot open this link.".to_owned() },
+        "player" => AppLink::Unsupported { reason: "StreamShelf cannot open this link.".to_owned() },
         "addons" => AppLink::Addons,
         "settings" => AppLink::Settings,
-        _ => AppLink::Unsupported { reason: "StremShelf has no page for this link.".to_owned() },
+        _ => AppLink::Unsupported { reason: "StreamShelf has no page for this link.".to_owned() },
     }
 }
 

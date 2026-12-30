@@ -11,7 +11,7 @@
 -dontwarn java.awt.**
 
 # UniFFI bindings (generated): JNA structures, callback interfaces, the library interface.
--keep class io.github.sudiptasn.stremshelf.bridge.** { *; }
+-keep class io.github.sudiptasn.streamshelf.bridge.** { *; }
 
 # Player. Media3 (ExoPlayer, its UI, the session) ships its own consumer rules. The FFmpeg decoder
 # extension's rules keep only its native method names; libmedia3ext.so also calls back into its

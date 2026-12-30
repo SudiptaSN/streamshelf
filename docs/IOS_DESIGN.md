@@ -1,4 +1,4 @@
-# StremShelf for iOS: design
+# StreamShelf for iOS: design
 
 How the iPhone and iPad app is built from the same code as the Android app. Sections 1 to 9 are the
 plan it was built from; section 10 says what became different.
@@ -25,22 +25,22 @@ android/                      Gradle root (name kept, so Android paths do not mo
   app/                        Android application: Activity, Media3 player, services, JNA bindings
   shared/                     KMP + Compose Multiplatform: UI, view models, core seams
     src/commonMain/           screens, theme, view models, StreamCore, FakeCore, player rules/menus,
-                              the bridge's data types (io.github.sudiptasn.stremshelf.bridge.*, see 2.3)
+                              the bridge's data types (io.github.sudiptasn.streamshelf.bridge.*, see 2.3)
     src/androidMain/          actuals for Android (they delegate to :app's platform code or live here)
     src/iosMain/              actuals for iOS; MainViewController (ComposeUIViewController)
   corebridge/                 Kotlin/Native binding of the Rust bridge (cinterop), iOS (+ linuxX64)
 ios/
   project.yml                 XcodeGen spec of the iOS app (the .xcodeproj is generated, not committed)
-  StremShelf/                   Swift: app entry, VLCKit player, URLSession transfers, Keychain
+  StreamShelf/                   Swift: app entry, VLCKit player, URLSession transfers, Keychain
 rust/                         unchanged layout; built for iOS by CI (cargo rustc --crate-type staticlib)
 ```
 
 `:app` will depend on `:shared` (`implementation(project(":shared"))`). `MainActivity` keeps
-calling one root composable (`StremShelfRoot`), which then comes from `:shared`.
+calling one root composable (`StreamShelfRoot`), which then comes from `:shared`.
 
 ### 1.1 Where each Kotlin file goes
 
-From the imports of every file in `android/app/src/main/java/io/github/sudiptasn/stremshelf`. "Blocker" is
+From the imports of every file in `android/app/src/main/java/io/github/sudiptasn/streamshelf`. "Blocker" is
 what has to change before the file compiles in `commonMain`.
 
 | File | Goes to | Blocker / change |
@@ -63,7 +63,7 @@ what has to change before the file compiles in `commonMain`.
 | `work/*` (DownloadWork, DownloadService, DownloadJobService, DownloadMonitor, DownloadNotifications, DownloadActionReceiver) | stays in `:app` | JobScheduler, foreground service, notifications |
 | `data/SecureStore.kt` | expect object (commonMain), Android actual stays | iOS actual: Keychain (section 5) |
 | `data/Connectivity.kt` | expect object | iOS actual: `NWPathMonitor` |
-| `data/AppStartup.kt`, `StremShelfApp.kt`, `MainActivity.kt` | stay in `:app` | iOS has its own start-up (section 6) |
+| `data/AppStartup.kt`, `StreamShelfApp.kt`, `MainActivity.kt` | stay in `:app` | iOS has its own start-up (section 6) |
 | `bridge/stremio_bridge.kt` (generated) | split, see 2.3 | |
 
 Frozen seams such as `DownloadWork.ensureRunning`, `PlayerLauncher.play`, `SecureStore` and
@@ -122,7 +122,7 @@ Libraries for commonMain:
 ### 2.3 One set of types for both platforms
 
 The UI in commonMain uses the generated types: `MetaPreview`, `StreamItem`, `CoreEvent`,
-`CoreException`, `BridgeInterface` and the others, package `io.github.sudiptasn.stremshelf.bridge`. They must
+`CoreException`, `BridgeInterface` and the others, package `io.github.sudiptasn.streamshelf.bridge`. They must
 be the same classes on Android and iOS. Mechanism:
 
 1. **Split the generated JVM file.** A Gradle task runs after `generateUniffiBindings` and splits
@@ -161,7 +161,7 @@ The bridge builds for iOS unchanged. Before release:
 
 - **`init_logging`** logs to logcat on Android and does nothing on iOS. Add an `os_log` sink, or
   stderr, under `#[cfg(target_os = "ios")]`.
-- **User agent:** `Ctx::new` sets `StremShelf/<v> (Android)`. Take the platform from `cfg`.
+- **User agent:** `Ctx::new` sets `StreamShelf/<v> (Android)`. Take the platform from `cfg`.
 - **Comments and errors that name Android** (Keystore, `Context.filesDir`, "logcat") should name
   both platforms.
 - **New API for URLSession transfers:** section 4.
@@ -280,7 +280,7 @@ fn active_transfers() -> Vec<TransferReady>    // after a relaunch: what Rust st
 - **`DownloadItem`** keeps its fields. In external mode, speed and ETA come from Swift's progress
   reports.
 
-### 4.2 Swift side (`ios/StremShelf/Transfers.swift`)
+### 4.2 Swift side (`ios/StreamShelf/Transfers.swift`)
 
 - **The session:** one `URLSessionConfiguration.background(withIdentifier:
   "<bundle id>.transfers")`, with `sessionSendsLaunchEvents = true` and `isDiscretionary = false`.
@@ -315,8 +315,8 @@ fn active_transfers() -> Vec<TransferReady>    // after a relaunch: what Rust st
 
 | `BridgeConfig` field | Android | iOS |
 |---|---|---|
-| `data_dir` | `filesDir` | `Library/Application Support/StremShelf` (`isExcludedFromBackup = true`) |
-| `cache_dir` | `cacheDir` | `Library/Caches/StremShelf` |
+| `data_dir` | `filesDir` | `Library/Application Support/StreamShelf` (`isExcludedFromBackup = true`) |
+| `cache_dir` | `cacheDir` | `Library/Caches/StreamShelf` |
 | `downloads_dir` | `<external files>/Downloads` | `Documents` |
 
 - **Layout:** the Rust layout is used as is: `Shows/<Show (Year)>/Season NN/SxxEyy - Title.ext`,
@@ -354,7 +354,7 @@ fn active_transfers() -> Vec<TransferReady>    // after a relaunch: what Rust st
 
 ## 6. App lifecycle and background
 
-- **Entry:** `StremShelfApp.swift` (SwiftUI `App`) hosts `MainViewControllerKt.MainViewController()`.
+- **Entry:** `StreamShelfApp.swift` (SwiftUI `App`) hosts `MainViewControllerKt.MainViewController()`.
   A `UIApplicationDelegateAdaptor` gives the background URLSession and BGTask callbacks.
 - **Start-up** (iOS's version of `AppStartup.init`):
   1. Set the sources: `CoreProvider.storageKeySource` (Keychain) and
@@ -433,7 +433,7 @@ sidestore.io if a step differs.
 3. **Get the IPA.**
    - Artifacts need a GitHub login: the Actions page -> run of the `iOS` workflow -> artifact
      `StreamDL-ipa`, or `gh run download <run-id> -n StreamDL-ipa`.
-   - Unzip the download to get `StremShelf.ipa`, then put it on the device (iCloud Drive,
+   - Unzip the download to get `StreamShelf.ipa`, then put it on the device (iCloud Drive,
      OneDrive, LocalSend). The Windows walkthrough is docs/IOS_INSTALL.md.
 4. **Install.** Start LocalDevVPN, open SideStore -> My Apps -> `+` and pick the `.ipa`.
    SideStore signs it with your Apple ID and installs it. It may append your team ID to the
@@ -442,7 +442,7 @@ sidestore.io if a step differs.
    LocalDevVPN on and refresh, or let its background refresh do it. Refreshing keeps the app's
    data and Keychain items.
 6. **Limits of a free Apple ID:** 3 sideloaded apps at once (SideStore counts as one), 10 app
-   IDs per 7 days, and no push, iCloud or App Groups. StremShelf uses none of those.
+   IDs per 7 days, and no push, iCloud or App Groups. StreamShelf uses none of those.
 
 ## 10. As built
 
@@ -479,12 +479,12 @@ sidestore.io if a step differs.
 - **Notifications:** permission is asked when the first download starts, not at launch.
 - **The IPA** embeds the release Kotlin framework (its link takes about 4.5 min on CI); the
   simulator UI tests use the debug one, whose Settings has the developer card. The app has an
-  icon (the Android launcher mark, `ios/StremShelf/Assets.xcassets`) and no extensions, so a free
+  icon (the Android launcher mark, `ios/StreamShelf/Assets.xcassets`) and no extensions, so a free
   Apple ID signs it with one app id.
 - **VLCKit 3 states:** MobileVLCKit 3 often reports "ES added" or "buffering" while a video
   plays, and "stopped" instead of "ended" at the end. The player screen goes by `isPlaying` and
   the position too.
-- **UI tests** (`ios/StremShelfUITests`): every main screen on an iPhone and an iPad simulator, and
+- **UI tests** (`ios/StreamShelfUITests`): every main screen on an iPhone and an iPad simulator, and
   the download path end to end: Settings -> "Download test clip" (a 1 MB Creative Commons clip),
   Rust resolves it, the background URLSession moves it, it is listed under "Downloaded" and
   plays offline in VLCKit until the player closes at its end.
@@ -496,7 +496,7 @@ sidestore.io if a step differs.
   only to the stream's own server (3.2). Only the loopback proxy would fix this; it is not built.
   A User-Agent and a Referer are rarely secret, but a Referer can name the addon's site.
 - **Backups:** at every start the app marks `Documents/Movies`, `Documents/Shows`,
-  `Documents/.staging` and `Application Support/StremShelf` excluded from backup
+  `Documents/.staging` and `Application Support/StreamShelf` excluded from backup
   (`NSURLIsExcludedFromBackupKey`): videos do not fill iCloud, and sealed data is not restored
   where the Keychain key is missing.
 - **Keychain errors:** only "no such item" (`errSecItemNotFound`) makes a new storage key. Any

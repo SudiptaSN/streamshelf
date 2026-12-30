@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The system's own start picture is the dark room alone: the start scene lights the window in it. -->
-    <style name="Theme.StremShelf" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.StreamShelf" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

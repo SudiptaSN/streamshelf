@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 920 480" width="920" height="480" color="#F7F0E6">
-<!-- StremShelf house icons: 51 symbols, 24 grid, stroke 2, round. Use: <use href="#i-play"/> -->
+<!-- StreamShelf house icons: 51 symbols, 24 grid, stroke 2, round. Use: <use href="#i-play"/> -->
 <defs>
 <symbol id="i-search" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 10.75a6.75 6.75 0 1 0 13.5 0a6.75 6.75 0 1 0 -13.5 0ZM15.8 15.8l5 5"/></symbol>
 <symbol id="i-settings" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M10.08 5.79L10.51 3.33L13.49 3.33L13.92 5.79L15.03 6.25L17.08 4.81L19.19 6.92L17.75 8.97L18.21 10.08L20.67 10.51L20.67 13.49L18.21 13.92L17.75 15.03L19.19 17.08L17.08 19.19L15.03 17.75L13.92 18.21L13.49 20.67L10.51 20.67L10.08 18.21L8.97 17.75L6.92 19.19L4.81 17.08L6.25 15.03L5.79 13.92L3.33 13.49L3.33 10.51L5.79 10.08L6.25 8.97L4.81 6.92L6.92 4.81L8.97 6.25ZM9.3 12a2.7 2.7 0 1 0 5.4 0a2.7 2.7 0 1 0 -5.4 0Z"/></symbol>

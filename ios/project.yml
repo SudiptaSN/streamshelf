@@ -1,13 +1,13 @@
 # XcodeGen spec of the iOS app (docs/IOS_DESIGN.md). Generate with `xcodegen generate` in ios/;
 # the .xcodeproj is not committed. CI: .github/workflows/ios.yml.
 #
-# The Kotlin framework (StremShelfShared.framework: Compose UI + the Rust bridge) is built by
+# The Kotlin framework (StreamShelfShared.framework: Compose UI + the Rust bridge) is built by
 # Gradle first and copied to ios/Frameworks/ (the device or the simulator build, before each
 # xcodebuild). MobileVLCKit 3.7.5 (the player, LGPL, a dynamic framework) is downloaded to
 # ios/Vendor/MobileVLCKit.xcframework (CI checks its sha256; see docs/BUILD.md). Neither is committed.
-name: StremShelf
+name: StreamShelf
 options:
-  bundleIdPrefix: dev.stremshelf
+  bundleIdPrefix: dev.streamshelf
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
@@ -24,38 +24,38 @@ settings:
     # The Kotlin framework has an arm64 simulator slice only.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 targets:
-  StremShelf:
+  StreamShelf:
     type: application
     platform: iOS
     sources:
-      - StremShelf
+      - StreamShelf
       # The app's own pictures, the same files as Android's: IosPlatform.picture.
       - path: ../android/app/src/main/assets/pictures
         type: folder
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.sudiptasn.stremshelf
-        PRODUCT_NAME: StremShelf
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sudiptasn.streamshelf
+        PRODUCT_NAME: StreamShelf
         # iPhone and iPad.
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: "NO"
         FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Frameworks"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         ENABLE_BITCODE: "NO"
-        # StremShelf/Assets.xcassets: one 1024 px icon (the Android launcher mark); actool makes the sizes.
+        # StreamShelf/Assets.xcassets: one 1024 px icon (the Android launcher mark); actool makes the sizes.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
-      - framework: Frameworks/StremShelfShared.framework
+      - framework: Frameworks/StreamShelfShared.framework
         embed: true
         codeSign: false
       - framework: Vendor/MobileVLCKit.xcframework
         embed: true
         codeSign: false
     info:
-      path: StremShelf/Info.plist
+      path: StreamShelf/Info.plist
       properties:
-        CFBundleDisplayName: StremShelf
+        CFBundleDisplayName: StreamShelf
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
@@ -73,10 +73,10 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         # Self-hosted addons and media servers on the home network (iOS asks once).
-        NSLocalNetworkUsageDescription: StremShelf connects to addons and media servers on your local network when you add one there.
+        NSLocalNetworkUsageDescription: StreamShelf connects to addons and media servers on your local network when you add one there.
         # stremio:// links of web pages (install an addon, open a title).
         CFBundleURLTypes:
-          - CFBundleURLName: io.github.sudiptasn.stremshelf.stremio
+          - CFBundleURLName: io.github.sudiptasn.streamshelf.stremio
             CFBundleTypeRole: Viewer
             CFBundleURLSchemes:
               - stremio
@@ -90,25 +90,25 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
   # Simulator UI tests: the main screens without an account, with screenshots (CI).
-  StremShelfUITests:
+  StreamShelfUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - StremShelfUITests
+      - StreamShelfUITests
     dependencies:
-      - target: StremShelf
+      - target: StreamShelf
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.sudiptasn.stremshelf.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sudiptasn.streamshelf.uitests
         GENERATE_INFOPLIST_FILE: "YES"
-        TEST_TARGET_NAME: StremShelf
+        TEST_TARGET_NAME: StreamShelf
         TARGETED_DEVICE_FAMILY: "1,2"
 schemes:
-  StremShelf:
+  StreamShelf:
     build:
       targets:
-        StremShelf: all
-        StremShelfUITests: [test]
+        StreamShelf: all
+        StreamShelfUITests: [test]
     test:
       targets:
-        - StremShelfUITests
+        - StreamShelfUITests

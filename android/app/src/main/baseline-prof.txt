@@ -1,7 +1,7 @@
 # Compiled when the app is installed, not while it is used for the first times: the app's own code
 # and what calls the Rust library. (Compose and the player's library bring their own.)
-HSPLio/github/sudiptasn/stremshelf/**->**(**)**
-Lio/github/sudiptasn/stremshelf/**;
+HSPLio/github/sudiptasn/streamshelf/**->**(**)**
+Lio/github/sudiptasn/streamshelf/**;
 HSPLcom/sun/jna/**->**(**)**
 Lcom/sun/jna/**;
 HSPLcoil3/**->**(**)**

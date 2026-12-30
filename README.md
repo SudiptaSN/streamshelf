@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/images/logo.svg" width="96" alt="StremShelf logo" />
+<img src="docs/images/logo.svg" width="96" alt="StreamShelf logo" />
 
-# StremShelf
+# StreamShelf
 
 **An open-source Stremio addon client, unified media shelf & BitTorrent/HTTP downloader for Android and Android TV.**
 
@@ -16,21 +16,21 @@
 
 ---
 
-**StremShelf** pairs a Jetpack Compose interface with a native Rust core (`stremio-core`, `fastdl`, and a streaming-tuned `librqbit`) and an AndroidX Media3 + FFmpeg (`nextlib`) player. It works with **any** Stremio addon setup—debrid, P2P torrents, direct HTTP, or custom catalog/metadata addons—with zero telemetry, zero ads, and no hardcoded server URLs.
+**StreamShelf** pairs a Jetpack Compose interface with a native Rust core (`stremio-core`, `fastdl`, and a streaming-tuned `librqbit`) and an AndroidX Media3 + FFmpeg (`nextlib`) player. It works with **any** Stremio addon setup—debrid, P2P torrents, direct HTTP, or custom catalog/metadata addons—with zero telemetry, zero ads, and no hardcoded server URLs.
 
-> **First independent release (`v1.0.0`, package ID `io.github.sudiptasn.stremshelf`):** Moving from `VeloDL v0.7.8.0-plus`? Export a backup in `v0.7.8.0-plus` (**Settings → Backup & Restore**), then tap **Restore from backup JSON** during StremShelf's **Getting Started** intro (or in **Settings**). Both `velodl-backup` and `stremshelf-backup` JSON files are supported, and existing `Download/VeloDL` and `Download/StreamDL` media folders remain discoverable automatically.
+> **First independent release (`v1.0.0`, package ID `io.github.sudiptasn.streamshelf`):** Moving from `VeloDL v0.7.8.0-plus`? Export a backup in `v0.7.8.0-plus` (**Settings → Backup & Restore**), then tap **Restore from backup JSON** during StreamShelf's **Getting Started** intro (or in **Settings**). Both `velodl-backup` and `streamshelf-backup` JSON files are supported, and existing `Download/VeloDL` and `Download/StreamDL` media folders remain discoverable automatically.
 
 ---
 
 ## Getting Started
 
-New to StremShelf? Pick whichever setup flow suits you—every step is optional.
+New to StreamShelf? Pick whichever setup flow suits you—every step is optional.
 
 ### 1. Install the APK
-Download the latest `arm64-v8a` APK from **Releases** and install it on Android 8.0+ (phones, tablets, or Android TV). Uses the independent `io.github.sudiptasn.stremshelf` package ID (`.tv` suffix for dedicated TV builds).
+Download the latest `arm64-v8a` APK from **Releases** and install it on Android 8.0+ (phones, tablets, or Android TV). Uses the independent `io.github.sudiptasn.streamshelf` package ID (`.tv` suffix for dedicated TV builds).
 
 ### 2. Getting Started Intro (Sign In or **Skip**)
-On first launch, a swipeable **Getting Started** intro walks through StremShelf's core features (with a **Skip** button always visible at the top right and a **Restore from backup JSON** shortcut on the Offline slide):
+On first launch, a swipeable **Getting Started** intro walks through StreamShelf's core features (with a **Skip** button always visible at the top right and a **Restore from backup JSON** shortcut on the Offline slide):
 - **Sign in with Stremio** (email/password, browser login, or **QR code on Android TV**) to sync your installed addons, library, and watch progress.
 - **Or tap _Skip_ / _Continue as guest_** to jump straight into the app without an account—perfect for local media playback, manual `.torrent` / `magnet:` downloads, or adding addons locally.
 
@@ -39,11 +39,11 @@ On first launch, a swipeable **Getting Started** intro walks through StremShelf'
 - **Optional AIOStreams Auto Preset:** Open **Settings → AIOStreams Auto Preset** to generate a clean 1080p unified addon config (with optional HTTP fallback and Hindi/Bengali Family variant). Choose your own password, then save the generated UUID for later edits in AIOStreams.
 
 ### 4. Configure Downloads & Local Folders *(optional)*
-- Downloads default to `Download/StremShelf` (pre-existing `Download/VeloDL` and `Download/StreamDL` files stay discoverable automatically).
-- Open **Settings → Local Library** to point StremShelf at existing movie/show folders, or pick any custom phone/SD-card folder directly without extra nested subfolders.
+- Downloads default to `Download/StreamShelf` (pre-existing `Download/VeloDL` and `Download/StreamDL` files stay discoverable automatically).
+- Open **Settings → Local Library** to point StreamShelf at existing movie/show folders, or pick any custom phone/SD-card folder directly without extra nested subfolders.
 
 ### 5. Back Up Before Updating Package IDs
-Open **Settings → Backup & Restore → Back up settings & data** to export a portable `stremshelf-backup-*.json` file. On a fresh installation, tap **Restore from backup** to bring back your themes, feed layout, player/subtitle settings, tracker lists, uploader order, and (if opted in) addon URLs.
+Open **Settings → Backup & Restore → Back up settings & data** to export a portable `streamshelf-backup-*.json` file. On a fresh installation, tap **Restore from backup** to bring back your themes, feed layout, player/subtitle settings, tracker lists, uploader order, and (if opted in) addon URLs.
 
 ---
 
@@ -81,7 +81,7 @@ Open **Settings → Backup & Restore → Back up settings & data** to export a p
 ## Backup & Restore
 
 Available in **Settings → Backup & Restore**:
-- Exports a portable, typed JSON file (`stremshelf-backup-*.json`) covering app preferences, themes, Home/Discover feed layout, player/subtitle settings, download & torrent options, tracker lists, uploader priority, offline intro segment cache, privacy toggle, and plain filesystem folder paths. Also imports legacy `velodl-backup-*.json` files seamlessly.
+- Exports a portable, typed JSON file (`streamshelf-backup-*.json`) covering app preferences, themes, Home/Discover feed layout, player/subtitle settings, download & torrent options, tracker lists, uploader priority, offline intro segment cache, privacy toggle, and plain filesystem folder paths. Also imports legacy `velodl-backup-*.json` files seamlessly.
 - **Optional addon URLs:** Off by default because addon URLs may contain private debrid/API tokens. When included and restored, missing addons are installed and reordered to match.
 - **Never exported:** Stremio passwords, session tokens, Android Keystore keys, and WorkManager job IDs. Package-scoped SAF `content://` folder permissions are safely skipped on restore so moving to a new package name never breaks storage—just re-pick those folders afterward.
 
@@ -167,4 +167,4 @@ This project stands on the shoulders of many open-source authors and projects. E
 
 ## License
 
-StremShelf is free software distributed under the [GNU General Public License v3.0](LICENSE). Vendored and linked third-party libraries remain under their respective licenses listed above.
+StreamShelf is free software distributed under the [GNU General Public License v3.0](LICENSE). Vendored and linked third-party libraries remain under their respective licenses listed above.

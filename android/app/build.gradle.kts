@@ -31,19 +31,19 @@ val signing = rootProject.file("signing.properties").takeIf { it.isFile }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
-    namespace = "io.github.sudiptasn.stremshelf"
+    namespace = "io.github.sudiptasn.streamshelf"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
     ndkVersion = providers.gradleProperty("ndkVersion").orNull ?: "29.0.14206865"
 
     defaultConfig {
-        applicationId = "io.github.sudiptasn.stremshelf"
+        applicationId = "io.github.sudiptasn.streamshelf"
         // -PtvBuild: a separate TV applicationId suffix when building TV boxes side-by-side.
         applicationIdSuffix = if (providers.gradleProperty("tvBuild").isPresent) ".tv" else ""
         minSdk = 26
         targetSdk = 37
-        versionCode = 42
+        versionCode = 43
         versionName = "1.0.0"
         versionNameSuffix = if (providers.gradleProperty("tvBuild").isPresent) "-tv" else ""
         ndk {

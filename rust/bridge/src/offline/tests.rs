@@ -327,7 +327,7 @@ fn last_stream_is_kept_sealed_across_restarts() {
     let offline = Offline::open(ctx.clone()).unwrap();
     assert_eq!(offline.last_stream("tt7", "tt7"), Some(stream.clone()));
     drop(offline);
-    for name in ["stremshelf.db", "stremshelf.db-wal"] {
+    for name in ["streamshelf.db", "streamshelf.db-wal"] {
         let bytes = std::fs::read(ctx.data_dir.join(name)).unwrap_or_default();
         for secret in ["not-a-real-token", "not-a-real-header", "not-a-real-key"] {
             assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()), "{secret} in {name}");
@@ -363,7 +363,7 @@ fn last_stream_is_kept_sealed_across_restarts() {
 fn a_schema_2_database_gets_the_byte_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (ctx, _events) = test_ctx(tmp.path());
-    let db_file = ctx.data_dir.join("stremshelf.db");
+    let db_file = ctx.data_dir.join("streamshelf.db");
     let meta = snapshot("tt8", "movie", "Older", Some(1999), None, None);
     {
         let offline = Offline::open(ctx.clone()).unwrap();
@@ -401,7 +401,7 @@ fn a_schema_2_database_gets_the_byte_counts() {
 fn queued_streams_are_stored_sealed() {
     let tmp = tempfile::tempdir().unwrap();
     let (ctx, _events) = test_ctx(tmp.path());
-    let db_file = ctx.data_dir.join("stremshelf.db");
+    let db_file = ctx.data_dir.join("streamshelf.db");
     let json = r#"{"url":"https://cdn.example/not-a-real-token/file.mkv"}"#;
     let raw = |id: &str| -> String {
         let conn = rusqlite::Connection::open(&db_file).unwrap();
@@ -409,7 +409,7 @@ fn queued_streams_are_stored_sealed() {
     };
     // The files themselves, read while the database is open (the app is killed, never closed).
     let on_disk = |when: &str| {
-        for name in ["stremshelf.db", "stremshelf.db-wal"] {
+        for name in ["streamshelf.db", "streamshelf.db-wal"] {
             let bytes = std::fs::read(ctx.data_dir.join(name)).unwrap_or_default();
             assert!(!bytes.windows(16).any(|w| w == b"not-a-real-token"), "the link is in {name} {when}");
         }
