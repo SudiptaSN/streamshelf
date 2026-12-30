@@ -56,8 +56,10 @@ pub(crate) const PAGE_CHECK_BYTES: usize = 64 * 1024;
 /// server is slow to answer (40 times its answer delay), so the pauses between requests stay
 /// a small part of the time.
 const CHUNK_SECS_MIN: f64 = 3.0;
-const CHUNK_SECS_MAX: f64 = 15.0;
+const CHUNK_SECS_MAX: f64 = 20.0;
 const CHUNK_SECS_PER_TTFB: f64 = 40.0;
+/// Staggers chunk sizes across parallel workers so connections don't all pause for TTFB together.
+const CHUNK_STAGGER: [f64; 4] = [1.0, 1.35, 0.85, 1.15];
 /// At the very end, a free connection takes over half of a request that would still need more
 /// than this many seconds.
 const TAIL_STEAL_ETA: f64 = 2.0;
@@ -69,9 +71,12 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ANSWER_SOON: Duration = Duration::from_secs(20);
 /// Waiting for an answer or for data: give up after this long when other connections of the
 /// same file are receiving data meanwhile...
-const STALL_SHORT: Duration = Duration::from_secs(15);
+const STALL_SHORT: Duration = Duration::from_secs(7);
 /// ...and after this long otherwise.
 const STALL_LONG: Duration = Duration::from_secs(60);
+/// Partial downloads at or above this size retry range requests once before falling back to a
+/// single non-range stream (so one CDN hiccup cannot discard gigabytes of progress).
+const LARGE_PARTIAL: u64 = 32 * 1024 * 1024;
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(5);
 /// Consecutive failures one connection tolerates before it gives up (the file as a whole is
 /// retried separately by the queue).
@@ -153,6 +158,8 @@ pub struct Job {
     pub name: Option<String>,
     /// The server mishandles byte ranges: use one plain stream.
     pub no_ranges: bool,
+    /// True after retrying byte ranges once on a large partial download.
+    pub asked_again: bool,
     /// Other files of this link in `out_dir` that are not finished yet (the video and audio
     /// parts of a video that are merged at the end): `delete_partial` deletes them too, with
     /// their `.part` and `.part.meta`.
@@ -177,6 +184,7 @@ impl Job {
             not_before: Instant::now(),
             name: None,
             no_ranges: false,
+            asked_again: false,
             extra_files: Vec::new(),
             headers: HeaderMap::new(),
         }
@@ -1127,7 +1135,7 @@ fn write_meta(path: &Path, meta: &Meta) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, serde_json::to_vec(meta).map_err(io::Error::other)?)?;
+    platform::write_synced(&tmp, &serde_json::to_vec(meta).map_err(io::Error::other)?)?;
     rename_with_retry(&tmp, path)
 }
 
@@ -1682,6 +1690,16 @@ async fn run_segmented(
         return Outcome::Paused;
     }
     if fc.ranges_broken.load(SeqCst) {
+        let have = fp.received.load(Relaxed);
+        if have >= LARGE_PARTIAL && !job.asked_again {
+            job.asked_again = true;
+            return Outcome::Retry {
+                msg: "server answered without byte ranges; retrying with resume intact".into(),
+                progressed: true,
+                busy: false,
+                retry_after: Some(Duration::from_secs(2)),
+            };
+        }
         job.no_ranges = true;
         return Outcome::Retry {
             msg: "the server does not handle split downloads properly; restarting with one connection".into(),
@@ -1992,12 +2010,19 @@ impl FileCtx {
     }
 
     fn chunk_size(&self) -> u64 {
+        static NEXT_STAGGER: AtomicUsize = AtomicUsize::new(0);
         let sp = self.speed.lock().unwrap();
         let chunk = if sp.rate <= 0.0 {
             FIRST_CHUNK
         } else {
             let secs = (sp.ttfb * CHUNK_SECS_PER_TTFB).clamp(CHUNK_SECS_MIN, CHUNK_SECS_MAX);
-            ((sp.rate * secs) as u64).clamp(MIN_CHUNK, MAX_CHUNK)
+            let workers = self.fp.workers.load(Relaxed);
+            let factor = if workers > 1 {
+                CHUNK_STAGGER[NEXT_STAGGER.fetch_add(1, Relaxed) % CHUNK_STAGGER.len()]
+            } else {
+                1.0
+            };
+            ((sp.rate * secs * factor) as u64).clamp(MIN_CHUNK, MAX_CHUNK)
         };
         let chunk = chunk.max(self.min_chunk.unwrap_or(0));
         self.max_chunk.map_or(chunk, |m| chunk.min(m))

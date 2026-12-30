@@ -184,7 +184,7 @@ fn write_value(ctx: &Ctx, memory: &Memory, path: &Path, json: Option<Vec<u8>>) -
     let tmp = path.with_extension("json.tmp");
     // A write that fails (a full disk) leaves no temporary file behind, and the file that was
     // there before stays as it was.
-    if let Err(e) = std::fs::write(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, path)) {
+    if let Err(e) = fastdl::platform::write_synced(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
@@ -416,7 +416,7 @@ mod unit {
         // Another key (the Keystore key was lost) or a damaged file: nothing stored, no error.
         let (other, _events) = test_ctx_with(tmp.path(), true, Some(vec![9u8; 32]));
         assert_eq!(read_value(&other, &Memory::default(), &path).unwrap(), None);
-        std::fs::write(&old, b"SDL1 damaged").unwrap();
+        std::fs::write(&old, b"SSF1 damaged").unwrap();
         assert_eq!(read_value(&ctx, &memory, &old).unwrap(), None);
 
         // Removed.

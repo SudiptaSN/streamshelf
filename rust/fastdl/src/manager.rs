@@ -140,7 +140,8 @@ impl Speed {
         }
         // (A download that starts again from zero counts as no data, not as negative speed.)
         let now_bps = received.saturating_sub(self.bytes) as f64 / dt;
-        self.bps = if self.bps == 0.0 { now_bps } else { self.bps * 0.6 + now_bps * 0.4 };
+        // Calmer EMA smoothing so displayed speed and ETA don't swing wildly on bursty networks.
+        self.bps = if self.bps == 0.0 { now_bps } else { self.bps * 0.8 + now_bps * 0.2 };
         self.at = now;
         self.bytes = received;
     }
@@ -441,6 +442,7 @@ impl Manager {
         if let Some(old) = old {
             job.name = old.name;
             job.no_ranges = old.no_ranges;
+            job.asked_again = old.asked_again;
             job.extra_files = old.extra_files;
             job.headers = old.headers;
         }
@@ -500,6 +502,7 @@ impl Manager {
                 Status::Paused | Status::Failed | Status::Waiting => {
                     let Some(job) = it.job.as_mut() else { continue }; // invalid link
                     job.attempts = 0;
+                    job.asked_again = false;
                     job.not_before = Instant::now();
                     it.status = Status::Queued;
                     it.message.clear();

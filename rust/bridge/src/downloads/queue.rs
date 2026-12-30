@@ -472,7 +472,7 @@ async fn save_image(http: reqwest::Client, url: String, dest: PathBuf) {
     let mut tmp = dest.clone().into_os_string();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &dest).is_err() {
+    if fastdl::platform::write_synced(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &dest).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }

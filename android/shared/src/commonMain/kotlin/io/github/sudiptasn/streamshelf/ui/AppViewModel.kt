@@ -236,7 +236,31 @@ class AppViewModel : ViewModel() {
         }
     }
 
+    private val lastDownloadStates = HashMap<String, DownloadState>()
+
     private fun setDownloads(items: List<DownloadItem>) {
+        // Log meaningful state transitions without spamming progress ticks.
+        val present = HashSet<String>(items.size)
+        for (item in items) {
+            present += item.id
+            val prev = lastDownloadStates.put(item.id, item.state)
+            if (prev != item.state) {
+                val label = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(" ").ifBlank { item.metaId }
+                val tag = when (item.state) {
+                    DownloadState.QUEUED -> if (prev == null) "QUEUE" else "RETRY"
+                    DownloadState.PREPARING -> "PREP"
+                    DownloadState.DOWNLOADING -> "START"
+                    DownloadState.PAUSED -> "PAUSE"
+                    DownloadState.FAILED -> "FAIL"
+                    DownloadState.COMPLETED -> "DONE"
+                }
+                val detail = item.error?.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
+                if (prev != null || item.state != DownloadState.DOWNLOADING) {
+                    io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record(tag, "$label$detail")
+                }
+            }
+        }
+        lastDownloadStates.keys.retainAll(present)
         _downloads.value = items
         val known = _streamKeys.value
         if (items.any { it.streamKey.isNotEmpty() && known[it.id] != it.streamKey }) {
@@ -559,13 +583,16 @@ class AppViewModel : ViewModel() {
                 runCatching { io.github.sudiptasn.streamshelf.player.fetchEpisodeSegments(video.metaId, video.season, video.episode) }
             }
         }
-        val language = _smartPrefs.value.subtitles
+        val languages = _smartPrefs.value.subtitleLanguageList()
         // No addon: the developer's test clip.
-        if (language.isEmpty() || stream.addonUrl.isEmpty()) return
+        if (languages.isEmpty() || stream.addonUrl.isEmpty()) return
         try {
-            if (core.saveSubtitles(downloadId, language) == 0) {
-                val name = SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == language }?.second ?: return
+            val saved = core.saveSubtitles(downloadId, languages)
+            if (saved == 0) {
+                val primary = _smartPrefs.value.subtitles
+                val name = SmartPrefs.SUBTITLE_CHOICES.firstOrNull { it.first == primary }?.second ?: return
                 say("No $name subtitles found for ${episodeCode(video.season, video.episode) ?: video.name}")
+                io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record("SUBS", "No $languages subtitles for ${video.name}")
             }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t

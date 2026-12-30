@@ -166,6 +166,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         val seen = offlineFile?.let { seenKeys[it.downloadId] }
         if (seen == null) state.doneKeys else state.doneKeys + seen
     }
+    val downloadedLabel = remember(offlineFile, state.sections, state.keys, doneKeys, downloadsByKey) {
+        offlineFile?.let { downloadedVersionSummary(it.filePath, state.sections, state.keys, doneKeys, downloadsByKey) }
+    }
     val queuedForVideo = remember(downloads, snapshot) { downloads.firstOrNull { it.metaId == snapshot.metaId && it.videoId == snapshot.videoId } }
 
     // The list stays where it was across the trip to the (landscape) player: the place is taken
@@ -266,7 +269,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                 },
                 notice = state.notice?.let(::asSentence),
                 note = if (offlineFile != null) VersionNote(
-                    null, House.check, "Downloaded", "Plays without a connection",
+                    null, House.check, "Downloaded", downloadedLabel ?: "Plays without a connection",
                     onClick = { PlayerLauncher.play(PlayRequest(url = offlineFile.filePath, title = target.title, subtitle = target.subtitle, kind = snapshot.kind, metaId = snapshot.metaId, videoId = snapshot.videoId, poster = snapshot.poster, season = snapshot.season, episode = snapshot.episode)) },
                     actions = emptyList(),
                 ) else queuedForVideo?.let { item ->
@@ -349,7 +352,11 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
             if (localOffline != null) {
                 item(key = "offline") {
                     val isDownload = offlineFile != null
-                    val subtitle = if (isDownload) "Downloaded · Plays offline" else localMatch?.fileName ?: "Pre-downloaded file · Plays offline"
+                    val subtitle = if (isDownload) {
+                        if (downloadedLabel != null) "Downloaded · $downloadedLabel · Plays offline" else "Downloaded · Plays offline"
+                    } else {
+                        localMatch?.fileName ?: "Pre-downloaded file · Plays offline"
+                    }
                     Row(
                         Modifier
                             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -536,6 +543,31 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
 }
 
 private const val CHOICES = "addons"
+
+/** Summarizes which stream version is saved on disk, falling back cleanly to the filename. */
+private fun downloadedVersionSummary(
+    filePath: String,
+    sections: List<StreamSection>,
+    keys: Map<String, String>,
+    done: Set<String>,
+    downloadsByKey: Map<String, DownloadItem>,
+): String? {
+    val matched = sections.firstNotNullOfOrNull { section ->
+        section.streams.firstOrNull { stream -> keys[stream.id].let { !it.isNullOrEmpty() && it in done } }
+            ?.let { stream -> section.addonName to stream }
+    }
+    if (matched != null) {
+        val (_, stream) = matched
+        val head = stream.name?.lines()?.firstOrNull { it.isNotBlank() }?.trim()
+        val size = stream.sizeBytes?.takeIf { it > 0 }?.let(::formatBytes)
+        val joined = listOfNotNull(head, size).distinct().joinToString(" · ")
+        if (joined.isNotBlank()) return joined
+    }
+    val itemSize = done.firstNotNullOfOrNull { downloadsByKey[it]?.totalBytes?.takeIf { b -> b > 0 } }
+    val name = filePath.substringAfterLast('/').substringBeforeLast('.').takeIf { it.isNotBlank() }
+    val shortName = name?.take(42)?.let { if (name.length > 42) "$it…" else it }
+    return listOfNotNull(shortName, itemSize?.let(::formatBytes)).joinToString(" · ").ifBlank { null }
+}
 
 /** Where the installed addon at [addonUrl] is set up; null: there is nothing to set up. */
 private suspend fun configurePage(addonUrl: String): String? = try {

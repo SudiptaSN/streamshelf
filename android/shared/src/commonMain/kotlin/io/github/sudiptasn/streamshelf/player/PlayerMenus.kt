@@ -113,6 +113,8 @@ fun BoxScope.PlayerMenuPanel(
     onOtherPlayer: () -> Unit = {},
     subtitleDelayMs: Long = 0L,
     onSubtitleDelay: ((Long) -> Unit)? = null,
+    audioDelayMs: Long = 0L,
+    onAudioDelay: ((Long) -> Unit)? = null,
     resizeLabel: String? = null,
     onCycleResize: (() -> Unit)? = null,
     preferSoftware: Boolean? = null,
@@ -194,6 +196,9 @@ fun BoxScope.PlayerMenuPanel(
                             }
                         } else {
                             choices(content.audio, accent, onAudio)
+                        }
+                        if (onAudioDelay != null) {
+                            audioDelayItem(audioDelayMs, onAudioDelay, accent)
                         }
                     }
                     PlayerMenu.SETTINGS -> {
@@ -565,6 +570,39 @@ private fun LazyListScope.subtitleDelayItem(delayMs: Long, onChange: (Long) -> U
             }
         }
     }
+}
+
+private fun LazyListScope.audioDelayItem(delayMs: Long, onChange: (Long) -> Unit, accent: Color) {
+    item(key = "audio-delay-h") { SectionTitle("Audio sync / delay", accent) }
+    item(key = "audio-delay") {
+        val label = formatAudioDelayMs(delayMs)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(PanelInset)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            TextButton(onClick = { onChange((delayMs - 50L).coerceIn(-1_000L, 1_000L)) }) {
+                Text("−50ms", color = PanelText)
+            }
+            TextButton(onClick = { onChange(0L) }) {
+                Text(label, color = if (delayMs == 0L) PanelTextDim else accent, style = MaterialTheme.typography.labelLarge)
+            }
+            TextButton(onClick = { onChange((delayMs + 50L).coerceIn(-1_000L, 1_000L)) }) {
+                Text("+50ms", color = PanelText)
+            }
+        }
+    }
+}
+
+private fun formatAudioDelayMs(delayMs: Long): String = when {
+    delayMs == 0L -> "0 ms"
+    delayMs > 0L -> "+${delayMs} ms"
+    else -> "−${abs(delayMs)} ms"
 }
 
 private fun formatDelaySeconds(delayMs: Long): String {

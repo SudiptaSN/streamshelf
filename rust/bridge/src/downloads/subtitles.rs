@@ -25,35 +25,53 @@ impl Downloads {
     /// `finished`: the subtitles of the stream a finished download had (its row has the stream no more).
     async fn save_subtitles_with(&self, download_id: &str, language: &str, finished: Vec<SubtitleTrack>) -> CoreResult<i32> {
         let language = language.trim().to_lowercase();
-        if language.is_empty() {
+        let wanted_langs: Vec<String> = language
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .fold(Vec::new(), |mut acc, l| {
+                if !acc.contains(&l) {
+                    acc.push(l);
+                }
+                acc
+            })
+            .into_iter()
+            .take(4)
+            .collect();
+        if wanted_langs.is_empty() {
             return Err(CoreError::invalid("No subtitle language"));
         }
+        let norm_key = wanted_langs.join(",");
         let gone = || CoreError::not_found("This download is not there any more");
         let row = self.offline.db().get(download_id)?.ok_or_else(gone)?;
         let dir = self.offline.subs_dir(&row.id);
         let there = subs::read(&dir);
-        if there.language == language && !there.tracks(&dir).is_empty() {
+        if there.language == norm_key && !there.tracks(&dir).is_empty() {
             return Ok(there.files.len() as i32);
         }
         // Noted first: if the addons cannot be asked now, the end of the download tries again.
-        let mut index = Index { language, files: Vec::new() };
+        let mut index = Index { language: norm_key, files: Vec::new() };
         let storage = |e: std::io::Error| CoreError::storage(format!("cannot save the subtitles: {e}"));
         subs::write(&dir, &index).map_err(storage)?;
         if self.ctx.is_online() {
             let own = stored::from_json(&row.stream_json).map_or(finished, |s| s.subtitles);
-            let wanted = |t: &SubtitleTrack| subs::is_language(&t.lang, &index.language);
-            let mut tracks: Vec<_> = own.into_iter().filter(wanted).take(MAX_TRIES).map(|t| (t, true)).collect();
             let offered = self.refetch.subtitles(&row.meta.kind, &row.meta.video_id).await;
-            tracks.extend(offered.into_iter().filter(wanted).take(MAX_TRIES).map(|t| (t, false)));
-            for (track, of_stream) in tracks {
-                if index.files.len() >= MAX_FILES {
-                    break;
+            for lang in &wanted_langs {
+                let mut saved_for_lang = 0usize;
+                let wanted = |t: &SubtitleTrack| subs::is_language(&t.lang, lang);
+                let mut tracks: Vec<_> = own.iter().filter(|t| wanted(t)).take(MAX_TRIES).map(|t| (t.clone(), true)).collect();
+                tracks.extend(offered.iter().filter(|t| wanted(t)).take(MAX_TRIES).map(|t| (t.clone(), false)));
+                for (track, of_stream) in tracks {
+                    if saved_for_lang >= MAX_FILES {
+                        break;
+                    }
+                    let Some(bytes) = self.fetch_subtitle(&track.url).await else { continue };
+                    let Some(extension) = subs::extension(&bytes) else { continue };
+                    let file = format!("{}.{extension}", index.files.len());
+                    fastdl::platform::write_synced(&dir.join(&file), &bytes).map_err(storage)?;
+                    index.files.push(SavedFile { file, lang: track.lang, label: track.label, addon_name: track.addon_name, of_stream });
+                    saved_for_lang += 1;
                 }
-                let Some(bytes) = self.fetch_subtitle(&track.url).await else { continue };
-                let Some(extension) = subs::extension(&bytes) else { continue };
-                let file = format!("{}.{extension}", index.files.len());
-                std::fs::write(dir.join(&file), &bytes).map_err(storage)?;
-                index.files.push(SavedFile { file, lang: track.lang, label: track.label, addon_name: track.addon_name, of_stream });
             }
             if !index.files.is_empty() {
                 subs::write(&dir, &index).map_err(storage)?;

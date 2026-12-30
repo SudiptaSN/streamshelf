@@ -25,6 +25,8 @@ data class SmartPrefs(
     val maxHeight: Int = 1080,
     /** The language of the subtitles saved with every download ("en"); empty: none are saved. */
     val subtitles: String = "en",
+    /** Optional extra subtitle languages to save offline alongside [subtitles] (up to 3 extras). */
+    val extraSubtitleLanguages: List<String> = emptyList(),
     /** Prefer Torrents (P2P) over HTTP direct links. */
     val preferTorrents: Boolean = true,
     /** Allow HTTP fallback when no suitable torrent is available. */
@@ -72,6 +74,15 @@ data class SmartPrefs(
         )
     }
 
+    /** Comma-separated primary + extra subtitle languages for offline saving (empty when off). */
+    fun subtitleLanguageList(): String = buildList {
+        if (subtitles.isNotBlank()) add(subtitles.trim().lowercase())
+        extraSubtitleLanguages.forEach { raw ->
+            val code = raw.trim().lowercase()
+            if (code.isNotEmpty() && code !in this) add(code)
+        }
+    }.take(4).joinToString(",")
+
     companion object {
         val EPISODE_CHOICES = listOf(1, 2, 3, 5, 10, 0)
         val MOVIE_CHOICES = listOf(2, 3, 5, 10, 12, 20, 0)
@@ -107,6 +118,13 @@ class SmartPrefsStore(private val store: KeyValueStore) {
             movieGb = number(KEY_MOVIE, 0, usual.movieGb),
             maxHeight = exact(KEY_HEIGHT, SmartPrefs.HEIGHT_CHOICES, usual.maxHeight),
             subtitles = store.getString(KEY_SUBTITLES)?.takeIf { saved -> SmartPrefs.SUBTITLE_CHOICES.any { it.first == saved } } ?: usual.subtitles,
+            extraSubtitleLanguages = store.getString(KEY_EXTRA_SUBTITLES)
+                .orEmpty()
+                .split(',')
+                .map { it.trim().lowercase() }
+                .filter { code -> code.isNotEmpty() && SmartPrefs.SUBTITLE_CHOICES.any { it.first == code } }
+                .distinct()
+                .take(3),
             preferTorrents = store.getBoolean(KEY_PREFER_TORRENTS, usual.preferTorrents),
             allowHttpFallback = store.getBoolean(KEY_HTTP_FALLBACK, usual.allowHttpFallback),
             preferSeasonPack = store.getBoolean(KEY_SEASON_PACK, usual.preferSeasonPack),
@@ -124,6 +142,7 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         store.putString(KEY_MOVIE, prefs.movieGb.toString())
         store.putString(KEY_HEIGHT, prefs.maxHeight.toString())
         store.putString(KEY_SUBTITLES, prefs.subtitles)
+        store.putString(KEY_EXTRA_SUBTITLES, prefs.extraSubtitleLanguages.distinct().take(3).joinToString(","))
         store.putBoolean(KEY_PREFER_TORRENTS, prefs.preferTorrents)
         store.putBoolean(KEY_HTTP_FALLBACK, prefs.allowHttpFallback)
         store.putBoolean(KEY_SEASON_PACK, prefs.preferSeasonPack)
@@ -140,6 +159,7 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         const val KEY_MOVIE = "smart_movie_gb"
         const val KEY_HEIGHT = "smart_max_height"
         const val KEY_SUBTITLES = "smart_subtitles"
+        const val KEY_EXTRA_SUBTITLES = "smart_extra_subtitles"
         const val KEY_PREFER_TORRENTS = "smart_prefer_torrents"
         const val KEY_HTTP_FALLBACK = "smart_http_fallback"
         const val KEY_SEASON_PACK = "smart_season_pack"

@@ -207,6 +207,7 @@ object DownloadWork {
                         prefs.edit().putStringSet(KEY_SYSTEM_PAUSED, all).commit()
                     }
                     ids.forEach { id -> runCatching { core.pauseDownload(id) } }
+                    io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record("SYSTEM", "Paused ${ids.size} active download(s) for system stop")
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "downloads: could not pause (${t.javaClass.simpleName})")
@@ -233,9 +234,11 @@ object DownloadWork {
         }
         if (ids.isEmpty()) return
         try {
-            core.downloads()
-                .filter { it.state == DownloadState.PAUSED && it.id in ids }
-                .forEach { item -> runCatching { core.resumeDownload(item.id) } }
+            val toResume = core.downloads().filter { it.state == DownloadState.PAUSED && it.id in ids }
+            toResume.forEach { item -> runCatching { core.resumeDownload(item.id) } }
+            if (toResume.isNotEmpty()) {
+                io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record("SYSTEM", "Auto-resumed ${toResume.size} download(s) after system stop")
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "downloads: could not resume (${t.javaClass.simpleName})")
         }
@@ -325,11 +328,15 @@ object DownloadWork {
 
     private fun schedule(scheduler: JobScheduler, job: () -> JobInfo.Builder): Boolean = try {
         val scheduled = scheduler.schedule(job().build()) == JobScheduler.RESULT_SUCCESS
-        if (!scheduled) Log.w(TAG, "downloads: the transfer job was not accepted")
+        if (!scheduled) {
+            Log.w(TAG, "downloads: the transfer job was not accepted")
+            io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record("SYSTEM", "Transfer job scheduling rejected")
+        }
         scheduled
     } catch (t: Throwable) {
         // Not allowed while the app is not visible, or the permission is missing.
         Log.w(TAG, "downloads: could not schedule the transfer job (${t.javaClass.simpleName})")
+        io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.record("SYSTEM", "Could not schedule transfer job (${t.javaClass.simpleName})")
         false
     }
 

@@ -408,6 +408,36 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     ChoiceRow("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, { if (it == 2160) "4K" else "${it}p" }) { app.setSmartPrefs(smart.copy(maxHeight = it)) }
                     val languages = remember { SmartPrefs.SUBTITLE_CHOICES.toMap() }
                     ChoiceRow("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) }
+                    if (smart.subtitles.isNotEmpty()) {
+                        var showExtraSubs by remember { mutableStateOf(false) }
+                        PageRow(
+                            "Extra offline subtitle languages",
+                            value = if (smart.extraSubtitleLanguages.isEmpty()) "None" else smart.extraSubtitleLanguages.joinToString(", ") { languages[it] ?: it },
+                        ) { showExtraSubs = true }
+                        if (showExtraSubs) {
+                            val opts = SmartPrefs.SUBTITLE_CHOICES.filter { it.first.isNotEmpty() && it.first != smart.subtitles }
+                            AlertDialog(
+                                onDismissRequest = { showExtraSubs = false },
+                                containerColor = Palette.DialogSurface,
+                                title = { Text("Extra subtitle languages (max 3)") },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        opts.forEach { (code, label) ->
+                                            val selected = code in smart.extraSubtitleLanguages
+                                            SwitchRow(label, selected) { on ->
+                                                val next = if (on) (smart.extraSubtitleLanguages + code).distinct().take(3)
+                                                else smart.extraSubtitleLanguages - code
+                                                app.setSmartPrefs(smart.copy(extraSubtitleLanguages = next))
+                                            }
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showExtraSubs = false }) { Text("Done") }
+                                },
+                            )
+                        }
+                    }
                     SwitchRow("Prefer torrents over HTTP", smart.preferTorrents) { app.setSmartPrefs(smart.copy(preferTorrents = it)) }
                     SwitchRow("Allow HTTP fallback", smart.allowHttpFallback) { app.setSmartPrefs(smart.copy(allowHttpFallback = it)) }
                     SwitchRow("Prefer season packs", smart.preferSeasonPack) { app.setSmartPrefs(smart.copy(preferSeasonPack = it)) }
@@ -417,6 +447,33 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         "Uploader priority order",
                         value = if (smart.uploaderOrder.isEmpty()) "Any (by seeders)" else smart.uploaderOrder.take(3).joinToString(" > "),
                     ) { showUploaders = true }
+                    io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.ensureLoaded()
+                    val logCount by io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.count.collectAsStateWithLifecycle()
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val text = io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.exportText()
+                                if (text.isEmpty()) app.say("Download log is empty")
+                                else {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                                    app.say("Copied $logCount download log entries")
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Copy log ($logCount)", maxLines = 1) }
+                        if (logCount > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.clear()
+                                    app.say("Download log cleared")
+                                },
+                            ) { Text("Clear", maxLines = 1) }
+                        }
+                    }
                     SwitchRow("Auto-delete watched episodes", smart.autoDeleteWatched) {
                         app.setSmartPrefs(smart.copy(autoDeleteWatched = it))
                     }
@@ -457,6 +514,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     var seekStep by remember(restoreEpoch) { mutableStateOf(playerPrefs.seekStepSecs) }
                     var defaultSpeed by remember(restoreEpoch) { mutableStateOf(playerPrefs.defaultSpeed) }
                     var tunneling by remember(restoreEpoch) { mutableStateOf(playerPrefs.tunnelingEnabled) }
+                    var matchRate by remember(restoreEpoch) { mutableStateOf(playerPrefs.matchFrameRate) }
                     var alwaysExternal by remember(restoreEpoch) { mutableStateOf(playerPrefs.alwaysExternalPlayer) }
                     val langLabels = remember { PlayerPrefs.LANGUAGE_CHOICES.toMap() }
 
@@ -525,6 +583,16 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         tunneling = it
                         playerPrefs.tunnelingEnabled = it
                     }
+                    SwitchRow("Match display refresh rate", matchRate) {
+                        matchRate = it
+                        playerPrefs.matchFrameRate = it
+                    }
+                    Text(
+                        "Matches screen Hz to the video frame rate (exact or integer multiple) for smoother 24fps playback.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.TextFaint,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    )
                     SwitchRow("Always open in external player", alwaysExternal) {
                         alwaysExternal = it
                         playerPrefs.alwaysExternalPlayer = it

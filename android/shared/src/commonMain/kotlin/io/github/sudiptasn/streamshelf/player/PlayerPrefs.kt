@@ -164,6 +164,13 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_TUNNELING, value)
         }
 
+    /** Match display refresh rate to the playing video's frame rate (API 30+; off by default). */
+    var matchFrameRate: Boolean
+        get() = prefs.getBoolean(KEY_MATCH_FRAME_RATE, false)
+        set(value) {
+            prefs.putBoolean(KEY_MATCH_FRAME_RATE, value)
+        }
+
     /** Always hand playback off to an external player when one is available. */
     var alwaysExternalPlayer: Boolean
         get() = prefs.getBoolean(KEY_ALWAYS_EXTERNAL, false)
@@ -207,6 +214,7 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         private const val KEY_SEEK_STEP = "seek_step_secs"
         private const val KEY_DEFAULT_SPEED = "default_speed"
         private const val KEY_TUNNELING = "tunneling_enabled"
+        private const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
         private const val KEY_ALWAYS_EXTERNAL = "always_external_player"
     }
 }

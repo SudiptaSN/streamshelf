@@ -31,7 +31,7 @@ const WATCHED: &str = "watched";
 
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
+    fastdl::platform::write_synced(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
 
@@ -190,7 +190,7 @@ impl Store {
         }
         let any_data = std::fs::read_dir(&self.dir)?.flatten().any(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()));
         if !any_data {
-            std::fs::write(self.dir.join(HAVE), vec![0u8; have_bytes]).context("cannot save the torrent's state")?;
+            write_whole(&self.dir.join(HAVE), &vec![0u8; have_bytes]).context("cannot save the torrent's state")?;
         }
         Ok(())
     }
@@ -278,7 +278,7 @@ impl BitVFactory for HaveFiles {
 
     async fn store_initial_check(&self, id: TorrentIdOrHash, bits: Bits) -> anyhow::Result<Box<dyn BitV>> {
         let Some(path) = self.path(id) else { return Ok(Box::new(bits)) };
-        std::fs::write(&path, bits.as_raw_slice())?;
+        write_whole(&path, bits.as_raw_slice())?;
         Ok(Box::new(Have::open(path, bits)?))
     }
 }

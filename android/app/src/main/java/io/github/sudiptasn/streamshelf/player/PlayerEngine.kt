@@ -1,5 +1,6 @@
 package io.github.sudiptasn.streamshelf.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -27,6 +28,8 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
@@ -100,12 +103,39 @@ private class OffsetTextRenderer(
 }
 
 @OptIn(UnstableApi::class)
+private class AudioDelaySink(
+    delegate: AudioSink,
+    private val delayMs: () -> Long,
+) : ForwardingAudioSink(delegate) {
+    private var segmentStartUs = AudioSink.CURRENT_POSITION_NOT_SET
+
+    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+        val heard = super.getCurrentPositionUs(sourceEnded)
+        if (heard == AudioSink.CURRENT_POSITION_NOT_SET) return heard
+        if (segmentStartUs == AudioSink.CURRENT_POSITION_NOT_SET) segmentStartUs = heard
+        val delay = clampAudioDelayMs(delayMs())
+        return if (delay == 0L) heard else maxOf(segmentStartUs, heard + delay * 1_000L)
+    }
+
+    override fun flush() {
+        segmentStartUs = AudioSink.CURRENT_POSITION_NOT_SET
+        super.flush()
+    }
+
+    override fun reset() {
+        segmentStartUs = AudioSink.CURRENT_POSITION_NOT_SET
+        super.reset()
+    }
+}
+
+@OptIn(UnstableApi::class)
 private class PlayerRenderers(
     context: Context,
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
     private val preferSoftware: Boolean,
     private val subtitleDelayMs: () -> Long,
+    private val audioDelayMs: () -> Long,
 ) : DefaultRenderersFactory(context) {
     init {
         setExtensionRendererMode(if (preferSoftware && ffmpeg) EXTENSION_RENDERER_MODE_PREFER else EXTENSION_RENDERER_MODE_ON)
@@ -113,10 +143,28 @@ private class PlayerRenderers(
         setEnableDecoderFallback(true)
         // A device decoder that started and then failed on this video ([failedDecoders], filled
         // by the activity) is not offered again: the next one takes over, or FFmpeg.
+        // Dolby Vision streams fall back cleanly to HEVC (HDR10) when no usable DV decoder exists.
         setMediaCodecSelector { mimeType, secure, tunneling ->
-            MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).filter { it.name !in failedDecoders }
+            val primary = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).filter { it.name !in failedDecoders }
+            if (primary.isEmpty() && mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+                MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, secure, tunneling).filter { it.name !in failedDecoders }
+            } else {
+                primary
+            }
         }
     }
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParams: Boolean,
+    ): AudioSink = AudioDelaySink(
+        DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .build(),
+        audioDelayMs,
+    )
 
     override fun buildAudioRenderers(
         context: Context,
@@ -229,9 +277,11 @@ internal fun buildPlayer(
     preferSoftware: Boolean = false,
     localFile: Boolean = false,
     subtitleDelayMs: () -> Long = { 0L },
+    audioDelayMs: () -> Long = { 0L },
     preferredAudioLanguage: String = "",
     seekStepMs: Long = SEEK_STEP_MS,
     tunnelingEnabled: Boolean = false,
+    onSubtitleFailed: (String) -> Unit = {},
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
     // the text of a network error: none of them are printed. What failed is logged by the
@@ -246,7 +296,7 @@ internal fun buildPlayer(
     val silent = ConcurrentHashMap.newKeySet<String>()
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
-            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, silent, stream)
+            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, silent, stream, onSubtitleFailed)
         },
     ).setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
@@ -271,24 +321,23 @@ internal fun buildPlayer(
     val ffmpeg = ffmpegAvailable()
     if (!ffmpeg) Log.w(TAG, "player: the FFmpeg decoders are not available, using the device's decoders only")
 
-    val loadControl = if (localFile) {
-        DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 1_500,
-                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
-            )
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0)
-            .build()
-    } else {
-        DefaultLoadControl.Builder()
-            .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0)
-            .build()
-    }
+    val totalRamBytes = ActivityManager.MemoryInfo().also {
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
+    }.totalMem
+    val targetBufferBytes = computeTargetBufferBytes(Runtime.getRuntime().maxMemory(), totalRamBytes)
+    val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            /* minBufferMs = */ 20_000,
+            /* maxBufferMs = */ 50_000,
+            /* bufferForPlaybackMs = */ if (localFile) 1_000 else 1_500,
+            /* bufferForPlaybackAfterRebufferMs = */ if (localFile) 2_500 else 3_500,
+        )
+        .setTargetBufferBytes(targetBufferBytes)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0)
+        .build()
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, preferSoftware, subtitleDelayMs))
+    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, preferSoftware, subtitleDelayMs, audioDelayMs))
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
         // From the key frame before it: the picture of a jump back is there without a request.
@@ -556,6 +605,7 @@ private class SubtitleAwareDataSource(
     private val subtitleLinks: Set<String>,
     private val silent: MutableSet<String>,
     private val stream: OpenedStream?,
+    private val onSubtitleFailed: (String) -> Unit = {},
 ) : DataSource {
     private var open: DataSource? = null
     private var subtitle = false
@@ -579,12 +629,13 @@ private class SubtitleAwareDataSource(
             }
             return length
         }
-        if (dataSpec.uri.toString() in silent) return 0L
+        val url = dataSpec.uri.toString()
+        if (url in silent) return 0L
         return try {
             open = plain
             plain.open(dataSpec)
         } catch (e: IOException) {
-            if ((e as? DataSourceException)?.reason == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) silent += dataSpec.uri.toString()
+            if (silent.add(url)) onSubtitleFailed(url)
             runCatching { plain.close() }
             open = null
             0L

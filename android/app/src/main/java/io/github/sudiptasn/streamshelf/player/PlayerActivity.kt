@@ -235,6 +235,9 @@ internal class PlayerUiState {
     /** Per-video subtitle sync offset in ms (negative = earlier, positive = later). */
     var subtitleDelayMs by mutableStateOf(0L)
 
+    /** Per-video audio sync offset in ms (negative = earlier, positive = later). */
+    var audioDelayMs by mutableStateOf(0L)
+
     /** Prefer FFmpeg software decoders (reloads at current position when toggled). */
     var preferSoftware by mutableStateOf(false)
 
@@ -300,6 +303,11 @@ class PlayerActivity : ComponentActivity() {
 
     /** The addresses of the subtitle files that were added to the video (read by loader threads). */
     private val subtitleLinks: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Failed external subtitle URLs for the current video (prevents retry loops on fallback). */
+    private val failedSubtitleUrls: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private val displayRate by lazy { DisplayRateMatcher(this) { prefs?.matchFrameRate == true } }
 
     /** The subtitle files saved with the download that is played. */
     private var savedSubtitles: List<SubtitleTrack> = emptyList()
@@ -453,6 +461,7 @@ class PlayerActivity : ComponentActivity() {
                 onToggleLock = ::toggleLock,
                 onCycleResize = ::cycleResizeWithToast,
                 onSubtitleDelay = ::setSubtitleDelay,
+                onAudioDelay = ::setAudioDelay,
                 onToggleSoftware = ::toggleSoftwareDecoder,
                 onToggleAutoplay = ::toggleAutoplayNext,
                 onToggleSubtitlesOffDefault = ::toggleSubtitlesOffDefault,
@@ -576,9 +585,11 @@ class PlayerActivity : ComponentActivity() {
             preferSoftware = prefs.preferSoftwareDecoder,
             localFile = localFile,
             subtitleDelayMs = { ui.subtitleDelayMs },
+            audioDelayMs = { ui.audioDelayMs },
             preferredAudioLanguage = prefs.preferredAudioLanguage,
             seekStepMs = prefs.seekStepSecs * 1_000L,
             tunnelingEnabled = prefs.tunnelingEnabled,
+            onSubtitleFailed = { failedUrl -> main.post { handleSubtitleFailed(failedUrl) } },
         )
         this.player = player
         live?.release()
@@ -819,6 +830,52 @@ class PlayerActivity : ComponentActivity() {
 
     private fun setSubtitleDelay(delayMs: Long) {
         ui.subtitleDelayMs = delayMs.coerceIn(-10_000L, 10_000L)
+    }
+
+    private fun setAudioDelay(delayMs: Long) {
+        ui.audioDelayMs = clampAudioDelayMs(delayMs)
+    }
+
+    private fun handleSubtitleFailed(failedUrl: String) {
+        val player = player ?: return
+        if (failed || ended || isFinishing) return
+        if (!failedSubtitleUrls.add(failedUrl)) return
+
+        val failedCfg = subtitleFiles.firstOrNull { it.uri.toString() == failedUrl } ?: return
+        val failedId = failedCfg.id ?: return
+        val active = menuTracks(player.currentTracks, C.TRACK_TYPE_TEXT, includeForced = true)
+            .firstOrNull { (group, i) -> group.isTrackSelected(i) } ?: return
+        val activeId = active.first.getTrackFormat(active.second).id ?: return
+        if (!activeId.endsWith(failedId)) return
+
+        val loadedTracks = menuTracks(player.currentTracks, C.TRACK_TYPE_TEXT, includeForced = true)
+        val loadedCandidates = loadedTracks.map { (group, i) ->
+            val fmt = group.getTrackFormat(i)
+            val url = subtitleFiles.firstOrNull { cfg -> cfg.id != null && fmt.id?.endsWith(cfg.id!!) == true }?.uri?.toString()
+            SubtitleCandidate(id = fmt.id, url = url, language = fmt.language?.let(Util::normalizeLanguageCode))
+        }
+        val lateCandidates = lateSubtitles.map { cfg ->
+            SubtitleCandidate(id = cfg.id, url = cfg.uri.toString(), language = cfg.language?.let(Util::normalizeLanguageCode))
+        }
+        val pick = pickFallbackSubtitle(
+            failedUrl = failedUrl,
+            failedLanguage = failedCfg.language?.let(Util::normalizeLanguageCode),
+            loaded = loadedCandidates,
+            late = lateCandidates,
+            alreadyFailed = failedSubtitleUrls,
+        )
+        if (pick == null) {
+            flashPill("Subtitle file unavailable", 1_600L)
+            return
+        }
+        val (isLate, candidate) = pick
+        if (isLate) {
+            reopenWithLateSubtitles(candidate.id)
+        } else {
+            val target = loadedTracks.firstOrNull { (group, i) -> group.getTrackFormat(i).id == candidate.id } ?: return
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().showSubtitle(target.first, target.second).build()
+        }
+        flashPill("Subtitle unavailable — switched to backup", 1_600L)
     }
 
     private fun toggleAutoplayNext() {
@@ -1203,9 +1260,9 @@ class PlayerActivity : ComponentActivity() {
     /**
      * The subtitle files to open the video with: those saved with a download, those that came with
      * the stream, and those the installed subtitle addons (e.g. OpenSubtitles) have for it
-     * ([fromAddons]; null: they cannot be asked). The addons' are an extra the video hardly waits for: not at all when
-     * the user has subtitles off or one of the first two in the language they want, else a moment
-     * ([STREAM_SUBTITLES_WAIT_MS]). What comes later is [lateSubtitles].
+     * ([fromAddons]; null: they cannot be asked). Playback never waits for slow subtitle addons:
+     * any already-completed result is attached immediately, and later results arrive in
+     * [lateSubtitles] without blocking the first frame.
      */
     private suspend fun subtitlesAtStart(request: PlayRequest, fromAddons: Deferred<List<SubtitleTrack>>?): List<MediaItem.SubtitleConfiguration> {
         if (localFile) {
@@ -1219,17 +1276,10 @@ class PlayerActivity : ComponentActivity() {
         val preferred = preferredSubtitleLanguages()
         val ofStream = request.stream?.subtitles.orEmpty()
         val own = addonSubtitles(emptyList(), preferred, savedSubtitles, ofStream)
-        val waitMs = when {
-            fromAddons == null || fromAddons.isCompleted || prefs?.subtitleLanguage == "" -> 0L
-            own.any { it.language == preferred.firstOrNull() } -> 0L
-            localFile -> FILE_SUBTITLES_WAIT_MS
-            else -> STREAM_SUBTITLES_WAIT_MS
-        }
-        val tracks = when {
-            fromAddons == null -> null
-            fromAddons.isCompleted -> fromAddons.await()
-            waitMs > 0 -> withTimeoutOrNull(waitMs) { fromAddons.await() }
-            else -> null
+        val tracks = if (fromAddons != null && fromAddons.isCompleted && prefs?.subtitleLanguage != "") {
+            fromAddons.await()
+        } else {
+            null
         }
         return if (tracks.isNullOrEmpty()) own else addonSubtitles(tracks, preferred, savedSubtitles, ofStream)
     }
@@ -1307,6 +1357,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        displayRate.reapply()
         main.removeCallbacks(stopLoading)
         nextUp.setActive(true)
         // After a failure STOPPED was reported for good: nothing plays any more.
@@ -1328,6 +1379,7 @@ class PlayerActivity : ComponentActivity() {
         // Left the player (also: picture-in-picture closed): stop playing and save the position
         // now; onDestroy may come late or never.
         endHold2x()
+        displayRate.restore()
         foreground = false
         nextUp.setActive(false)
         val player = player
@@ -1362,6 +1414,7 @@ class PlayerActivity : ComponentActivity() {
             runCatching { unregisterReceiver(pipReceiver) }
             pipReceiverRegistered = false
         }
+        displayRate.restore()
         release()
         if (isFinishing) giveBackTorrent()
         if (current?.get() === this) current = null
@@ -1550,6 +1603,8 @@ class PlayerActivity : ComponentActivity() {
 
         // As in a new activity.
         subtitleLinks.clear()
+        failedSubtitleUrls.clear()
+        ui.audioDelayMs = 0L
         savedSubtitles = emptyList()
         subtitleFiles = emptyList()
         lateSubtitles = emptyList()
@@ -1946,8 +2001,11 @@ class PlayerActivity : ComponentActivity() {
         screenAndSound.small(isInPictureInPictureMode)
         nextUp.small = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
+            displayRate.restore()
             ui.menu = null
             ui.film.episodesOpen = false
+        } else {
+            displayRate.reapply()
         }
         // The small window shows the video only; its play/pause button is the system's.
         playerView?.let { view ->
@@ -2733,6 +2791,7 @@ class PlayerActivity : ComponentActivity() {
             decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
         ) {
             Log.i(TAG, "player: video format ${format.sampleMimeType} ${format.width}x${format.height} @${format.frameRate}fps (local=$localFile)")
+            if (format.frameRate > 1f) main.post { displayRate.onVideoFrameRate(format.frameRate) }
         }
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -2849,14 +2908,6 @@ class PlayerActivity : ComponentActivity() {
 
         /** How often [nextUp] hears where the video is. */
         private const val NEXT_UP_TICK_MS = 500L
-
-        /**
-         * The video does not wait longer than this for the subtitle addons (they get 4 s from
-         * the core, `SUBTITLES_TIMEOUT` in stremio/mod.rs, and are most often asked well before
-         * the player opens). A stream takes a moment to open anyway; a downloaded file does not.
-         */
-        private const val STREAM_SUBTITLES_WAIT_MS = 700L
-        private const val FILE_SUBTITLES_WAIT_MS = 250L
 
         /** The speeds of the settings menu (the controller's own list). */
         private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
