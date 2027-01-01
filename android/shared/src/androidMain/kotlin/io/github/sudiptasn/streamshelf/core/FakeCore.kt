@@ -74,6 +74,7 @@ class FakeCore : StreamCore {
     private val lock = Any()
     private var currentUser: User? = null
     private var torrents: TorrentOptions? = null
+    private var incognito: Boolean = false
     private var torrentSince = 0L // when the last torrent was asked for
     private val installed = mutableListOf(
         Addon(
@@ -538,7 +539,21 @@ class FakeCore : StreamCore {
 
     private val sampleVideo = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
 
-    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) {
+    override fun requestStreams(requestId: Long, kind: String, metaId: String, videoId: String) =
+        askForStreams(requestId, kind, metaId, videoId, null)
+
+    override fun requestStreamsOf(requestId: Long, kind: String, metaId: String, videoId: String, addonUrls: List<String>) =
+        askForStreams(requestId, kind, metaId, videoId, addonUrls)
+
+    private fun askForStreams(requestId: Long, kind: String, metaId: String, videoId: String, only: List<String>?) {
+        suspend fun tell(event: CoreEvent) = when (event) {
+            is CoreEvent.StreamsStarted -> {
+                val filtered = event.addonNames.zip(event.addonUrls).filter { only == null || it.second in only }
+                flow.emit(CoreEvent.StreamsStarted(requestId, filtered.map { it.first }, filtered.map { it.second }))
+            }
+            is CoreEvent.StreamsLoaded -> if (only == null || event.group.addonUrl in only) flow.emit(event) else Unit
+            else -> flow.emit(event)
+        }
         val hasKey = torrentsUsable
         fun item(i: Int, addonName: String, addonUrl: String, name: String, desc: String, source: StreamSource, size: Long, ok: Boolean) = StreamItem(
             id = "$requestId:$addonName:$i", name = name, description = desc, source = source,
@@ -547,10 +562,10 @@ class FakeCore : StreamCore {
             playable = ok, downloadable = ok,
         )
         streamJobs[requestId] = scope.launch {
-            flow.emit(CoreEvent.StreamsStarted(requestId, listOf("Direct Links", "Torrents", "Slow Addon"), listOf("direct", "torrents", "slow").map { "https://$it.example/manifest.json" }))
+            tell(CoreEvent.StreamsStarted(requestId, listOf("Direct Links", "Torrents", "Slow Addon"), listOf("direct", "torrents", "slow").map { "https://$it.example/manifest.json" }))
             try {
                 delay(500)
-                flow.emit(
+                tell(
                     CoreEvent.StreamsLoaded(
                         requestId,
                         StreamGroup(
@@ -566,7 +581,7 @@ class FakeCore : StreamCore {
                     ),
                 )
                 delay(900)
-                flow.emit(
+                tell(
                     CoreEvent.StreamsLoaded(
                         requestId,
                         StreamGroup(
@@ -584,7 +599,7 @@ class FakeCore : StreamCore {
                     ),
                 )
                 delay(1500)
-                flow.emit(CoreEvent.StreamsLoaded(requestId, StreamGroup("Slow Addon", "https://slow.example/manifest.json", emptyList(), "The addon did not answer in time")))
+                tell(CoreEvent.StreamsLoaded(requestId, StreamGroup("Slow Addon", "https://slow.example/manifest.json", emptyList(), "The addon did not answer in time")))
             } finally {
                 streamJobs.remove(requestId)
                 flow.tryEmit(CoreEvent.StreamsFinished(requestId))
@@ -932,6 +947,10 @@ class FakeCore : StreamCore {
 
     override fun setOnline(online: Boolean) {}
     override fun setMetered(metered: Boolean) {}
+    override fun setIncognito(incognito: Boolean) {
+        this.incognito = incognito
+    }
+    override suspend fun clearCaches() {}
 
     override fun setTorrentOptions(options: TorrentOptions) {
         torrents = options

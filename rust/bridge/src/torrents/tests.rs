@@ -881,3 +881,79 @@ fn trackers_at_home_are_not_asked() {
         .unwrap();
     assert!(block_on(client.get("http://localhost:1/announce").send()).unwrap_err().is_connect());
 }
+
+#[test]
+fn paused_watch_survives_idle_player_and_sweep() {
+    let seeder = Seeder::new(FILES, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), Rules { idle_player: Duration::from_millis(400), ..rules() });
+    let s = seeder.stream("Show.S01E02.mkv", "tt1:1:2");
+    let url = block_on(app.downloads.resolve_stream(s.clone())).unwrap().url;
+    assert_eq!(get(&url, "GET", Some("bytes=0-99")).0, 206);
+    // Paused longer than idle_player: the torrent handle may pause/close to save peers,
+    // but the watch registration stays alive so sweep does NOT evict `.torrents/<hash>` mid-playback.
+    wait_for("the torrent closes after idle_player", || !app.is_open());
+    app.torrents().sweep(0);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(app.folder(&s).exists(), "P2-PLAY-02: paused watch folder must not be swept before release_stream");
+
+    let (code, _, body) = get(&url, "GET", Some("bytes=3000000-"));
+    assert!(code == 206 && body == content(1, 5_000_003)[3_000_000..]);
+    app.downloads.release_stream(&url, false);
+    wait_for("the torrent closes after release_stream", || !app.is_open());
+    app.close();
+}
+
+#[test]
+fn open_active_plays_buffered_torrent_while_offline() {
+    let seeder = Seeder::new(FILES, Some(250_000));
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let s = seeder.stream("Show.S01E01.mkv", "tt1:1:1");
+    let id = app.start(&s, 1);
+    wait_for("torrent buffers pieces", || {
+        app.item(&id).is_some_and(|i| i.downloaded_bytes >= 128 * 1024)
+    });
+    app.downloads.pause(id.clone());
+    wait_for("paused", || app.item(&id).is_some_and(|i| i.state == DownloadState::Paused));
+
+    // Drop offline: buffered pieces still open cleanly via open_active (P2-PLAY-03).
+    app.ctx.set_online(false);
+    app.downloads.online_changed();
+    let playable = block_on(app.downloads.open_active(id.clone())).unwrap();
+    let (code, _, body) = get(&playable.url, "GET", Some("bytes=0-65535"));
+    assert_eq!(code, 206);
+    assert_eq!(body, content(0, 3_000_001)[..65536]);
+
+    // An unbuffered queued torrent still fails fast while offline.
+    let s2 = stream("1111222233334444555566667777888899990000", Some(0), Some("Unbuffered.mkv"), &seeder.tracker, "tt1:1:2");
+    let id2 = app.start(&s2, 2);
+    assert!(block_on(app.downloads.open_active(id2)).is_err());
+
+    app.downloads.release_stream(&playable.url, false);
+    app.downloads.cancel(id);
+    wait_for("cancelled", || !app.is_open());
+    app.close();
+}
+
+#[test]
+fn external_torrent_single_subfolder_file_keeps_organized_destination() {
+    let pack_files = [
+        ("Subfolder/Show.S01E01.1080p.mkv", 256 * 1024usize),
+        ("Subfolder/Show.S01E02.1080p.mkv", 256 * 1024usize),
+    ];
+    let seeder = Seeder::new(&pack_files, None);
+    let tmp = tempfile::tempdir().unwrap();
+    let app = app(tmp.path(), rules());
+    let mut s = seeder.stream("Subfolder/Show.S01E02.1080p.mkv", "tt1:1:2");
+    s.addon_name = "External Torrent".into();
+    s.filename = Some("Show.S01E02.1080p.mkv".into());
+    s.description = Some("Subfolder/Show.S01E02.1080p.mkv".into());
+    let _id = app.start(&s, 2);
+    wait_for("external torrent finishes", || app.downloads.list().is_empty());
+
+    let expected = app.ctx.downloads_dir.join("Shows/The Show (2019)/Season 01/Show.S01E02.1080p.mkv");
+    assert!(expected.is_file(), "P2-TOR-03: expected file at {}, got entries in downloads_dir", expected.display());
+    assert!(!app.ctx.downloads_dir.join("Subfolder").exists(), "P2-TOR-03: must not place single external torrent pick into pack root Subfolder");
+    app.close();
+}

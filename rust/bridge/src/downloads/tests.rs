@@ -1585,3 +1585,95 @@ fn external_transfer_finishing_after_a_relaunch_is_taken() {
     assert_eq!(std::fs::read(&file).unwrap(), *content);
     d.shutdown();
 }
+
+#[test]
+fn downloads_go_in_order() {
+    let content = test_content(256 * 1024);
+    let server = serve(content.clone(), 0);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx_with(tmp.path(), true, Some(vec![7u8; 32]));
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), fresh(None)).unwrap();
+
+    // Queue episode 3, then episode 1 of the same show, then a separate movie (generic URL stems).
+    let s3 = stream(StreamSource::Url { url: server.url("/live/stream_3.mkv") }, None);
+    let mut s1 = stream(StreamSource::Url { url: server.url("/live/stream_1.mkv") }, None);
+    s1.video_id = "tt1:1:1".into();
+    let mut s_movie = stream(StreamSource::Url { url: server.url("/live/video.mkv") }, None);
+    s_movie.kind = "movie".into();
+    s_movie.meta_id = "tt2".into();
+    s_movie.video_id = "tt2".into();
+
+    let id3 = start(&d, s3, snapshot("tt1", "series", "Ordered", Some(2020), Some((1, 3)), Some("Three"))).unwrap();
+    let id1 = start(&d, s1, snapshot("tt1", "series", "Ordered", Some(2020), Some((1, 1)), Some("One"))).unwrap();
+    let idm = start(&d, s_movie, snapshot("tt2", "movie", "Later Film", Some(2021), None, None)).unwrap();
+
+    // Episode 1 sorts before episode 3 within the same series group, and both before the later movie.
+    let ids: Vec<String> = d.list().into_iter().map(|i| i.id).collect();
+    assert_eq!(ids, vec![id1.clone(), id3.clone(), idm.clone()]);
+
+    wait_for("all ordered downloads to finish", 30, || d.list().is_empty());
+    assert!(ctx.downloads_dir.join("Shows/Ordered (2020)/Season 01/S01E01 - One.mkv").is_file());
+    assert!(ctx.downloads_dir.join("Shows/Ordered (2020)/Season 01/S01E03 - Three.mkv").is_file());
+    assert!(ctx.downloads_dir.join("Movies/Later Film (2021)/Later Film (2021).mkv").is_file());
+    d.shutdown();
+}
+
+#[test]
+fn open_active_serves_staging_range_refreshes_expired_url_and_hands_off() {
+    let content = test_content(2 * 1024 * 1024);
+    let server = serve(content.clone(), 256 * 1024);
+    let tmp = tempfile::tempdir().unwrap();
+    let (ctx, _events) = test_ctx(tmp.path());
+    let offline = Offline::open(ctx.clone()).unwrap();
+    let r = fresh(Some(&server.url("/live/Movie.mkv")));
+    r.hold(true);
+    let d = Downloads::with_refetch(ctx.clone(), offline.clone(), r.clone()).unwrap();
+
+    let id = start(&d, url_stream(&server.url("/dying/Movie.mkv")), snapshot("tt_play", "movie", "Stream Play", Some(2024), None, None)).unwrap();
+    wait_for("dying server hits limit and enters refetch", 20, || r.calls.load(SeqCst) >= 1 && d.list().iter().any(|i| i.id == id && i.downloaded_bytes > 0));
+    d.pause(id.clone());
+    r.hold(false);
+    wait_for("paused", 20, || state_of(&d, &id) == Some(DownloadState::Paused));
+
+    // Point the saved stream at /dead/... so reading past cached bytes exercises Refetch URL refresh.
+    r.calls.store(0, SeqCst);
+    let dead_stream = url_stream(&server.url("/dead/Movie.mkv"));
+    let dead = stored::to_json_with(&dead_stream, std::iter::empty()).unwrap();
+    d.offline.db().set_stream(&id, &dead, &crate::types::stream_key(&dead_stream), false).unwrap();
+    let staging = crate::ctx::runtime().block_on(d.open_active(id.clone())).unwrap();
+    assert!(staging.url.contains("/staging/"), "{}", staging.url);
+
+    let client = fastdl::net::client_builder().build().unwrap();
+    let (status1, body1) = crate::ctx::runtime().block_on(async {
+        let resp = client.get(&staging.url).header("Range", "bytes=0-16383").send().await.unwrap();
+        let status = resp.status().as_u16();
+        let bytes = resp.bytes().await.unwrap();
+        (status, bytes)
+    });
+    assert_eq!(status1, 206);
+    assert_eq!(body1.as_ref(), &content[..16384]);
+
+    let (status2, body2) = crate::ctx::runtime().block_on(async {
+        let resp = client.get(&staging.url).header("Range", "bytes=1048576-1064959").send().await.unwrap();
+        let status = resp.status().as_u16();
+        let bytes = resp.bytes().await.unwrap();
+        (status, bytes)
+    });
+    assert_eq!(status2, 206);
+    assert_eq!(body2.as_ref(), &content[1048576..1064960]);
+    assert!(r.calls.load(SeqCst) >= 1, "expired remote URL should trigger refresh");
+
+    // Resume and let the download finish; reading again from the same staging URL hands off cleanly.
+    d.resume(id.clone());
+    wait_for("download finishes while player url stays open", 30, || d.list().is_empty());
+    let (status3, body3) = crate::ctx::runtime().block_on(async {
+        let resp = client.get(&staging.url).header("Range", "bytes=1500000-1516383").send().await.unwrap();
+        let status = resp.status().as_u16();
+        let bytes = resp.bytes().await.unwrap();
+        (status, bytes)
+    });
+    assert_eq!(status3, 206);
+    assert_eq!(body3.as_ref(), &content[1500000..1516384]);
+    d.shutdown();
+}

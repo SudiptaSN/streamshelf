@@ -108,6 +108,7 @@ import coil3.compose.setSingletonImageLoaderFactory
 import io.github.sudiptasn.streamshelf.bridge.DownloadItem
 import io.github.sudiptasn.streamshelf.bridge.DownloadState
 import io.github.sudiptasn.streamshelf.platform.Platform
+import io.github.sudiptasn.streamshelf.ui.downloads.CancelQuestion
 import io.github.sudiptasn.streamshelf.player.PlayerLauncher
 import io.github.sudiptasn.streamshelf.ui.account.AccountSheet
 import io.github.sudiptasn.streamshelf.ui.account.FirstStart
@@ -276,6 +277,7 @@ fun StreamShelfRoot(startRoute: String? = null) {
             key(edit) { ProfileSheet(app, edit.profile, onClose = { app.profiles.edited.value = null }) }
         }
         TorrentQuestions()
+        CancelQuestion(app)
         LifecycleResumeEffect(app) {
             PlayerLauncher.clearActive()
             app.runAutoDeleteWatched()

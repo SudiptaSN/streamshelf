@@ -785,7 +785,8 @@ impl Torrents {
             drop(slot);
             let me2 = me.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                if me2.queue_needs(&hash) == Some(false) && me2.folders.watched_ago(&hash).is_none() {
+                let watched = me2.lock().watches.values().any(|w| w.hash == hash);
+                if !watched && me2.queue_needs(&hash) == Some(false) && me2.folders.watched_ago(&hash).is_none() {
                     me2.folders.remove(&hash);
                 }
             })
@@ -873,8 +874,9 @@ impl Torrents {
     /// queue, nor watched lately. Of the last kind `keep` bytes stay, the newest first.
     fn sweep(self: &Arc<Self>, keep: u64) {
         let Some(queue) = self.in_queue.get().and_then(|f| f()) else { return };
+        let watched_hashes: HashSet<String> = self.lock().watches.values().map(|w| w.hash.clone()).collect();
         let mut watched = Vec::new();
-        for hash in self.folders.hashes().into_iter().filter(|h| !queue.contains(h)) {
+        for hash in self.folders.hashes().into_iter().filter(|h| !queue.contains(h) && !watched_hashes.contains(h)) {
             match self.folders.watched_ago(&hash) {
                 Some(ago) if ago < self.rules.keep_watched => watched.push((ago, hash)),
                 _ => self.clear(&hash),
@@ -893,7 +895,7 @@ impl Torrents {
     /// Removes the data of a torrent that is not open.
     fn clear(self: &Arc<Self>, hash: &str) {
         let mut st = self.lock();
-        if st.slots.contains_key(hash) || st.closing.contains_key(hash) {
+        if st.slots.contains_key(hash) || st.closing.contains_key(hash) || st.watches.values().any(|w| w.hash == hash) {
             return;
         }
         let (folders, h) = (self.folders.clone(), hash.to_string());

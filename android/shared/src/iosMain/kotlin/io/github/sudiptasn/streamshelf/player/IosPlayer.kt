@@ -59,6 +59,7 @@ import io.github.sudiptasn.streamshelf.core.CoreProvider
 import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import io.github.sudiptasn.streamshelf.core.userMessage
 import io.github.sudiptasn.streamshelf.live.Kinds
+import io.github.sudiptasn.streamshelf.platform.IncognitoState
 import io.github.sudiptasn.streamshelf.platform.Platform
 import io.github.sudiptasn.streamshelf.platform.appScope
 import io.github.sudiptasn.streamshelf.ui.common.twoDigits
@@ -309,9 +310,13 @@ private class Session(
             fail("The iPhone player cannot open this stream.", canRetry = false)
             return
         }
-        val resumeMs = startMs ?: runCatching {
-            withContext(ioDispatcher) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
-        }.getOrDefault(0L)
+        val resumeMs = when {
+            startMs != null -> startMs
+            IncognitoState.isEnabled() -> 0L
+            else -> runCatching {
+                withContext(ioDispatcher) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
+            }.getOrDefault(0L)
+        }
         resumedAtMs = resumeMs.coerceAtLeast(0)
         if (closed) return
         openLink(resumedAtMs)
@@ -340,7 +345,7 @@ private class Session(
             headers.firstOrNull { it.first.equals("user-agent", true) }?.second,
             headers.firstOrNull { it.first.equals("referer", true) }?.second,
             startMs,
-            (prefs.subtitleStyle.size.scale * 100).toInt(),
+            (prefs.subtitleStyle.fontSizeSp * 100 / SubtitleStyle.DEFAULT_FONT_SP),
         )
     }
 
@@ -693,9 +698,10 @@ private class Session(
     }
 
     /** A new subtitle size: VLC takes it when the video is opened, so it is opened again here. */
-    suspend fun setSubtitleSize(size: SubtitleSize) {
-        if (size == prefs.subtitleStyle.size) return
-        prefs.subtitleStyle = prefs.subtitleStyle.copy(size = size)
+    suspend fun setSubtitleSize(fontSizeSp: Int) {
+        val clamped = fontSizeSp.coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+        if (clamped == prefs.subtitleStyle.fontSizeSp) return
+        prefs.subtitleStyle = prefs.subtitleStyle.copy(size = SubtitleSize.nearest(clamped), fontSizeSp = clamped)
         if (failed || !started) return
         val at = engine.positionMs()
         val wasPlaying = engine.isPlaying()
@@ -1003,7 +1009,7 @@ private fun EpisodeScreen(session: Session, nextUp: NextUp, skipIntro: SkipIntro
                     subtitleStyle = session.prefs.subtitleStyle,
                     onSubtitleStyle = { style ->
                         ui.menu = null
-                        scope.launch { session.setSubtitleSize(style.size) }
+                        scope.launch { session.setSubtitleSize(style.fontSizeSp) }
                     },
                     styleBackground = false,
                 )

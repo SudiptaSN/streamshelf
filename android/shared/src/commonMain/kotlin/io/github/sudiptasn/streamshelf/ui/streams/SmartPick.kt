@@ -43,6 +43,8 @@ data class SmartWish(
     val preferredUploader: String? = null,
     /** Prefer matching season packs for whole-season downloads. */
     val preferSeasonPack: Boolean = false,
+    /** Exclude season/collection packs entirely (useful for slow/small storage or single-episode grabs). */
+    val skipPacks: Boolean = false,
     /** Target season number when evaluating season-pack matches. */
     val targetSeason: Int? = null,
 )
@@ -68,7 +70,12 @@ fun pickStreams(streams: List<StreamItem>, wish: SmartWish): List<StreamItem> {
             else -> 0
         }
         val uploaderBonus = uploaderPoints(facts.uploader, facts.seeders, isTorrent, wish)
-        val packBonus = if (wish.preferSeasonPack && isSeasonPack(stream, wish.targetSeason)) SEASON_PACK_POINTS else 0
+        val isPack = isSeasonPack(stream, wish.targetSeason)
+        val packBonus = when {
+            wish.preferSeasonPack && isPack -> SEASON_PACK_POINTS
+            !wish.preferSeasonPack && isPack -> -SEASON_PACK_POINTS
+            else -> 0
+        }
         val worked = if (wish.worked != null && stream.bingeGroup == wish.worked) WORKED_POINTS else 0
         stream to (score(facts, wish) + people + sourceBonus + uploaderBonus + packBonus + worked)
     }.sortedByDescending { it.second }
@@ -123,18 +130,20 @@ private fun uploaderPoints(uploader: String?, seeders: Int?, isTorrent: Boolean,
     }
 }
 
-/** True when a stream looks like a whole-season pack (even if `filename` points to a single episode inside it). */
+/** True when a stream looks like a whole-season or multi-part pack (torrent or HTTP cached). */
 fun isSeasonPack(stream: StreamItem, targetSeason: Int? = null): Boolean {
-    if (stream.source !is StreamSource.Torrent) return false
+    if (!stream.downloadable) return false
     val labelText = listOfNotNull(stream.description, stream.name).joinToString(" ").lowercase()
     val fullText = listOfNotNull(stream.filename, stream.description, stream.name).joinToString(" ").lowercase()
-    val hasPackWord = PACK_WORDS.containsMatchIn(fullText) || EP_RANGE.containsMatchIn(fullText)
+    val hasPackWord = PACK_WORDS.containsMatchIn(fullText) ||
+        EP_RANGE.containsMatchIn(fullText) ||
+        SEASON_RANGE.containsMatchIn(fullText)
     if (targetSeason != null) {
         val seasonMatch = Regex("""(?i)\b(?:s0?$targetSeason|season[\s._-]*0?$targetSeason)\b""").containsMatchIn(fullText)
         if (!seasonMatch && !hasPackWord) return false
     }
     if (hasPackWord) return true
-    // Addons often attach an individual episode filename (`Show.S01E01.mkv`) even when the torrent
+    // Addons often attach an individual episode filename (`Show.S01E01.mkv`) even when the
     // description/name itself describes a season pack (`Show S01 1080p` without `E01`).
     val hasSingleEpInLabel = SINGLE_EP.containsMatchIn(labelText)
     return !hasSingleEpInLabel && SEASON_ONLY.containsMatchIn(labelText)
@@ -157,6 +166,9 @@ fun whyNothingFits(streams: List<StreamItem>, wish: SmartWish, noTorrents: Strin
     if (wish.preferTorrents && !wish.allowHttpFallback && usable.none { it.source is StreamSource.Torrent }) {
         return "No torrent streams found (HTTP fallback is off)."
     }
+    if (wish.skipPacks && usable.all { isSeasonPack(it, wish.targetSeason) }) {
+        return "All available streams are packs (Skip packs is on)."
+    }
     val limit = wish.limitBytes
     if (limit != null && usable.none { s -> factsOf(s, wish.title, wish.uploaderOrder).sizeBytes.let { it != null && it <= limit } }) {
         return "No stream under ${(limit + GB / 2) / GB}\u00A0GB. Pick one yourself."
@@ -177,11 +189,24 @@ fun describePick(stream: StreamItem, title: String, uploaderOrder: List<String> 
     ).joinToString(" · ")
 }
 
-/** Minutes of a title's runtime as addons write it: "45 min", "1h 52min", "112". */
+/** Minutes of a title's runtime as addons write it: "45 min", "1h 52min", "90 min (1h 30m)", "112". */
 fun runtimeMinutes(runtime: String?): Int? {
-    val text = runtime?.lowercase() ?: return null
-    val hours = HOURS.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-    val minutes = (MINUTES.find(text)?.groupValues?.get(1) ?: text.trim().takeIf { t -> t.all { it in '0'..'9' } })?.toIntOrNull() ?: 0
+    val raw = runtime?.trim() ?: return null
+    if (raw.isEmpty()) return null
+    // Parse explicit `1h 52min` / `90 min` first so `"90 min (1h 30m)"` is never double-counted.
+    HM_DURATION.find(raw)?.let { m ->
+        val h = m.groupValues[1].toIntOrNull() ?: return@let
+        val min = m.groupValues[2].toIntOrNull() ?: 0
+        val total = h * 60 + min
+        if (total in 1..1000) return total
+    }
+    MIN_DURATION.find(raw)?.let { m ->
+        val min = m.groupValues[1].toIntOrNull() ?: return@let
+        if (min in 1..1000) return min
+    }
+    val lower = raw.lowercase()
+    val hours = HOURS.find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val minutes = (MINUTES.find(lower)?.groupValues?.get(1) ?: lower.takeIf { t -> t.all { it in '0'..'9' } })?.toIntOrNull() ?: 0
     return (hours * 60 + minutes).takeIf { it in 1..1000 }
 }
 
@@ -203,6 +228,16 @@ fun hasDurationText(text: String): Boolean = durationIn(text) != null
  * Extracts duration from stream text (e.g. `"1h 52m"`, `"2h 05min"`, `"112 min"`, `"⏱ 45m"`,
  * `"01:52:10"`). Avoids bare `"10m"` / `"5M"` that often mean bitrate or release tags.
  */
+private fun hasExplicitDurationPrefix(text: String, matchStart: Int): Boolean {
+    val prefix = text.substring(0, matchStart)
+    return DURATION_PREFIX.containsMatchIn(prefix)
+}
+
+private fun looksLikeTitleFollowUp(text: String, matchEnd: Int): Boolean {
+    if (matchEnd >= text.length) return false
+    return TITLE_WORD_FOLLOWUP.containsMatchIn(text.substring(matchEnd))
+}
+
 fun durationIn(text: String): String? {
     if (text.isBlank()) return null
     CLOCK_DURATION.find(text)?.let { m ->
@@ -211,14 +246,25 @@ fun durationIn(text: String): String? {
         val total = h * 60 + min
         if (total in 1..600) return formatDurationMinutes(total)
     }
-    HM_DURATION.find(text)?.let { m ->
-        val h = m.groupValues[1].toIntOrNull() ?: return@let
-        val min = m.groupValues[2].toIntOrNull() ?: 0
+    for (m in HM_DURATION.findAll(text)) {
+        val h = m.groupValues[1].toIntOrNull() ?: continue
+        val minStr = m.groupValues[2]
+        val min = minStr.toIntOrNull() ?: 0
+        if (minStr.isEmpty() && !hasExplicitDurationPrefix(text, m.range.first) &&
+            TITLE_HOUR_WORD.containsMatchIn(m.value) && looksLikeTitleFollowUp(text, m.range.last + 1)
+        ) {
+            continue
+        }
         val total = h * 60 + min
         if (total in 1..600) return formatDurationMinutes(total)
     }
-    MIN_DURATION.find(text)?.let { m ->
-        val min = m.groupValues[1].toIntOrNull() ?: return@let
+    for (m in MIN_DURATION.findAll(text)) {
+        val min = m.groupValues[1].toIntOrNull() ?: continue
+        if (!hasExplicitDurationPrefix(text, m.range.first) &&
+            TITLE_MIN_WORD.containsMatchIn(m.value) && looksLikeTitleFollowUp(text, m.range.last + 1)
+        ) {
+            continue
+        }
         if (min in 1..600) return formatDurationMinutes(min)
     }
     ICON_MIN_DURATION.find(text)?.let { m ->
@@ -235,16 +281,28 @@ fun streamDurationText(stream: StreamItem, fallbackRuntime: String? = null): Str
     return runtimeMinutes(fallbackRuntime)?.let(::formatDurationMinutes)
 }
 
+/** Overload accepting numeric runtime in minutes ([fallbackMinutes]). */
+fun streamDurationText(stream: StreamItem, fallbackMinutes: Int?): String? {
+    val combined = listOfNotNull(stream.name, stream.description).joinToString("\n")
+    durationIn(combined)?.let { return it }
+    return fallbackMinutes?.takeIf { it in 1..1000 }?.let(::formatDurationMinutes)
+}
+
 private val HOURS = Regex("(\\d+)\\s*h")
 private val MINUTES = Regex("(\\d+)\\s*m")
 private val CLOCK_DURATION = Regex("""\b(\d{1,2}):([0-5]\d):([0-5]\d)\b""")
-private val HM_DURATION = Regex("""\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)\b(?:\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b)?""", RegexOption.IGNORE_CASE)
+private val HM_DURATION = Regex("""\b(\d{1,2})\s*(?:h|hr|hrs|hour|hours)(?:\s*(\d{1,2})\s*(?:m|min|mins|minute|minutes)\b|\b)""", RegexOption.IGNORE_CASE)
 private val MIN_DURATION = Regex("""\b(\d{1,3})\s*(?:min|mins|minute|minutes)\b""", RegexOption.IGNORE_CASE)
 private val ICON_MIN_DURATION = Regex("""(?:⏱️?|🕒|⏳|duration\s*[:=-])\s*(\d{1,3})\s*m\b""", RegexOption.IGNORE_CASE)
 private val SINGLE_EP = Regex("""\bs\d{1,2}[\s._-]*e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b""")
 private val EP_RANGE = Regex("""\bs\d{1,2}[\s._-]*e\d{1,3}[\s._-]*[-~][\s._-]*e?\d{1,3}\b|\be\d{2,3}[\s._-]*[-~][\s._-]*\d{2,3}\b""")
+private val DURATION_PREFIX = Regex("(?:\\u23F1\\uFE0F?|\\uD83D\\uDD52|\\u23F3|duration|runtime|length)\\s*[:=-]?\\s*$", RegexOption.IGNORE_CASE)
+private val TITLE_HOUR_WORD = Regex("""(?:hour|hours)$""", RegexOption.IGNORE_CASE)
+private val TITLE_MIN_WORD = Regex("""(?:minute|minutes)$""", RegexOption.IGNORE_CASE)
+private val TITLE_WORD_FOLLOWUP = Regex("""^\s+(?:[A-Za-z]\w*|(?:19|20)\d{2}\b)""")
+private val SEASON_RANGE = Regex("""\bs\d{1,2}\s*[-–—~]\s*(?:s\d{1,2}|\d{1,2})\b|\bseasons?\s*\d{1,2}\s*[-–—~]\s*\d{1,2}\b""")
 private val SEASON_ONLY = Regex("""\b(?:s\d{1,2}|season[\s._-]*\d{1,2})\b""")
-private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season|complete[\s._-]*series|complete[\s._-]*s\d{1,2}|s\d{1,2}[\s._-]*complete|full[\s._-]*season|all[\s._-]*episodes|pack)\b|📦""")
+private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season|complete[\s._-]*series|complete[\s._-]*s\d{1,2}|s\d{1,2}[\s._-]*complete|full[\s._-]*season|all[\s._-]*episodes|pack|trilogy|quadrilogy|box[\s._-]*set|collection)\b|📦""")
 
 // ------------------------------------------------------------------------------------------
 // The choice
@@ -252,6 +310,7 @@ private val PACK_WORDS = Regex("""\b(?:season[\s._-]*pack|complete[\s._-]*season
 
 private fun isAcceptable(stream: StreamItem, facts: StreamFacts, wish: SmartWish, evenAlone: Boolean = false): Boolean {
     if (!stream.downloadable || facts.filmedOffScreen || facts.threeD) return false
+    if (wish.skipPacks && isSeasonPack(stream, wish.targetSeason)) return false
     if (facts.height != null && facts.height > wish.maxHeight) return false
     if (facts.seeders == 0 && !evenAlone && needsPeople(stream)) return false
     val limit = wish.limitBytes ?: return true

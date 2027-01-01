@@ -615,3 +615,29 @@ fn an_addon_that_is_offline_refuses_or_has_nothing() {
         ("Refuses".to_owned(), Some("the addon refused. It may have to be set up again".to_owned()), true),
     ]);
 }
+
+#[test]
+fn some_addons_can_be_asked_alone() {
+    let _home = home_lock();
+    let s = stremio();
+    let site = Site::new();
+    let of = |id: &str| manifest(id, id, "1.0.0", "{}").replace("movie", "onlytest");
+    let named = |url: String| url.replace("127.0.0.1", "localhost.");
+    let first = named(site.put("/first/manifest.json", of("First")));
+    let second = named(site.put("/second/manifest.json", of("Second")));
+    site.put("/first/stream/onlytest/z1.json", r#"{"streams":[{"url":"https://example.com/one.mkv"}]}"#);
+    site.put("/second/stream/onlytest/z1.json", r#"{"streams":[{"url":"https://example.com/two.mkv"}]}"#);
+    runtime().block_on(s.install_addon(first.clone())).expect("install first");
+    runtime().block_on(s.install_addon(second.clone())).expect("install second");
+
+    let id = 4208;
+    s.request_streams_of(id, "onlytest".to_owned(), "z1".to_owned(), "z1".to_owned(), vec![second.clone()]);
+    wait_until("StreamsFinished", Duration::from_secs(20), || stream_events(id).iter().any(|e| matches!(e, CoreEvent::StreamsFinished { .. })));
+    let got: Vec<String> = stream_events(id)
+        .into_iter()
+        .filter_map(|e| if let CoreEvent::StreamsLoaded { group, .. } = e { Some(group.addon_name) } else { None })
+        .collect();
+    runtime().block_on(s.remove_addon(first)).expect("remove first");
+    runtime().block_on(s.remove_addon(second)).expect("remove second");
+    assert_eq!(got, vec!["Second".to_owned()]);
+}

@@ -141,9 +141,19 @@ fn staged_name(file: &pick::TorrentFile) -> String {
 fn staged_file(dir: &Path) -> Option<(String, u64)> {
     let e = std::fs::read_dir(dir).ok()?.flatten().find(|e| {
         let name = e.file_name().to_string_lossy().to_lowercase();
-        e.path().is_file() && ![".part", ".meta", ".tmp", ".packpath"].iter().any(|x| name.ends_with(x))
+        e.path().is_file() && ![".part", ".meta", ".tmp", ".packpath", ".nopack"].iter().any(|x| name.ends_with(x))
     })?;
     Some((e.file_name().to_string_lossy().into_owned(), e.metadata().ok()?.len()))
+}
+
+/// True if a video entry inside a multi-file torrent is just a sample clip rather than a
+/// main episode or feature.
+fn is_sample_video(path: &str, len: u64, max_len: u64) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let has_sample_word = lower
+        .split(['/', '\\', '.', '-', '_', ' '])
+        .any(|part| part == "sample");
+    has_sample_word && max_len > 0 && len < max_len / 5
 }
 
 impl TorrentEngine {
@@ -159,6 +169,13 @@ impl TorrentEngine {
 
     fn lock(&self) -> MutexGuard<'_, Vec<Item>> {
         self.items.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The order in which the items are worked on. One that runs is not stopped for one that
+    /// comes before it now: it would have to find the people who send again.
+    pub(crate) fn set_order(&self, ids: &[ItemId]) {
+        self.lock().sort_by_key(|i| ids.iter().position(|id| *id == i.id).unwrap_or(usize::MAX));
+        self.pump();
     }
 
     /// Starts the next queued items, in order, while there is room.
@@ -297,8 +314,16 @@ impl TorrentEngine {
         // (No `await` between these two.)
         let name = staged_name(&ready.files[file]);
         // Multi-video torrent pack (season/series/collection pack): record the torrent's own
-        // relative path so `downloads::queue` preserves its folder structure and filename as-is.
-        if ready.files.iter().filter(|f| f.is_video()).count() >= 2 && ready.files[file].path.contains('/') {
+        // relative path so `downloads::queue` preserves its folder structure and filename as-is,
+        // unless this item was explicitly routed as a single-file pick (`.nopack`) or the extra
+        // video is only a sample clip.
+        let max_video_len = ready.files.iter().filter(|f| f.is_video()).map(|f| f.len).max().unwrap_or(0);
+        let video_count = ready
+            .files
+            .iter()
+            .filter(|f| f.is_video() && !is_sample_video(&f.path, f.len, max_video_len))
+            .count();
+        if video_count >= 2 && ready.files[file].path.contains('/') && !job.out_dir.join(".nopack").exists() {
             let _ = std::fs::write(job.out_dir.join(".packpath"), ready.files[file].path.as_bytes());
         }
         if self.torrents.seed_after_finish() {

@@ -42,10 +42,16 @@ import io.github.sudiptasn.streamshelf.core.CoreProvider
 import io.github.sudiptasn.streamshelf.core.StreamCore
 import io.github.sudiptasn.streamshelf.core.userMessage
 import io.github.sudiptasn.streamshelf.platform.DownloadFolder
+import io.github.sudiptasn.streamshelf.platform.IncognitoState
 import io.github.sudiptasn.streamshelf.platform.Platform
 import io.github.sudiptasn.streamshelf.player.OtherPlayer
 import io.github.sudiptasn.streamshelf.player.PlayRequest
 import io.github.sudiptasn.streamshelf.player.PlayerLauncher
+import io.github.sudiptasn.streamshelf.torrents.isTorrentAddress
+import io.github.sudiptasn.streamshelf.torrents.releaseTorrent
+import io.github.sudiptasn.streamshelf.ui.downloads.Press
+import io.github.sudiptasn.streamshelf.ui.downloads.Presses
+import io.github.sudiptasn.streamshelf.ui.downloads.fileNameOf
 import io.github.sudiptasn.streamshelf.ui.downloads.pruneLocalLibrary
 import io.github.sudiptasn.streamshelf.ui.common.episodeCode
 import io.github.sudiptasn.streamshelf.ui.streams.SmartPrefs
@@ -61,6 +67,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -71,7 +78,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
@@ -162,6 +171,11 @@ class AppViewModel : ViewModel() {
 
     /** The account was pulled once since the app started (or a pull is running). */
     private var synced = false
+    private val syncMutex = Mutex()
+    private var syncJob: Job? = null
+    private var lastOpenProfileId: String? = null
+    private var pendingScan = false
+    private var pendingScanQuiet = true
     /** The offline library changed: read at once, and when it changes many times in a row (videos on the move) not each time. */
     private val libraryChanges = Channel<Unit>(Channel.CONFLATED)
     private var storageJob: Job? = null
@@ -192,6 +206,12 @@ class AppViewModel : ViewModel() {
                 return@launch
             }
             _isFake.value = core.isFake
+            withContext(ioDispatcher) { core.setIncognito(IncognitoState.isEnabled()) }
+            launch {
+                IncognitoState.enabled.collect { enabled ->
+                    withContext(ioDispatcher) { runCatching { core.setIncognito(enabled) } }
+                }
+            }
             launch {
                 for (change in libraryChanges) {
                     reloadOffline(core)
@@ -211,10 +231,17 @@ class AppViewModel : ViewModel() {
                         }
                         is CoreEvent.OfflineLibraryChanged -> libraryChanges.trySend(Unit)
                         is CoreEvent.ProfilesChanged -> {
+                            val previousProfile = lastOpenProfileId
                             profiles.read(core)
+                            val nextProfile = profiles.state.value.open?.id
+                            lastOpenProfileId = nextProfile
+                            if (previousProfile != null && nextProfile != null && previousProfile != nextProfile) {
+                                io.github.sudiptasn.streamshelf.ui.detail.TitleCache.clear()
+                            }
                             if (!profiles.locked.value) {
                                 withContext(ioDispatcher) { setDownloads(core.downloads()) }
                                 libraryChanges.trySend(Unit)
+                                syncAtStart()
                             }
                         }
                         is CoreEvent.AccountChanged -> {
@@ -281,6 +308,7 @@ class AppViewModel : ViewModel() {
         }
         lastDownloadStates.keys.retainAll(present)
         _downloads.value = items
+        presses.seen(items)
         val known = _streamKeys.value
         if (items.any { it.streamKey.isNotEmpty() && known[it.id] != it.streamKey }) {
             _streamKeys.update { old -> old + items.filter { it.streamKey.isNotEmpty() }.associate { it.id to it.streamKey } }
@@ -293,11 +321,15 @@ class AppViewModel : ViewModel() {
      * app shows what it had (pull-to-refresh on Home and Library asks again, with a message).
      */
     private fun syncAtStart() {
-        if (synced || !_online.value || _user.value == null || profiles.locked.value) return
+        if (synced || !_online.value || _user.value == null || profiles.locked.value || syncJob?.isActive == true) return
         synced = true
-        viewModelScope.launch {
+        syncJob = viewModelScope.launch {
             try {
-                CoreProvider.await().sync()
+                syncMutex.withLock {
+                    val core = CoreProvider.await()
+                    withContext(ioDispatcher) { core.setOnline(true) }
+                    core.sync()
+                }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 // Tried again when the connection comes back.
@@ -313,6 +345,7 @@ class AppViewModel : ViewModel() {
                 setDownloads(core.downloads())
             }
             profiles.read(core)
+            lastOpenProfileId = profiles.state.value.open?.id
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
         }
@@ -394,10 +427,64 @@ class AppViewModel : ViewModel() {
 
     private fun ensureWork() = Platform.current.ensureDownloadsRunning()
 
+    private val presses = Presses()
+    private val pressing = Mutex()
+
+    /** The button of a download: pauses it, lets it go on, or tries it again. Quick presses are carried out one after the other. */
+    fun pressDownload(id: String) {
+        val press = downloads.value.firstOrNull { it.id == id }?.let(presses::next) ?: return
+        act(after = if (press == Press.Pause) null else ::ensureWork) { core ->
+            try {
+                pressing.withLock {
+                    when (press) {
+                        Press.Pause -> core.pauseDownload(id)
+                        Press.Resume -> core.resumeDownload(id)
+                        Press.Retry -> core.retryDownload(id)
+                    }
+                }
+                // (Tried again and failed at once: the next press tries again too.)
+                if (press == Press.Retry) withContext(Dispatchers.Main) { presses.forget(id) }
+            } catch (t: Throwable) {
+                withContext(NonCancellable + Dispatchers.Main) { presses.forget(id) }
+                throw t
+            }
+        }
+    }
+
+    private val _cancelling = MutableStateFlow<DownloadItem?>(null)
+
+    /** The download the user is asked about: is it to be cancelled? */
+    val cancelling: StateFlow<DownloadItem?> = _cancelling
+
+    fun askCancel(item: DownloadItem?) {
+        _cancelling.value = item
+    }
+
     fun pause(id: String) = act { it.pauseDownload(id) }
     fun resume(id: String) = act(after = ::ensureWork) { it.resumeDownload(id) }
     fun retry(id: String) = act(after = ::ensureWork) { it.retryDownload(id) }
     fun cancel(id: String) = act { it.cancelDownload(id) }
+    fun pauseMany(ids: List<String>) {
+        if (ids.isEmpty()) return
+        act { core -> for (id in ids) core.pauseDownload(id) }
+    }
+    fun resumeOrRetryMany(items: List<DownloadItem>) {
+        val work = items.filter { it.state == DownloadState.PAUSED || it.state == DownloadState.FAILED }
+        if (work.isEmpty()) return
+        act(after = ::ensureWork) { core ->
+            for (item in work) {
+                when (item.state) {
+                    DownloadState.PAUSED -> core.resumeDownload(item.id)
+                    DownloadState.FAILED -> core.retryDownload(item.id)
+                    else -> Unit
+                }
+            }
+        }
+    }
+    fun cancelMany(ids: List<String>) {
+        if (ids.isEmpty()) return
+        act { core -> for (id in ids) core.cancelDownload(id) }
+    }
     fun pauseAll() = act { it.pauseAllDownloads() }
     fun resumeAll() = act(after = ::ensureWork) { it.resumeAllDownloads() }
 
@@ -419,7 +506,7 @@ class AppViewModel : ViewModel() {
                             paths += ep.filePath
                             epKeys += "${show.metaId}:${ep.season}:${ep.episode}"
                             if (ep.sizeBytes > 0L) {
-                                fileSizes += ep.filePath.replace('\\', '/').substringAfterLast('/') to ep.sizeBytes
+                                fileSizes += fileNameOf(ep.filePath) to ep.sizeBytes
                             }
                         }
                     }
@@ -430,7 +517,7 @@ class AppViewModel : ViewModel() {
                     paths += movie.filePath
                     movieMetaIds += movie.metaId
                     if (movie.sizeBytes > 0L) {
-                        fileSizes += movie.filePath.replace('\\', '/').substringAfterLast('/') to movie.sizeBytes
+                        fileSizes += fileNameOf(movie.filePath) to movie.sizeBytes
                     }
                 }
             }
@@ -452,7 +539,31 @@ class AppViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 val core = CoreProvider.await()
-                val playable = core.openDownload(item.id)
+                val isTorrentHint = item.sourceInfo?.startsWith("Torrent", ignoreCase = true) == true
+                val probeTorrent = StreamItem(
+                    id = item.id,
+                    name = item.title,
+                    description = item.fileName,
+                    source = StreamSource.Torrent("", null, emptyList()),
+                    filename = item.fileName,
+                    sizeBytes = item.totalBytes,
+                    headers = emptyMap(),
+                    bingeGroup = null,
+                    addonUrl = "",
+                    addonName = "",
+                    kind = item.kind,
+                    metaId = item.metaId,
+                    videoId = item.videoId,
+                    playable = true,
+                    downloadable = true,
+                )
+                if (isTorrentHint && !Torrents.gate.before(probeTorrent, watching = true)) return@launch
+                val playable = withContext(ioDispatcher) { core.openDownload(item.id) }
+                if (!isTorrentHint && isTorrentAddress(playable.url) && !Torrents.gate.before(probeTorrent, watching = true)) {
+                    releaseTorrent(playable.url)
+                    return@launch
+                }
+                val (season, episode) = parseActiveEpisode(item)
                 PlayerLauncher.play(
                     PlayRequest(
                         url = playable.url,
@@ -463,6 +574,8 @@ class AppViewModel : ViewModel() {
                         metaId = item.metaId,
                         videoId = item.videoId,
                         poster = item.poster,
+                        season = season,
+                        episode = episode,
                     ),
                 )
             } catch (t: Throwable) {
@@ -533,7 +646,7 @@ class AppViewModel : ViewModel() {
                         paths += ep.filePath
                         epKeys += "${show.metaId}:${ep.season}:${ep.episode}"
                         if (ep.sizeBytes > 0L) {
-                            fileSizes += ep.filePath.replace('\\', '/').substringAfterLast('/') to ep.sizeBytes
+                            fileSizes += fileNameOf(ep.filePath) to ep.sizeBytes
                         }
                         ep.downloadId
                     }
@@ -541,7 +654,7 @@ class AppViewModel : ViewModel() {
             } + lib.movies.filter { it.metaId == metaId }.map { movie ->
                 paths += movie.filePath
                 if (movie.sizeBytes > 0L) {
-                    fileSizes += movie.filePath.replace('\\', '/').substringAfterLast('/') to movie.sizeBytes
+                    fileSizes += fileNameOf(movie.filePath) to movie.sizeBytes
                 }
                 movie.downloadId
             }
@@ -703,7 +816,11 @@ class AppViewModel : ViewModel() {
     }
 
     fun scanLocalLibrary(quiet: Boolean = false) {
-        if (_localLibrary.value.scanning) return
+        if (_localLibrary.value.scanning) {
+            pendingScan = true
+            pendingScanQuiet = pendingScanQuiet && quiet
+            return
+        }
         val prefs = _localLibrary.value.prefs
         if (!quiet) _localLibrary.update { it.copy(scanning = true, lastError = null) }
         else _localLibrary.update { it.copy(scanning = true) }
@@ -715,6 +832,13 @@ class AppViewModel : ViewModel() {
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 _localLibrary.update { it.copy(scanning = false, lastError = if (quiet) it.lastError else t.userMessage()) }
+            } finally {
+                if (pendingScan) {
+                    val followQuiet = pendingScanQuiet
+                    pendingScan = false
+                    pendingScanQuiet = true
+                    scanLocalLibrary(quiet = followQuiet)
+                }
             }
         }
     }
@@ -725,6 +849,7 @@ class AppViewModel : ViewModel() {
 
     suspend fun previewSmartCategorize(addonUrls: List<String> = emptyList()): List<OrganizePlan> = withContext(ioDispatcher) {
         val prefs = _localLibrary.value.prefs
+        val skipPacks = _smartPrefs.value.skipPacks
         val plans = ArrayList<OrganizePlan>()
         for (folder in prefs.folders) {
             val entries = runCatching { Platform.current.listLocalFolderEntries(folder) }.getOrDefault(emptyList())
@@ -739,22 +864,22 @@ class AppViewModel : ViewModel() {
                 if (!parsed.isSeries && (cached == null || cached.kind != "series")) {
                     val title = cached?.name ?: parsed.title
                     val normTitle = MovieCollections.normalizeForMatch(title)
-                    val colKey = cached?.id ?: normTitle
-                    if (localStore.hasCachedCollection(colKey)) {
+                    val colKey = cached?.id?.takeIf { it.startsWith("tt") }
+                    if (colKey != null && localStore.hasCachedCollection(colKey)) {
                         localStore.getCachedCollection(colKey)?.let { colByTitle[normTitle] = it }
-                    } else if (cached != null && addonUrls.isNotEmpty()) {
+                    } else if (cached != null && addonUrls.isNotEmpty() && Platform.current.isOnline()) {
                         val found = runCatching {
-                            Platform.current.fetchMovieCollection(cached.id, title, addonUrls)?.name
+                            Platform.current.fetchMovieCollection(cached.id, title, addonUrls, cached.year)?.name
                         }.getOrNull()
-                        localStore.putCachedCollection(colKey, found)
+                        if (colKey != null && found != null) localStore.putCachedCollection(colKey, found)
                         if (!found.isNullOrBlank()) colByTitle[normTitle] = found
                     } else {
-                        val detected = MovieCollections.detectSingle(title)
+                        val detected = MovieCollections.detectSingle(title, cached?.year ?: parsed.year)
                         if (!detected.isNullOrBlank()) colByTitle[normTitle] = detected
                     }
                 }
             }
-            plans += LocalOrganizer.plan(folder, entries, metaByRel, colByTitle)
+            plans += LocalOrganizer.plan(folder, entries, metaByRel, colByTitle, skipPacks = skipPacks)
         }
         plans
     }
@@ -984,7 +1109,7 @@ class AppViewModel : ViewModel() {
             val probeStreams = LinkedHashMap<String, List<StreamItem>>()
             for (v in probeList) {
                 val snap = snapOf(v)
-                val wish = prefs.wishFor(snap, meta.runtime, preferPack = true, targetSeason = season)
+                val wish = prefs.wishFor(snap, meta.runtime, preferPack = !prefs.skipPacks, targetSeason = season)
                 val found = withContext(Dispatchers.Default) {
                     gatherStreams(core, snap, graceMs = 15_000L) { isAcceptable(it, wish) }
                 }
@@ -997,11 +1122,13 @@ class AppViewModel : ViewModel() {
                 }
             }
             val byHash = LinkedHashMap<String, StreamItem>()
-            for (s in probeStreams.values.flatten()) {
-                val h = torrentHashOf(s) ?: continue
-                val shared = (hashHits[h] ?: 0) >= minOf(2, probeList.size) && probeList.size >= 2
-                if (s.downloadable && (isSeasonPack(s, season) || shared)) {
-                    byHash.putIfAbsent(h, s)
+            if (!prefs.skipPacks) {
+                for (s in probeStreams.values.flatten()) {
+                    val h = torrentHashOf(s) ?: continue
+                    val shared = (hashHits[h] ?: 0) >= minOf(2, probeList.size) && probeList.size >= 2
+                    if (s.downloadable && (isSeasonPack(s, season) || shared)) {
+                        byHash.putIfAbsent(h, s)
+                    }
                 }
             }
             val packs = byHash.entries.map { (hash, s) ->
@@ -1081,7 +1208,7 @@ class AppViewModel : ViewModel() {
                     val wish = prefs.wishFor(
                         snap, plan.meta.runtime,
                         preferredUploader = pinnedUploader,
-                        preferPack = chosenPackHash != null || prefs.preferSeasonPack,
+                        preferPack = !prefs.skipPacks && (chosenPackHash != null || prefs.preferSeasonPack),
                         targetSeason = plan.season,
                     )
                     val streams = plan.probeStreams[v.id] ?: withContext(Dispatchers.Default) {
@@ -1161,9 +1288,10 @@ class AppViewModel : ViewModel() {
                 // Phase 1: probe first up to 3 episodes to detect a season pack or best consistent uploader.
                 val probeList = todo.take(3)
                 val probeStreams = HashMap<String, List<StreamItem>>()
+                val allowPack = !prefs.skipPacks && prefs.preferSeasonPack
                 for (v in probeList) {
                     val snap = snapOf(v)
-                    val wish = prefs.wishFor(snap, meta.runtime, preferPack = prefs.preferSeasonPack, targetSeason = season)
+                    val wish = prefs.wishFor(snap, meta.runtime, preferPack = allowPack, targetSeason = season)
                     val found = withContext(Dispatchers.Default) {
                         gatherStreams(core, snap) { isAcceptable(it, wish) }
                     }
@@ -1172,7 +1300,7 @@ class AppViewModel : ViewModel() {
 
                 // Check for a shared season-pack hash across probed episodes (or explicit season-pack tag).
                 var chosenPackHash: String? = null
-                if (prefs.preferSeasonPack) {
+                if (allowPack) {
                     val hashHits = HashMap<String, Int>()
                     probeStreams.values.forEach { list ->
                         list.mapNotNull(::torrentHashOf).distinct().forEach { h ->
@@ -1218,7 +1346,7 @@ class AppViewModel : ViewModel() {
                         snap,
                         meta.runtime,
                         preferredUploader = pinnedUploader,
-                        preferPack = prefs.preferSeasonPack,
+                        preferPack = !prefs.skipPacks && prefs.preferSeasonPack,
                         targetSeason = season,
                     )
                     val streams = probeStreams[v.id] ?: withContext(Dispatchers.Default) {
@@ -1268,22 +1396,24 @@ class AppViewModel : ViewModel() {
         }
         // Prefer collection context captured when the user navigated through a collection shelf.
         CollectionContext.get(meta.metaId)?.let { return meta.copy(collection = it) }
-        val normTitle = MovieCollections.normalizeForMatch(meta.name)
-        val cacheKey = meta.metaId.takeIf { it.startsWith("tt") } ?: normTitle
-        if (localStore.hasCachedCollection(cacheKey)) {
-            val cached = localStore.getCachedCollection(cacheKey)
+        val imdbId = meta.metaId.takeIf { it.startsWith("tt") }
+        if (imdbId != null && localStore.hasCachedCollection(imdbId)) {
+            val cached = localStore.getCachedCollection(imdbId)
             if (!cached.isNullOrBlank()) return meta.copy(collection = cached)
         }
-        val detected = runCatching {
-            val urls = withContext(ioDispatcher) {
-                core.addons().filter { "meta" in it.resources }.map { it.transportUrl }
-            }
-            Platform.current.fetchMovieCollection(meta.metaId, meta.name, urls)?.name
-        }.getOrNull() ?: MovieCollections.detectSingle(meta.name)
+        val fromAddon = if (Platform.current.isOnline()) {
+            runCatching {
+                val urls = withContext(ioDispatcher) {
+                    core.addons().filter { "meta" in it.resources }.map { it.transportUrl }
+                }
+                Platform.current.fetchMovieCollection(meta.metaId, meta.name, urls, meta.year)?.name
+            }.getOrNull()
+        } else null
+        val detected = fromAddon ?: MovieCollections.detectSingle(meta.name, meta.year)
         if (!detected.isNullOrBlank()) {
             CollectionContext.remember(meta.metaId, detected)
-            if (meta.metaId.startsWith("tt")) {
-                localStore.putCachedCollection(cacheKey, detected)
+            if (fromAddon != null && imdbId != null) {
+                localStore.putCachedCollection(imdbId, detected)
             }
             return meta.copy(collection = detected)
         }
@@ -1297,13 +1427,13 @@ class AppViewModel : ViewModel() {
             say("You are offline")
             return
         }
-        val nowYear = 1970 + (Clock.System.now().epochSeconds / 31_556_952L).toInt()
+        val today = utcYearMonthDay(Clock.System.now().epochSeconds)
         val prefs = _smartPrefs.value
         val existingOffline = _offlineFiles.value
         val localLib = LocalLibraryRegistry.current
         val queuedMetaIds = _downloads.value.map { it.metaId }.toSet()
         val todo = movies.filter { m ->
-            m.isReleased(nowYear) &&
+            isReleasedOn(m.released, m.year, today) &&
                 offlineKey(m.id, m.id) !in existingOffline &&
                 m.id !in queuedMetaIds &&
                 localLib.findMatch(metaId = m.id, title = m.name, isSeries = false, year = m.year) == null
@@ -1444,6 +1574,7 @@ class AppViewModel : ViewModel() {
         viewModelScope.launch {
             runCatching {
                 val core = CoreProvider.await()
+                core.setIncognito(IncognitoState.isEnabled())
                 core.setTorrentOptions(nextTorrent.options())
                 core.setDownloadEngineOptions(nextTorrent.engineOptions())
             }
@@ -1529,4 +1660,52 @@ class AppViewModel : ViewModel() {
         /** In the settings "app": the welcome page was answered. */
         const val WELCOMED = "welcomed"
     }
+}
+
+private val ACTIVE_SUBTITLE_SE = Regex("""(?i)\bS(\d{1,3})E(\d{1,4})\b""")
+private val RELEASE_DATE_PREFIX = Regex("""^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?""")
+
+internal fun parseActiveEpisode(item: DownloadItem): Pair<Int?, Int?> {
+    val parts = item.videoId.split(':')
+    if (parts.size >= 3) {
+        val s = parts[parts.size - 2].toIntOrNull()
+        val e = parts[parts.size - 1].toIntOrNull()
+        if (s != null && e != null) return s to e
+    }
+    ACTIVE_SUBTITLE_SE.find(item.subtitle)?.let { m ->
+        val s = m.groupValues[1].toIntOrNull()
+        val e = m.groupValues[2].toIntOrNull()
+        if (s != null && e != null) return s to e
+    }
+    return null to null
+}
+
+internal fun utcYearMonthDay(epochSeconds: Long): Triple<Int, Int, Int> {
+    val days = kotlin.math.floor(epochSeconds / 86_400.0).toLong() + 719_468L
+    val era = (if (days >= 0) days else days - 146_096L) / 146_097L
+    val doe = days - era * 146_097L
+    val yoe = (doe - doe / 1460L + doe / 36524L - doe / 146_096L) / 365L
+    val y = yoe + era * 400L
+    val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+    val mp = (5L * doy + 2L) / 153L
+    val d = doy - (153L * mp + 2L) / 5L + 1L
+    val m = mp + (if (mp < 10L) 3L else -9L)
+    return Triple((y + (if (m <= 2L) 1L else 0L)).toInt(), m.toInt(), d.toInt())
+}
+
+internal fun isReleasedOn(released: String?, year: Int?, today: Triple<Int, Int, Int>): Boolean {
+    val m = released?.trim()?.let { RELEASE_DATE_PREFIX.find(it) }
+    if (m != null) {
+        val y = m.groupValues[1].toIntOrNull()
+        val mo = m.groupValues[2].toIntOrNull()
+        val d = m.groupValues[3].toIntOrNull()
+        if (y != null) {
+            if (y != today.first) return y < today.first
+            if (mo != null && mo != today.second) return mo < today.second
+            if (d != null) return d <= today.third
+            return true
+        }
+    }
+    if (year != null) return year <= today.first
+    return true
 }

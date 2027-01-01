@@ -38,7 +38,7 @@ internal fun dayLabel(day: Long, today: Long): String = when (day - today) {
     }
 }
 
-private val NO_TITLE_YET = Regex("""(tba|tbd|to be announced|episode \d+)?""", RegexOption.IGNORE_CASE)
+private val NO_TITLE_YET = Regex("""tba|tbd|to be announced|episode \d+(?:\s*\((?:tba|tbd)\))?""", RegexOption.IGNORE_CASE)
 
 /**
  * Not out: its date is in the future, or it has neither a date nor a real title while others of

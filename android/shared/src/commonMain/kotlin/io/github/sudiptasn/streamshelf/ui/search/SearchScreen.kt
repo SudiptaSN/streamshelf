@@ -47,6 +47,7 @@ import io.github.sudiptasn.streamshelf.core.StreamCore
 import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import io.github.sudiptasn.streamshelf.core.newRequestId
 import io.github.sudiptasn.streamshelf.core.userMessage
+import io.github.sudiptasn.streamshelf.platform.IncognitoState
 import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
 import io.github.sudiptasn.streamshelf.ui.common.ButtonSide
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
@@ -113,7 +114,7 @@ class SearchViewModel : ViewModel() {
 
     /** Completed once the event collector is subscribed: events are not replayed. */
     private val ready = CompletableDeferred<StreamCore>()
-    private val cache = SearchCache()
+    private var cache = SearchCache()
     private var debounce: Job? = null
 
     @Volatile
@@ -124,6 +125,11 @@ class SearchViewModel : ViewModel() {
     private val arrived = HashMap<Int, CatalogRow>()
 
     init {
+        viewModelScope.launch {
+            IncognitoState.enabled.collect { incognito ->
+                if (incognito) cache = SearchCache()
+            }
+        }
         viewModelScope.launch {
             val core = try {
                 CoreProvider.await()
@@ -145,7 +151,7 @@ class SearchViewModel : ViewModel() {
             is CoreEvent.SearchFinished -> if (event.requestId == currentId) {
                 currentId = 0
                 val rows = inOrder(arrived)
-                if (event.error == null) cache.put(currentQuery, rows)
+                if (event.error == null && !IncognitoState.isEnabled()) cache.put(currentQuery, rows)
                 _state.update {
                     it.copy(
                         loading = false, searched = true, rows = rows, resultQuery = currentQuery,
@@ -169,9 +175,11 @@ class SearchViewModel : ViewModel() {
             _state.update { it.copy(loading = false, searched = false, rows = emptyList(), resultQuery = "", error = null) }
             return
         }
-        cache.get(text)?.let { rows ->
-            _state.update { it.copy(loading = false, searched = true, rows = rows, resultQuery = text, error = null) }
-            return
+        if (!IncognitoState.isEnabled()) {
+            cache.get(text)?.let { rows ->
+                _state.update { it.copy(loading = false, searched = true, rows = rows, resultQuery = text, error = null) }
+                return
+            }
         }
         ask(text, DEBOUNCE_MS)
     }
@@ -231,6 +239,8 @@ fun SearchScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val recent by recentVm.searches.collectAsStateWithLifecycle()
+    val incognito by IncognitoState.enabled.collectAsStateWithLifecycle()
+    val shownRecent = if (incognito) emptyList() else recent
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     // The words of a stremio:// link.
@@ -244,7 +254,7 @@ fun SearchScreen(
     LaunchedEffect(Unit) { if (state.query.isEmpty() && linked.isNullOrEmpty()) runCatching { focus.requestFocus() } }
 
     if (onTv) return TvSearch(
-        state, recent, focus, vm::setQuery,
+        state, shownRecent, focus, vm::setQuery,
         onDone = {
             vm.searchNow()
             recentVm.remember(state.query)
@@ -319,7 +329,7 @@ fun SearchScreen(
             state.loading -> LoadingBox()
             state.error != null -> MessageBox(Icons.Rounded.CloudOff, "Search failed", detail = state.error, actionLabel = "Try again", onAction = { vm.setQuery(state.query) })
             state.searched -> MessageBox(Icons.Rounded.Search, "No results", detail = "Nothing matches \"${state.resultQuery}\" in your addons.")
-            recent.isNotEmpty() -> RecentSearches(recent, onForget = recentVm::forget, onSearch = {
+            shownRecent.isNotEmpty() -> RecentSearches(shownRecent, onForget = recentVm::forget, onSearch = {
                 recentVm.remember(it)
                 focusManager.clearFocus()
                 vm.setQuery(it)

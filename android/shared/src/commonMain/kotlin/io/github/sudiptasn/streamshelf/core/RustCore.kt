@@ -38,6 +38,7 @@ class RustCore private constructor(
     override suspend fun savedCalendar(): List<CalendarEpisode> = away { bridge.savedCalendar() }
     override suspend fun addonCollection(refresh: Boolean): List<Addon> = away { bridge.addonCollection(refresh) }
     override suspend fun subtitles(kind: String, videoId: String): List<SubtitleTrack> = away { bridge.subtitles(kind, videoId) }
+    override suspend fun clearCaches() = away { bridge.clearCaches() }
 
     private suspend fun <T> away(call: suspend () -> T): T = withContext(Dispatchers.Default) { call() }
 

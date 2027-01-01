@@ -95,7 +95,6 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         get() = prefs.getBoolean(KEY_SUBS_OFF_DEFAULT, true)
         set(value) {
             prefs.putBoolean(KEY_SUBS_OFF_DEFAULT, value)
-            if (value) prefs.putString(KEY_LANGUAGE, "")
         }
 
     /**
@@ -178,6 +177,29 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
             prefs.putBoolean(KEY_ALWAYS_EXTERNAL, value)
         }
 
+    /** Decode surround audio into PCM inside the app instead of passing bitstreams to TV/AVR. */
+    var decodeSound: Boolean
+        get() = prefs.getBoolean(KEY_DECODE_SOUND, false)
+        set(value) {
+            prefs.putBoolean(KEY_DECODE_SOUND, value)
+        }
+
+    /** Remembered display frame rate for [metaId], or `null` if unknown. */
+    fun rateOf(metaId: String): Float? = rates().firstOrNull { it.first == metaId }?.second
+
+    /** Remembers [fps] for [metaId] so display rate switching starts before the first frame. */
+    fun keepRate(metaId: String, fps: Float) {
+        if (metaId.isBlank() || fps <= 1f || rateOf(metaId) == fps) return
+        val kept = rates().filterNot { it.first == metaId }.takeLast(RATES_KEPT - 1) + (metaId to fps)
+        prefs.putString(KEY_RATES, kept.joinToString("\n") { (id, rate) -> "$id\t$rate" })
+    }
+
+    private fun rates(): List<Pair<String, Float>> =
+        prefs.getString(KEY_RATES)?.lineSequence()?.mapNotNull { line ->
+            val tab = line.indexOf('\t')
+            if (tab <= 0) null else line.substring(0, tab) to (line.substring(tab + 1).toFloatOrNull() ?: return@mapNotNull null)
+        }?.toList().orEmpty()
+
     companion object {
         val SEEK_STEP_CHOICES = listOf(5, 10, 15, 20, 30)
         val SPEED_CHOICES = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -216,5 +238,8 @@ class PlayerPrefs(private val prefs: KeyValueStore) {
         private const val KEY_TUNNELING = "tunneling_enabled"
         private const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
         private const val KEY_ALWAYS_EXTERNAL = "always_external_player"
+        private const val KEY_DECODE_SOUND = "decode_sound"
+        private const val KEY_RATES = "rates"
+        private const val RATES_KEPT = 200
     }
 }

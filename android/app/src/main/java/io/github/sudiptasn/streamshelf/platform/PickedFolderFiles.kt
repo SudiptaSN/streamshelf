@@ -134,16 +134,24 @@ internal class PickedFolderFiles(private val context: Context) : PickedFolders {
     companion object {
         const val PROVIDER = "com.android.externalstorage.documents"
         private const val PRIMARY = "primary"
+        private const val HOME = "home"
 
         /** The top folder of the storage a document is on. */
         @Suppress("DEPRECATION")
         fun volumeOf(documentId: String): File =
-            documentId.substringBefore(':').let { if (it == PRIMARY) Environment.getExternalStorageDirectory() else File("/storage/$it") }
+            documentId.substringBefore(':').let { root ->
+                if (root == PRIMARY || root == HOME) Environment.getExternalStorageDirectory() else File("/storage/$root")
+            }
 
-        /** "Download/StreamShelf"; "SD card/Films". */
+        /** "Download/StreamShelf"; "Documents/Films"; "SD card/Films". */
         fun nameOf(documentId: String): String {
+            val root = documentId.substringBefore(':')
             val path = documentId.substringAfter(':')
-            return if (documentId.substringBefore(':') == PRIMARY) path.ifEmpty { "Internal storage" } else listOf("SD card", path).filter { it.isNotEmpty() }.joinToString("/")
+            return when (root) {
+                PRIMARY -> path.ifEmpty { "Internal storage" }
+                HOME -> listOf("Documents", path).filter { it.isNotEmpty() }.joinToString("/")
+                else -> listOf("SD card", path).filter { it.isNotEmpty() }.joinToString("/")
+            }
         }
     }
 }

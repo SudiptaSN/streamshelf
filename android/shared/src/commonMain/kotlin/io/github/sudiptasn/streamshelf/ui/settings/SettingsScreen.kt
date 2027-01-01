@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,6 +105,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
     var showCustomTrackers by remember { mutableStateOf(false) }
     var showUploaders by remember { mutableStateOf(false) }
     var showSmartCategorize by remember { mutableStateOf(false) }
+    var showDownloadLog by remember { mutableStateOf(false) }
     var showAioPreset by remember { mutableStateOf(false) }
     var showFontSizeInput by remember { mutableStateOf(false) }
     var showHomeFeed by remember { mutableStateOf(false) }
@@ -447,6 +449,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     SwitchRow("Prefer torrents over HTTP", smart.preferTorrents) { app.setSmartPrefs(smart.copy(preferTorrents = it)) }
                     SwitchRow("Allow HTTP fallback", smart.allowHttpFallback) { app.setSmartPrefs(smart.copy(allowHttpFallback = it)) }
                     SwitchRow("Prefer season packs", smart.preferSeasonPack) { app.setSmartPrefs(smart.copy(preferSeasonPack = it)) }
+                    SwitchRow("Skip packs", smart.skipPacks) { app.setSmartPrefs(smart.copy(skipPacks = it)) }
                     SwitchRow("Skip watched in season download", smart.skipWatchedInSeason) { app.setSmartPrefs(smart.copy(skipWatchedInSeason = it)) }
                     IntChoiceRow("Min preferred seeders", SmartPrefs.SEEDER_CHOICES, smart.minPreferredSeeders, { "$it+" }, min = 0, max = null) { app.setSmartPrefs(smart.copy(minPreferredSeeders = it)) }
                     PageRow(
@@ -461,6 +464,9 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
+                            onClick = { showDownloadLog = true },
+                        ) { Text("View ($logCount)", maxLines = 1) }
+                        OutlinedButton(
                             onClick = {
                                 val text = io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.exportText()
                                 if (text.isEmpty()) app.say("Download log is empty")
@@ -470,7 +476,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                        ) { Text("Copy log ($logCount)", maxLines = 1) }
+                        ) { Text("Copy log", maxLines = 1) }
                         if (logCount > 0) {
                             OutlinedButton(
                                 onClick = {
@@ -522,6 +528,7 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     var tunneling by remember(restoreEpoch) { mutableStateOf(playerPrefs.tunnelingEnabled) }
                     var matchRate by remember(restoreEpoch) { mutableStateOf(playerPrefs.matchFrameRate) }
                     var alwaysExternal by remember(restoreEpoch) { mutableStateOf(playerPrefs.alwaysExternalPlayer) }
+                    var decodeSound by remember(restoreEpoch) { mutableStateOf(playerPrefs.decodeSound) }
                     val langLabels = remember { PlayerPrefs.LANGUAGE_CHOICES.toMap() }
 
                     SwitchRow("Play next episode automatically", autoplay) {
@@ -616,6 +623,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     SwitchRow("Prefer software decoder (FFmpeg)", swDecoder) {
                         swDecoder = it
                         playerPrefs.preferSoftwareDecoder = it
+                    }
+                    SwitchRow("Decode sound in the app", decodeSound) {
+                        decodeSound = it
+                        playerPrefs.decodeSound = it
                     }
                     ChoiceRow(
                         "Default video fit",
@@ -819,8 +830,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     PageRow("Clear image & metadata cache", value = "Free memory/disk") {
                         TitleCache.clear()
                         AddonSubtitles.clear()
-                        Platform.current.clearMediaCache()
-                        app.say("Cache cleared")
+                        scope.launch {
+                            Platform.current.clearAllCaches()
+                            app.say("Cache cleared")
+                        }
                     }
                     Text(
                         "Clears cached posters, title details, and subtitle lookups without affecting downloads or watch history.",
@@ -890,6 +903,46 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
         )
     }
     if (showTrackers) TrackersSheet(app) { showTrackers = false }
+    if (showDownloadLog) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val logEntries = io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.entries()
+        AlertDialog(
+            onDismissRequest = { showDownloadLog = false },
+            containerColor = Palette.DialogSurface,
+            title = { Text("Download log (${logEntries.size})") },
+            text = {
+                if (logEntries.isEmpty()) {
+                    Text("No download events recorded yet.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(logEntries.asReversed()) { line ->
+                            Text(line, style = MaterialTheme.typography.labelSmall, color = Palette.Text)
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (logEntries.isNotEmpty()) {
+                        TextButton(onClick = {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(logEntries.joinToString("\n")))
+                            app.say("Copied ${logEntries.size} download log entries")
+                        }) { Text("Copy") }
+                        TextButton(onClick = {
+                            io.github.sudiptasn.streamshelf.ui.downloads.DownloadLog.clear()
+                            app.say("Download log cleared")
+                        }) { Text("Clear", color = shade(Palette.Rose)) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDownloadLog = false }) { Text("Close") }
+            },
+        )
+    }
     if (showSmartCategorize) {
         SmartCategorizeDialog(
             app = app,

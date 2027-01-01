@@ -47,9 +47,22 @@ class FeedPrefsTest {
         val keyOf: (DiscoverCatalog) -> String = { "${it.addonUrl}|${it.catalogId}|${it.kind}" }
         val filtered = applyDiscoverPrefs(listOf(c1, c2), FeedPrefs(hiddenDiscoverCatalogs = setOf(keyOf(c1))), keyOf)
         assertEquals(listOf("c2"), filtered.map { it.catalogId })
-        // Never returns empty if the user hid every catalog.
+        // Respect explicit user choice when all catalogs are hidden.
         val allHidden = applyDiscoverPrefs(listOf(c1, c2), FeedPrefs(hiddenDiscoverCatalogs = setOf(keyOf(c1), keyOf(c2))), keyOf)
-        assertEquals(2, allHidden.size)
+        assertTrue(allHidden.isEmpty())
+    }
+
+    @Test
+    fun encodePairsStripsCarriageReturnForStoreRoundTrip() {
+        val store = MemStore()
+        val prefs = FeedPrefs(
+            knownHomeRows = listOf("r1\r" to "Row\r One"),
+            knownDiscoverCatalogs = listOf("u|c|m\r" to "Catalog\r Two"),
+        )
+        FeedState.saveTo(store, prefs)
+        val reloaded = FeedState.loadFrom(store)
+        assertEquals(listOf("r1" to "Row One"), reloaded.knownHomeRows)
+        assertEquals(listOf("u|c|m" to "Catalog Two"), reloaded.knownDiscoverCatalogs)
     }
 
     @Test

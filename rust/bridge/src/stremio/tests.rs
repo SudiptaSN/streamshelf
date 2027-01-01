@@ -1023,3 +1023,68 @@ fn recent_searches_are_kept_and_forgotten() {
     s.forget_search(None);
     assert!(s.recent_searches().is_empty());
 }
+
+#[test]
+fn incognito_blocks_saved_titles_and_new_episodes_and_clear_caches_keeps_account() {
+    use std::io::{Read, Write};
+
+    let _home = home_lock();
+    let s = stremio();
+    runtime().block_on(s.clear_caches());
+
+    // Local meta addon serving one title.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = [0u8; 4096];
+            let n = conn.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let path = req.split(' ').nth(1).unwrap_or("");
+            let body = if path == "/manifest.json" {
+                r#"{"id":"test.incog","name":"Incog","version":"1.0.0","description":"t","types":["incogtest"],"resources":["meta"],"catalogs":[]}"#.to_owned()
+            } else if path.starts_with("/meta/incogtest/tt_incog") {
+                r#"{"meta":{"id":"tt_incog","type":"incogtest","name":"Incognito Film","videos":[]}}"#.to_owned()
+            } else {
+                r#"{"meta":null}"#.to_owned()
+            };
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = conn.write_all(head.as_bytes());
+            let _ = conn.write_all(body.as_bytes());
+        }
+    });
+    let addon_url = format!("http://localhost.:{port}/manifest.json");
+    runtime().block_on(s.install_addon(addon_url.clone())).expect("install");
+
+    // In incognito: meta() works in-memory, does NOT write saved_titles on disk, and look_for_new_episodes is gated off.
+    s.ctx.set_incognito(true);
+    assert!(s.ctx.is_incognito());
+    let detail = runtime().block_on(s.meta("incogtest".to_owned(), "tt_incog".to_owned())).unwrap();
+    assert_eq!(detail.name, "Incognito Film");
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(super::saved_titles::read(&s.ctx, s.uid(), "incogtest", "tt_incog").is_none());
+    s.look_for_new_episodes();
+    s.ctx.set_incognito(false);
+    assert!(!s.ctx.is_incognito());
+
+    // Clear in-memory metas, refetch outside incognito -> saved_titles IS persisted on disk.
+    runtime().block_on(s.clear_caches());
+    let _ = runtime().block_on(s.meta("incogtest".to_owned(), "tt_incog".to_owned())).unwrap();
+    wait_until("saved title persisted", Duration::from_secs(5), || {
+        super::saved_titles::read(&s.ctx, s.uid(), "incogtest", "tt_incog").is_some()
+    });
+    assert!(s.metas.asked("tt_incog").is_some());
+
+    // Seed saved_home in AppEnv storage, then clear_caches() wipes caches while keeping addons/account.
+    let saved_home = super::SavedHome { uid: s.uid(), rows: vec![] };
+    runtime().block_on(AppEnv::set_storage(super::HOME_STORAGE_KEY, Some(&saved_home))).unwrap();
+    runtime().block_on(s.clear_caches());
+    assert!(super::saved_titles::read(&s.ctx, s.uid(), "incogtest", "tt_incog").is_none());
+    assert!(s.metas.asked("tt_incog").is_none());
+    let stored_home: Option<super::SavedHome> = runtime().block_on(AppEnv::get_storage(super::HOME_STORAGE_KEY)).unwrap();
+    assert!(stored_home.is_none());
+    assert!(s.addons().iter().any(|a| a.transport_url == addon_url), "clear_caches must keep installed addons/account");
+
+    runtime().block_on(s.remove_addon(addon_url)).expect("remove");
+}

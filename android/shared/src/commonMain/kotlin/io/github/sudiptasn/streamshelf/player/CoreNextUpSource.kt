@@ -25,19 +25,29 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** [NextUpSource] of the app: the core, the title's page as it was loaded last, and the connection. */
 object CoreNextUpSource : NextUpSource {
-    override suspend fun episodes(kind: String, metaId: String): EpisodeList? {
-        // Most often the title's page was just open.
-        TitleCache.details(kind, metaId)?.let { return EpisodeList(it.videos) }
-        val core = CoreProvider.await()
-        try {
-            return EpisodeList(core.meta(kind, metaId).videos)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: CoreException) {
-            // No connection: the downloaded episodes are still known.
+    override suspend fun episodes(kind: String, metaId: String, title: String): EpisodeList? {
+        val isLocalOnlyId = metaId.isBlank() || metaId.startsWith("local:")
+        if (!isLocalOnlyId) {
+            // Most often the title's page was just open.
+            TitleCache.details(kind, metaId)?.let { return EpisodeList(it.videos) }
+            val core = CoreProvider.await()
+            try {
+                return EpisodeList(core.meta(kind, metaId).videos)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: CoreException) {
+                // No connection: the downloaded episodes are still known.
+            }
         }
-        val offlineVideos = withContext(ioDispatcher) { savedDetailOf(core.offlineLibrary(), metaId)?.videos.orEmpty() }
-        val localGroup = LocalLibraryRegistry.current.shows.firstOrNull { it.metaId == metaId || it.key == metaId }
+        val core = CoreProvider.await()
+        val offlineVideos = if (metaId.isBlank()) emptyList() else withContext(ioDispatcher) {
+            savedDetailOf(core.offlineLibrary(), metaId)?.videos.orEmpty()
+        }
+        val localShows = LocalLibraryRegistry.current.shows
+        val localGroup = localShows.firstOrNull { show ->
+            (metaId.isNotBlank() && (show.metaId == metaId || show.key == metaId)) ||
+                (title.isNotBlank() && show.metaId == null && show.name.equals(title, ignoreCase = true))
+        }
         val localVideos = localGroup?.episodes.orEmpty().map { ep ->
             Video(
                 id = ep.videoId,

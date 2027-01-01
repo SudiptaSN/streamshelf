@@ -30,16 +30,22 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sudiptasn.streamshelf.ui.common.FilterChip
@@ -277,6 +284,18 @@ fun BoxScope.PlayerMenuPanel(
                                         }
                                     }
                                     if (subtitleStyle != null) {
+                                        var showSizeInput by remember { mutableStateOf(false) }
+                                        if (showSizeInput) {
+                                            SubtitleSizeInputDialog(
+                                                currentSp = subtitleStyle.fontSizeSp,
+                                                accent = accent,
+                                                onDismiss = { showSizeInput = false },
+                                                onConfirm = { sp ->
+                                                    showSizeInput = false
+                                                    onSubtitleStyle(subtitleStyle.copy(size = SubtitleSize.nearest(sp), fontSizeSp = sp))
+                                                },
+                                            )
+                                        }
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -292,7 +311,15 @@ fun BoxScope.PlayerMenuPanel(
                                                     },
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                                 ) { Text("−", color = PanelText, style = MaterialTheme.typography.titleMedium) }
-                                                Text("${subtitleStyle.fontSizeSp} sp", style = MaterialTheme.typography.labelLarge, color = accent)
+                                                Text(
+                                                    "${subtitleStyle.fontSizeSp} sp",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = accent,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable(role = Role.Button) { showSizeInput = true }
+                                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                )
                                                 TextButton(
                                                     enabled = subtitleStyle.fontSizeSp < SubtitleStyle.MAX_FONT_SP,
                                                     onClick = {
@@ -330,7 +357,7 @@ fun BoxScope.PlayerMenuPanel(
                                 }
                             }
                         }
-                        val hasPlaybackToggles = (autoplayNext != null && onToggleAutoplay != null && content.speeds.isNotEmpty()) ||
+                        val hasPlaybackToggles = (autoplayNext != null && onToggleAutoplay != null) ||
                             (subtitlesOffByDefault != null && onToggleSubtitlesOffDefault != null) ||
                             (preferSoftware != null && onToggleSoftware != null)
                         if (hasPlaybackToggles) {
@@ -343,7 +370,7 @@ fun BoxScope.PlayerMenuPanel(
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(PanelInset),
                                 ) {
-                                    if (autoplayNext != null && onToggleAutoplay != null && content.speeds.isNotEmpty()) {
+                                    if (autoplayNext != null && onToggleAutoplay != null) {
                                         Row(
                                             Modifier
                                                 .fillMaxWidth()
@@ -415,10 +442,30 @@ private fun LazyListScope.subtitleStyleItems(
 ) {
     item(key = "style-h") { SectionTitle("Style", accent) }
     item(key = "style-size") {
+        var showSizeInput by remember { mutableStateOf(false) }
+        if (showSizeInput) {
+            SubtitleSizeInputDialog(
+                currentSp = style.fontSizeSp,
+                accent = accent,
+                onDismiss = { showSizeInput = false },
+                onConfirm = { sp ->
+                    showSizeInput = false
+                    onChange(style.copy(size = SubtitleSize.nearest(sp), fontSizeSp = sp))
+                },
+            )
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Font size", style = MaterialTheme.typography.bodyMedium, color = if (onTv) Palette.TextDim else PanelTextDim)
-                Text("${style.fontSizeSp} sp", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = accent)
+                Text(
+                    "${style.fontSizeSp} sp",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent,
+                    modifier = if (onTv) Modifier else Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) { showSizeInput = true }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -683,6 +730,50 @@ fun amberChip() = FilterChipDefaults.filterChipColors(
     selectedLabelColor = Palette.Amber,
     selectedTrailingIconColor = Palette.Amber,
 )
+
+@Composable
+private fun SubtitleSizeInputDialog(
+    currentSp: Int,
+    accent: Color,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var draft by remember(currentSp) { mutableStateOf(currentSp.toString()) }
+    val parsed = draft.trim().toIntOrNull()
+    val valid = parsed != null && parsed in SubtitleStyle.MIN_FONT_SP..SubtitleStyle.MAX_FONT_SP
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Subtitle font size") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Enter a size between ${SubtitleStyle.MIN_FONT_SP} and ${SubtitleStyle.MAX_FONT_SP} sp.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PanelTextDim,
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { next ->
+                        if (next.length <= 3 && next.all { it.isDigit() }) draft = next
+                    },
+                    singleLine = true,
+                    suffix = { Text("sp") },
+                    isError = draft.isNotEmpty() && !valid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { parsed?.let(onConfirm) }, enabled = valid) {
+                Text("Apply", color = if (valid) accent else PanelTextDim)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = PanelTextDim) }
+        },
+        containerColor = PanelBg,
+    )
+}
 
 /** The system back gesture closes a menu (Android). iOS has no system back: menus close by a tap. */
 @Composable

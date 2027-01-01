@@ -94,6 +94,7 @@ object AppStartup {
                 // Creates the Rust bridge with filesDir / cacheDir / <external files>/Downloads; the
                 // persisted download queue is re-added in there.
                 val core = CoreProvider.get()
+                core.setIncognito(io.github.sudiptasn.streamshelf.platform.IncognitoState.isEnabled())
                 core.setOnline(Connectivity.isOnline(app))
                 // The notification of a paused or waiting queue follows the queue, also with no job running.
                 launch {

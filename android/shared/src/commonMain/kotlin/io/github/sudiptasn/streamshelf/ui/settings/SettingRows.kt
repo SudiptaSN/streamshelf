@@ -155,6 +155,28 @@ internal fun IntChoiceRow(
     }
 }
 
+internal fun validateIntInput(
+    draft: String,
+    min: Int,
+    max: Int? = null,
+    unit: String = "",
+): Pair<Int?, String?> {
+    val clean = draft.trim()
+    val unitSuffix = if (unit.isNotBlank()) " $unit" else ""
+    if (clean.isEmpty() || clean.any { !it.isDigit() }) {
+        return null to "Enter a valid whole number."
+    }
+    val asLong = clean.toLongOrNull()
+    if (asLong == null || asLong > Int.MAX_VALUE) {
+        val upper = max ?: Int.MAX_VALUE
+        return null to "Value is too large (maximum is $upper$unitSuffix)."
+    }
+    val parsed = asLong.toInt()
+    if (parsed < min) return null to "Minimum is $min$unitSuffix."
+    if (max != null && parsed > max) return null to "Maximum is $max$unitSuffix."
+    return parsed to null
+}
+
 @Composable
 internal fun IntInputDialog(
     title: String,
@@ -171,7 +193,7 @@ internal fun IntInputDialog(
     val unitSuffix = if (unit.isNotBlank()) " $unit" else ""
     val hint = buildString {
         if (max != null) append("Limit: $min–$max$unitSuffix.")
-        else append("No upper limit — enter any integer ≥ $min$unitSuffix.")
+        else append("No upper limit — enter any integer ≥ $min (up to ${Int.MAX_VALUE})$unitSuffix.")
         if (!zeroNote.isNullOrBlank()) append(" ($zeroNote)")
     }
     AlertDialog(
@@ -200,13 +222,8 @@ internal fun IntInputDialog(
         },
         confirmButton = {
             Button(onClick = {
-                val parsed = draft.toIntOrNull()
-                when {
-                    parsed == null -> err = "Enter a valid whole number."
-                    parsed < min -> err = "Minimum is $min$unitSuffix."
-                    max != null && parsed > max -> err = "Maximum is $max$unitSuffix."
-                    else -> onConfirm(parsed)
-                }
+                val (parsed, errorMsg) = validateIntInput(draft, min, max, unit)
+                if (parsed != null) onConfirm(parsed) else err = errorMsg
             }) { Text("Save") }
         },
     )

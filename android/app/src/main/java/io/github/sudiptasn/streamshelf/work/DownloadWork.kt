@@ -40,6 +40,9 @@ object DownloadWork {
     private const val WIFI_JOB_ID = 4205
     private const val PERMISSION_REQUEST_CODE = 4202
 
+    /** The shortest pause Android allows. */
+    internal const val SOON_BACK_MS = 10_000L
+
     /** Small private settings of the background work. */
     private const val PREFS = "streamshelf.work"
 
@@ -299,6 +302,8 @@ object DownloadWork {
             JobInfo.Builder(JOB_ID, ComponentName(app, DownloadJobService::class.java))
                 .setUserInitiated(true)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                // Stopped by the system it is soon back, also after the third time.
+                .setBackoffCriteria(SOON_BACK_MS, JobInfo.BACKOFF_POLICY_LINEAR)
                 // The first estimate; the job corrects it as sizes become known and bytes arrive.
                 .setEstimatedNetworkBytes(
                     if (remainingBytes > 0) remainingBytes else JobInfo.NETWORK_BYTES_UNKNOWN.toLong(),
@@ -319,6 +324,7 @@ object DownloadWork {
         if (endedJob != WIFI_JOB_ID && scheduler.getPendingJob(WIFI_JOB_ID) != null) return
         fun job() = JobInfo.Builder(WIFI_JOB_ID, ComponentName(app, DownloadJobService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+            .setBackoffCriteria(SOON_BACK_MS, JobInfo.BACKOFF_POLICY_LINEAR)
         // (The system called it Wi-Fi and the app did not: not again and again.)
         if (endedJob != WIFI_JOB_ID && schedule(scheduler) { job().setUserInitiated(true) }) return
         // A user-initiated job is not always accepted from the background. The usual kind gets a few

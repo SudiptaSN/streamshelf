@@ -156,6 +156,12 @@ class LocalLibraryStore(private val store: KeyValueStore) {
         }
     }
 
+    /** Removes cached Cinemeta and movie-collection lookups (`cm:` / `col:`) without touching user folders or settings. */
+    fun clearCaches() {
+        store.clearKeysWithPrefix("cm:")
+        store.clearKeysWithPrefix("col:")
+    }
+
     companion object {
         const val NAME = "local_library"
         private const val KEY_FOLDERS = "folders"

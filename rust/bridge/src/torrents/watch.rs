@@ -136,15 +136,44 @@ impl Torrents {
     /// An address for the player. Returns when the first bytes of the video are there, or with
     /// the reason why it cannot be watched. Dropping the future stops the search.
     pub async fn watch(self: &Arc<Self>, req: &TorrentRequest) -> CoreResult<PlayableStream> {
+        self.watch_inner(req, false).await
+    }
+
+    /// Like `watch`, for an active download: when offline, still plays if buffered pieces are
+    /// already present on disk (`P2-PLAY-03`).
+    pub async fn watch_active(self: &Arc<Self>, req: &TorrentRequest) -> CoreResult<PlayableStream> {
+        self.watch_inner(req, true).await
+    }
+
+    async fn watch_inner(self: &Arc<Self>, req: &TorrentRequest, allow_offline: bool) -> CoreResult<PlayableStream> {
         let hash = hash_of(&req.info_hash).ok_or_else(|| CoreError::unsupported("This torrent link is not valid"))?;
+        let offline = !self.ctx.is_online();
+        if offline {
+            if !allow_offline || self.folders.info(&hash).is_none() {
+                return Err(CoreError::network("There is no network connection"));
+            }
+        }
         let lease = self.lease(&hash, &req.trackers, self.rules.linger);
-        let ready = lease.ready(self.rules.silence).await.map_err(NotReady::error)?;
+        let ready_wait = if offline { self.rules.silence.min(Duration::from_secs(2)) } else { self.rules.silence };
+        let ready = lease.ready(ready_wait).await.map_err(|e| if offline {
+            CoreError::network("There is no network connection")
+        } else {
+            e.error()
+        })?;
         let file = pick::pick(&ready.files, req).ok_or_else(|| CoreError::unsupported("This torrent has no video file"))?;
         let len = ready.files[file].len;
-        self.make_room(len.saturating_sub(ready.have(file))).await.map_err(CoreError::storage)?;
+        if offline {
+            if ready.have(file) == 0 {
+                return Err(CoreError::network("There is no network connection"));
+            }
+        } else {
+            self.make_room(len.saturating_sub(ready.have(file))).await.map_err(CoreError::storage)?;
+        }
         self.folders.mark_watched(&hash);
         let mut head = ready.handle.clone().stream_from(file, 0).await.map_err(|_| internal("the video cannot be opened"))?;
-        match unless_silent(&ready, self.rules.silence, head.read_u8()).await {
+        let head_wait = if offline { Duration::from_millis(500) } else { self.rules.silence };
+        match unless_silent(&ready, head_wait, head.read_u8()).await {
+            None if offline => return Err(CoreError::network("There is no network connection")),
             None => return Err(CoreError::network(NOBODY)),
             Some(Err(_)) => return Err(internal("the video cannot be read")),
             Some(Ok(_)) => {}
@@ -264,8 +293,8 @@ impl Torrents {
         .await;
     }
 
-    /// Somebody is watching this file.
+    /// Somebody is watching this file (even if paused > `idle_player` and the peer lease is resting).
     pub(super) fn is_watched(&self, hash: &str, file: usize) -> bool {
-        self.lock().watches.values().any(|w| w.hash == hash && w.file == file && lock(&w.lease).is_some())
+        self.lock().watches.values().any(|w| w.hash == hash && w.file == file)
     }
 }

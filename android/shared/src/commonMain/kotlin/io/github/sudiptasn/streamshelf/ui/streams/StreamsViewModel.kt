@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -81,6 +82,19 @@ data class StreamsState(
 )
 
 class StreamsViewModel : ViewModel() {
+    private class Prepared(val id: Long, val target: StreamsTarget, var state: StreamsState) {
+        private val networkKey = Platform.current.networkKey.value
+
+        val failed: Set<String>
+            get() = state.sections.filter { !it.pending && it.error != null }.mapTo(HashSet()) { it.addonUrl }
+
+        val good: Boolean
+            get() = networkKey == Platform.current.networkKey.value &&
+                (state.loading || state.sections.any { it.streams.isNotEmpty() } || failed.isNotEmpty())
+    }
+
+    private class Again(val id: Long, val urls: Set<String>)
+
     private val _state = MutableStateFlow(StreamsState())
     val state: StateFlow<StreamsState> = _state
 
@@ -96,12 +110,19 @@ class StreamsViewModel : ViewModel() {
 
     @Volatile
     private var currentId = 0L
+    @Volatile
+    private var again: Again? = null
+    @Volatile
+    private var prepared: Prepared? = null
     private var playJob: Job? = null
     /** The run of [play] that set the spinner: only that run takes it away again. */
     private var playRun: Any? = null
     private var directJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            Platform.current.networkKey.drop(1).collect { dropPrepared() }
+        }
         viewModelScope.launch {
             val core = try {
                 CoreProvider.await()
@@ -113,12 +134,19 @@ class StreamsViewModel : ViewModel() {
         }
     }
 
+    private fun isWanted(id: Long): Boolean = id == currentId || id == again?.id || id == prepared?.id
+
+    private fun change(id: Long, block: (StreamsState) -> StreamsState) {
+        if (id == currentId || id == again?.id) _state.update(block)
+        else prepared?.takeIf { it.id == id }?.let { it.state = block(it.state) }
+    }
+
     private suspend fun onEvent(core: StreamCore, event: CoreEvent) {
         when (event) {
-            is CoreEvent.StreamsStarted -> if (event.requestId == currentId) {
-                _state.update { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
+            is CoreEvent.StreamsStarted -> if (event.requestId == currentId || event.requestId == prepared?.id) {
+                change(event.requestId) { it.copy(sections = startSections(event.addonNames, event.addonUrls)) }
             }
-            is CoreEvent.StreamsLoaded -> if (event.requestId == currentId) {
+            is CoreEvent.StreamsLoaded -> if (isWanted(event.requestId)) {
                 val all = event.group.streams
                 val group = event.group.copy(streams = all.distinctBy { it.id })
                 val keys = if (event.group.keys.size == all.size) {
@@ -126,12 +154,35 @@ class StreamsViewModel : ViewModel() {
                 } else {
                     withContext(Dispatchers.Default) { group.streams.associate { it.id to runCatching { core.streamKey(it) }.getOrDefault("") } }
                 }
-                if (event.requestId != currentId) return
-                _state.update { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }
+                if (!isWanted(event.requestId)) return
+                change(event.requestId) { it.copy(sections = it.sections.answered(group), keys = it.keys + keys) }
             }
-            is CoreEvent.StreamsFinished -> if (event.requestId == currentId) {
-                _state.update { it.copy(loading = false, sections = it.sections.finished()) }
+            is CoreEvent.StreamsFinished -> when (event.requestId) {
+                currentId -> {
+                    currentId = 0L
+                    val retried = again?.urls.orEmpty()
+                    _state.update {
+                        it.copy(
+                            loading = again != null,
+                            sections = it.sections.finished { s -> s.addonUrl !in retried },
+                        )
+                    }
+                }
+                again?.id -> {
+                    val retried = again?.urls.orEmpty()
+                    again = null
+                    _state.update {
+                        it.copy(
+                            loading = currentId != 0L,
+                            sections = it.sections.finished { s -> s.addonUrl in retried },
+                        )
+                    }
+                }
+                prepared?.id -> {
+                    change(event.requestId) { it.copy(loading = false, sections = it.sections.finished()) }
+                }
             }
+            is CoreEvent.AddonsChanged, is CoreEvent.AccountChanged, is CoreEvent.ProfilesChanged -> dropPrepared()
             is CoreEvent.OfflineLibraryChanged -> _state.value.target?.let { loadDoneKeys(core, it) }
             else -> Unit
         }
@@ -171,33 +222,105 @@ class StreamsViewModel : ViewModel() {
         _state.update { if (it.target == target) it.copy(lastKey = key?.takeIf(String::isNotEmpty), lastSource = source) else it }
     }
 
-    fun open(target: StreamsTarget, notice: String? = null) {
-        stopRequest()
+    /** Silent background prefetch while the user looks at the title page (never surfaces errors). */
+    fun prepare(target: StreamsTarget) {
+        if (target.notOut || !Platform.current.isOnline() || currentId != 0L) return
+        if (prepared?.takeIf { it.target == target && it.good } != null) return
+        dropPrepared()
         val id = newRequestId()
+        prepared = Prepared(id, target, StreamsState(target = target, loading = true))
+        AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
+        viewModelScope.launch {
+            try {
+                val core = ready.await()
+                if (prepared?.id != id) return@launch
+                val m = target.snapshot
+                withContext(ioDispatcher) { core.requestStreams(id, m.kind, m.metaId, m.videoId) }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+            }
+        }
+    }
+
+    fun open(target: StreamsTarget, notice: String? = null, fresh: Boolean = false) {
+        val currentBefore = _state.value
+        val failedToRetry = if (fresh && currentBefore.target == target && currentBefore.sections.any { it.streams.isNotEmpty() }) {
+            currentBefore.sections.filter { !it.pending && it.error != null }.mapTo(HashSet()) { it.addonUrl }
+        } else {
+            emptySet()
+        }
+        stopRequest()
+        val addon = currentBefore.takeIf { it.target == target }?.addon
+        if (failedToRetry.isNotEmpty()) {
+            dropPrepared()
+            val more = Again(newRequestId(), failedToRetry)
+            again = more
+            _state.value = currentBefore.copy(
+                target = target,
+                addon = addon,
+                loading = true,
+                notice = notice,
+                sections = currentBefore.sections.askedAgain(more.urls),
+            )
+            AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
+            viewModelScope.launch {
+                try {
+                    val core = ready.await()
+                    if (again?.id != more.id) return@launch
+                    val m = target.snapshot
+                    withContext(ioDispatcher) { core.requestStreamsOf(more.id, m.kind, m.metaId, m.videoId, more.urls.toList()) }
+                    loadDoneKeys(core, target)
+                    loadLastKey(core, target)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    if (again?.id == more.id) {
+                        again = null
+                        _state.update { it.copy(loading = false, sections = it.sections.finished(), notice = t.userMessage()) }
+                    }
+                }
+            }
+            return
+        }
+
+        val ahead = if (fresh) null else prepared?.takeIf { it.target == target && it.good }
+        if (ahead != null) prepared = null else dropPrepared()
+        val more = ahead?.failed?.takeIf { it.isNotEmpty() }?.let { Again(newRequestId(), it) }
+        again = more
+        val id = if (ahead != null) (if (ahead.state.loading) ahead.id else 0L) else newRequestId()
         currentId = id
-        // Asked again for the same video: the addon that was chosen stays.
-        val addon = _state.value.takeIf { it.target == target }?.addon
-        _state.value = StreamsState(target = target, loading = true, notice = notice, addon = addon)
+        val start = ahead?.state?.let { if (more == null) it else it.copy(loading = true, sections = it.sections.askedAgain(more.urls)) }
+        _state.value = (start ?: StreamsState(loading = true, notice = notice)).copy(target = target, addon = addon, notice = notice ?: start?.notice)
         // By the time a stream is picked the player has them.
         AddonSubtitles.prefetch(target.snapshot.kind, target.snapshot.videoId)
         viewModelScope.launch {
             try {
                 val core = ready.await()
-                if (currentId != id) return@launch
-                val m = target.snapshot
-                withContext(ioDispatcher) { core.requestStreams(id, m.kind, m.metaId, m.videoId) }
+                if (ahead == null) {
+                    if (currentId != id) return@launch
+                    val m = target.snapshot
+                    withContext(ioDispatcher) {
+                        core.requestStreams(id, m.kind, m.metaId, m.videoId)
+                    }
+                } else if (more != null) {
+                    if (again?.id != more.id) return@launch
+                    val m = target.snapshot
+                    withContext(ioDispatcher) { core.requestStreamsOf(more.id, m.kind, m.metaId, m.videoId, more.urls.toList()) }
+                }
                 loadDoneKeys(core, target)
                 loadLastKey(core, target)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                if (currentId == id) _state.update { it.copy(loading = false, notice = t.userMessage()) }
+                if (currentId == id || again?.id == more?.id) {
+                    again = null
+                    _state.update { it.copy(loading = false, sections = it.sections.finished(), notice = t.userMessage()) }
+                }
             }
         }
     }
 
-    /** Reloads the streams of the open target (e.g. after an addon was installed). */
+    /** Reloads the streams of the open target (or retries failed addons while keeping fetched streams). */
     fun reload() {
-        _state.value.target?.let(::open)
+        _state.value.target?.let { open(it, fresh = true) }
     }
 
     /** Shows the streams of one addon alone; null: of all. */
@@ -213,8 +336,19 @@ class StreamsViewModel : ViewModel() {
         playJob = null
         directJob?.cancel()
         directJob = null
-        val id = currentId
-        currentId = 0
+        val ids = listOfNotNull(currentId.takeIf { it != 0L }, again?.id)
+        currentId = 0L
+        again = null
+        ids.forEach(::cancel)
+    }
+
+    fun dropPrepared() {
+        val old = prepared ?: return
+        prepared = null
+        cancel(old.id)
+    }
+
+    private fun cancel(id: Long) {
         if (id != 0L && ready.isCompleted) {
             // Not on viewModelScope: must also run when the ViewModel is being cleared.
             CoroutineScope(ioDispatcher).launch {
@@ -251,6 +385,23 @@ class StreamsViewModel : ViewModel() {
         plays.send(playRequest(target, stream, playable))
     }
 
+    private suspend fun launchStream(core: StreamCore, target: StreamsTarget, stream: StreamItem, elsewhere: Boolean = false) {
+        val openExternally = elsewhere || (
+            !target.channel &&
+                OtherPlayer.labelFor(stream) != null &&
+                runCatching { PlayerPrefs(Platform.current.settings("player")).alwaysExternalPlayer }.getOrDefault(false)
+            )
+        if (openExternally) {
+            val playable = core.openStream(stream)
+            val err = OtherPlayer.open(playRequest(target, stream, playable))
+            if (err != null) {
+                if (elsewhere) notice(err) else plays.send(playRequest(target, stream, playable))
+            }
+        } else {
+            start(core, target, stream)
+        }
+    }
+
     /** Opens the player with the stream. */
     fun play(stream: StreamItem) = play(stream, elsewhere = false)
 
@@ -267,20 +418,7 @@ class StreamsViewModel : ViewModel() {
                 if (!Torrents.gate.before(stream, watching = true)) return@launch
                 _state.update { it.copy(resolvingId = stream.id, notice = null) }
                 val core = ready.await()
-                val openExternally = elsewhere || (
-                    !target.channel &&
-                        OtherPlayer.labelFor(stream) != null &&
-                        runCatching { PlayerPrefs(Platform.current.settings("player")).alwaysExternalPlayer }.getOrDefault(false)
-                    )
-                if (openExternally) {
-                    val playable = core.openStream(stream)
-                    val err = OtherPlayer.open(playRequest(target, stream, playable))
-                    if (err != null) {
-                        if (elsewhere) notice(err) else plays.send(playRequest(target, stream, playable))
-                    }
-                } else {
-                    start(core, target, stream)
-                }
+                launchStream(core, target, stream, elsewhere)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 _state.update { it.copy(notice = t.userMessage()) }
@@ -308,7 +446,7 @@ class StreamsViewModel : ViewModel() {
                 if (last == null || !last.playable) {
                     then = { open(target) }
                 } else if (Torrents.gate.before(last, watching = true)) {
-                    start(core, target, last)
+                    launchStream(core, target, last)
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -337,7 +475,7 @@ class StreamsViewModel : ViewModel() {
                 val found = gatherStreams(core, m, enough = { if (atOnce) it.any(StreamItem::playsHere) else it.size > 1 }) { it.playable }
                 val one = if (atOnce) usual(core, m, found.filter(StreamItem::playsHere)) else found.singleOrNull()?.takeIf { it.playable }
                 if (one != null && Torrents.gate.before(one, watching = true)) {
-                    start(core, target, one)
+                    launchStream(core, target, one)
                     then = null
                 }
             } catch (t: Throwable) {
@@ -381,5 +519,6 @@ class StreamsViewModel : ViewModel() {
 
     override fun onCleared() {
         stopRequest()
+        dropPrepared()
     }
 }

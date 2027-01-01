@@ -118,10 +118,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** What a confirmation dialog is about to delete. */
-private class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
+internal class PendingDelete(val title: String, val text: String, val confirm: String = "Delete", val run: () -> Unit)
 
 @Composable
-private fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
+internal fun ConfirmDelete(pending: PendingDelete?, onDone: () -> Unit) {
     if (pending == null) return
     AlertDialog(
         onDismissRequest = onDone,
@@ -232,11 +232,7 @@ fun DownloadsScreen(
         PlayerLauncher.requestOtherStreams(PlayRequest(url = "", title = item.title, subtitle = item.subtitle, kind = item.kind, metaId = item.metaId, videoId = item.videoId))
         onOpenTitle(item.kind, item.metaId)
     }
-    val cancel = { item: DownloadItem ->
-        // The X sits next to Pause: a slip must not throw away gigabytes.
-        val what = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(" ")
-        pending = PendingDelete("Cancel this download?", what, confirm = "Cancel download") { app.cancel(item.id) }
-    }
+    val cancel = { item: DownloadItem -> app.askCancel(item) }
     val deleteShow = { show: OfflineShow ->
         pending = PendingDelete("Delete ${show.name}?", "${show.episodeCount} ${if (show.episodeCount == 1) "episode" else "episodes"}, ${formatBytes(show.sizeBytes)}") { app.deleteTitle(show.metaId) }
     }
@@ -289,7 +285,7 @@ fun DownloadsScreen(
                         is QueueEntry.Single -> {
                             val item = entry.item
                             DownloadRow(
-                                item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPlay = { app.playActiveDownload(item) }, onPause = { app.pause(item.id) }, onResume = { app.resume(item.id) }, onRetry = { app.retry(item.id) },
+                                item, onOpen = { onOpenTitle(item.kind, item.metaId) }, onPlay = { app.playActiveDownload(item) }, onPause = { app.pressDownload(item.id) }, onResume = { app.pressDownload(item.id) }, onRetry = { app.pressDownload(item.id) },
                                 onOtherStream = { otherStream(item) },
                                 onCancel = { cancel(item) },
                             )
@@ -306,29 +302,24 @@ fun DownloadsScreen(
                                     else onOpenTitle(entry.kind, entry.metaId)
                                 },
                                 onPauseAll = {
-                                    entry.items.filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
-                                        .forEach { app.pause(it.id) }
+                                    app.pauseMany(
+                                        entry.items
+                                            .filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
+                                            .map { it.id },
+                                    )
                                 },
-                                onResumeAll = {
-                                    entry.items.forEach {
-                                        when (it.state) {
-                                            DownloadState.PAUSED -> app.resume(it.id)
-                                            DownloadState.FAILED -> app.retry(it.id)
-                                            else -> Unit
-                                        }
-                                    }
-                                },
+                                onResumeAll = { app.resumeOrRetryMany(entry.items) },
                                 onCancelAll = {
                                     pending = PendingDelete(
                                         "Cancel ${entry.title} downloads?",
                                         "${entry.items.size} items in queue",
                                         confirm = "Cancel all",
-                                    ) { entry.items.forEach { app.cancel(it.id) } }
+                                    ) { app.cancelMany(entry.items.map { it.id }) }
                                 },
                                 onPlayItem = { app.playActiveDownload(it) },
-                                onPauseItem = { app.pause(it.id) },
-                                onResumeItem = { app.resume(it.id) },
-                                onRetryItem = { app.retry(it.id) },
+                                onPauseItem = { app.pressDownload(it.id) },
+                                onResumeItem = { app.pressDownload(it.id) },
+                                onRetryItem = { app.pressDownload(it.id) },
                                 onOtherStreamItem = otherStream,
                                 onCancelItem = cancel,
                                 onOpenItem = { item -> onOpenTitle(item.kind, item.metaId) },
@@ -793,7 +784,8 @@ internal sealed class QueueEntry(val key: String) {
         val kind: String,
         val poster: String?,
         val items: List<DownloadItem>,
-    ) : QueueEntry("qg:$metaId")
+        val groupKey: String = metaId,
+    ) : QueueEntry("qg:$groupKey")
 }
 
 /**
@@ -801,10 +793,11 @@ internal sealed class QueueEntry(val key: String) {
  * for shows) into a single collapsible card, keeping standalone single downloads ungrouped.
  */
 internal fun groupActiveDownloads(downloads: List<DownloadItem>): List<QueueEntry> {
+    val colDisplayNames = LinkedHashMap<String, String>()
     fun groupIdOf(item: DownloadItem): String? {
         val col = item.collection?.trim()?.takeIf { it.isNotEmpty() && item.kind != "series" }
         return when {
-            col != null -> "col:$col"
+            col != null -> ("col:${col.lowercase()}").also { colDisplayNames.putIfAbsent(it, col) }
             item.metaId.isNotBlank() -> item.metaId
             else -> null
         }
@@ -821,7 +814,8 @@ internal fun groupActiveDownloads(downloads: List<DownloadItem>): List<QueueEntr
                 add(QueueEntry.Single(item))
             } else if (gid != null && emitted.add(gid)) {
                 val groupItems = byGroup[gid].orEmpty()
-                val title = if (isExplicitCol) gid.removePrefix("col:") else groupItems.firstOrNull { it.title.isNotBlank() }?.title ?: item.metaId
+                val title = if (isExplicitCol) colDisplayNames[gid] ?: gid.removePrefix("col:")
+                else groupItems.firstOrNull { it.title.isNotBlank() }?.title ?: item.metaId
                 add(
                     QueueEntry.Group(
                         metaId = if (isExplicitCol) groupItems.first().metaId else gid,
@@ -829,6 +823,7 @@ internal fun groupActiveDownloads(downloads: List<DownloadItem>): List<QueueEntr
                         kind = if (isExplicitCol) "collection" else item.kind,
                         poster = groupItems.firstOrNull { !it.poster.isNullOrBlank() }?.poster,
                         items = groupItems,
+                        groupKey = gid,
                     ),
                 )
             }

@@ -46,9 +46,9 @@ import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
@@ -98,7 +98,6 @@ import io.github.sudiptasn.streamshelf.ui.OfflineFile
 import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
 import io.github.sudiptasn.streamshelf.ui.common.AlertDialog
 import io.github.sudiptasn.streamshelf.ui.common.Blank
-import io.github.sudiptasn.streamshelf.ui.common.AlertDialog
 import io.github.sudiptasn.streamshelf.ui.common.BlankLine
 import io.github.sudiptasn.streamshelf.ui.common.Button
 import io.github.sudiptasn.streamshelf.ui.common.ButtonSide
@@ -127,10 +126,12 @@ import io.github.sudiptasn.streamshelf.ui.common.pulse
 import io.github.sudiptasn.streamshelf.ui.common.rememberDownloads
 import io.github.sudiptasn.streamshelf.ui.common.rememberPulse
 import io.github.sudiptasn.streamshelf.ui.common.rememberRemotePlace
+import io.github.sudiptasn.streamshelf.ui.common.rememberRowMenu
 import io.github.sudiptasn.streamshelf.ui.common.remotePlace
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.common.wholeInView
 import io.github.sudiptasn.streamshelf.ui.common.windowDp
+import io.github.sudiptasn.streamshelf.ui.downloads.downloadActions
 import io.github.sudiptasn.streamshelf.ui.episodes.DeviceOffset
 import io.github.sudiptasn.streamshelf.ui.episodes.nextToWatch
 import io.github.sudiptasn.streamshelf.ui.episodes.notOutYet
@@ -516,6 +517,10 @@ class DetailViewModel : ViewModel() {
     }
 
     fun toggleLibrary(onError: (String) -> Unit) {
+        if (IncognitoState.isEnabled()) {
+            onError("Incognito mode is on — library changes are paused")
+            return
+        }
         val meta = _state.value.meta ?: return
         val add = !_state.value.inLibrary
         viewModelScope.launch {
@@ -716,7 +721,7 @@ fun DetailScreen(
             if (ev is CoreEvent.LibraryChanged) reloadWatched()
         }
     }
-    LaunchedEffect(state.meta?.id, kind) {
+    LaunchedEffect(state.meta?.id, kind, state.fromDevice, state.isCollection, state.meta?.videos?.size) {
         val m = state.meta ?: return@LaunchedEffect
         if (state.channel) return@LaunchedEffect
         val addonUrls = runCatching {
@@ -896,6 +901,14 @@ fun DetailScreen(
             // One moment for all rows: what is out does not change while the page is looked at.
             val now = remember(meta.id) { Clock.System.now() }
             val notOut = remember(state.episodes, now) { state.episodes.filter { it.notOutYet(meta.videos, now) }.mapTo(HashSet()) { it.id } }
+            val listNext = canPlay && !direct && online && !fromDevice && !state.channel && !state.isCollection
+            LaunchedEffect(primaryId, listNext) {
+                if (!listNext) return@LaunchedEffect
+                delay(PREPARES_AFTER_MS)
+                val target = targetOf(vm.state.value.meta ?: return@LaunchedEffect, primaryEpisode, collection = effectiveCollection)
+                if (!target.notOut) streams.prepare(target)
+            }
+            DisposableEffect(streams) { onDispose { streams.dropPrepared() } }
             val label = if (!isSeries) {
                 val start = if (Kinds.isSoundOnly(meta.kind) || LiveTitles.shared.of(meta.id)?.sound == true) "Listen" else "Watch"
                 when {
@@ -933,9 +946,9 @@ fun DetailScreen(
                         downloadAction(
                             arrowState(primaryQueued.takeIf { primaryOffline == null }, done = primaryOffline != null, starting = offlineKey(meta.id, primaryId) in picking),
                             onDownload = { download(null) },
-                            onRetry = { primaryQueued?.let { app.retry(it.id) } },
-                            onResume = { primaryQueued?.let { app.resume(it.id) } },
+                            onPress = { primaryQueued?.let { app.pressDownload(it.id) } },
                             onShow = onOpenDownloads,
+                            menu = downloadActions(app, primaryQueued.takeIf { primaryOffline == null }),
                         ),
                     )
                     // Played again part of the way (Resume): in progress, not watched.
@@ -949,7 +962,7 @@ fun DetailScreen(
                     )
                 }
                 if (isSeries && meta.videos.isNotEmpty()) {
-                    val allReleased = meta.videos.filter { !it.notOutYet(meta.videos, now) }
+                    val allReleased = meta.videos.filter { it.season != 0 && !it.notOutYet(meta.videos, now) }
                     val showWatched = allReleased.isNotEmpty() && allReleased.all { it.watched }
                     add(
                         TitleAction(
@@ -1001,11 +1014,7 @@ fun DetailScreen(
             }
             val fetchEpisode = { video: Video ->
                 val item = queueByVideo[video.id]
-                if (item == null) download(video) else when (item.state) {
-                    DownloadState.FAILED -> app.retry(item.id)
-                    DownloadState.PAUSED -> app.resume(item.id)
-                    else -> Unit
-                }
+                if (item == null) download(video) else app.pressDownload(item.id)
             }
             val seasonRowState = rememberLazyListState()
             var seasonScrolledOnce by remember(meta.id) { mutableStateOf(false) }
@@ -1029,12 +1038,28 @@ fun DetailScreen(
                         null -> "Download"
                         DownloadState.FAILED -> "Retry the download"
                         DownloadState.PAUSED -> "Resume the download"
-                        else -> null
+                        else -> "Pause the download"
+                    }
+                    val icon = when (queued?.state) {
+                        null -> House.download
+                        DownloadState.FAILED -> House.retry
+                        DownloadState.PAUSED -> House.play
+                        else -> House.pause
+                    }
+                    val cancel = queued?.takeIf { fetch != null }?.let { item ->
+                        RowAction("Cancel the download", danger = true, icon = House.close) { app.askCancel(item) }
                     }
                     val marks = remember(meta.videos, video) { if (fromDevice) emptyList() else markChoices(meta.videos, video, now) }
-                    EpisodeState(day, note, !out, listOfNotNull(fetch?.let { RowAction(it, icon = House.download) { fetchEpisode(video) } }) + (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { handleEpisodeMark(it.videos, it.watched) } })
+                    EpisodeState(
+                        day, note, !out,
+                        listOfNotNull(fetch?.let { RowAction(it, icon = icon) { fetchEpisode(video) } }, cancel) +
+                            (if (out || video.watched) marks else emptyList()).map { RowAction(it.label, icon = House.watched) { handleEpisodeMark(it.videos, it.watched) } },
+                        blurSpoiler = feedPrefs.blurUnwatchedThumbs && !video.watched && !video.thumbnail.isNullOrBlank(),
+                    )
                 },
                 onEpisode = openEpisode,
+                similar = similar,
+                onOtherTitle = onOtherTitle,
             ) else
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item(key = "hero", contentType = "hero") {
@@ -1162,6 +1187,7 @@ fun DetailScreen(
                                         } else {
                                             val toMark = seasonReleased.filter { !it.watched }
                                             if (toMark.isNotEmpty()) vm.setWatched(toMark, true, app::say)
+                                            else app.say("No released episodes in this season yet")
                                         }
                                     },
                                     label = {
@@ -1216,7 +1242,8 @@ fun DetailScreen(
                         watchedCheck = if (fromDevice) null else ({ WatchedCheck(video, { vm.state.value.meta?.videos.orEmpty() }, handleEpisodeMark, size = 36.dp) }),
                         picking = offlineKey(meta.id, video.id) in picking,
                         onDownload = if (fromDevice) null else ({ fetchEpisode(video) }),
-                        blurSpoiler = feedPrefs.blurUnwatchedThumbs && !video.watched,
+                        downloadMenu = if (fromDevice) emptyList() else downloadActions(app, queueByVideo[video.id].takeIf { file == null }),
+                        blurSpoiler = feedPrefs.blurUnwatchedThumbs && !video.watched && !video.thumbnail.isNullOrBlank(),
                     )
                 }
                 val activeCollection = movieCollection
@@ -1267,9 +1294,9 @@ fun DetailScreen(
         val seasonReleased = state.episodes.filter { !it.notOutYet(dMeta.videos, dNow) }
         val seasonOpen = seasonReleased.filter { !it.watched }
         val seasonDone = state.episodes.filter { it.watched }
-        val allReleased = dMeta.videos.filter { !it.notOutYet(dMeta.videos, dNow) }
+        val allReleased = dMeta.videos.filter { it.season != 0 && !it.notOutYet(dMeta.videos, dNow) }
         val showOpen = allReleased.filter { !it.watched }
-        val showDone = dMeta.videos.filter { it.watched }
+        val showDone = dMeta.videos.filter { it.season != 0 && it.watched }
         AlertDialog(
             onDismissRequest = { watchedDialog = false },
             containerColor = Palette.DialogSurface,
@@ -1414,13 +1441,21 @@ fun DetailScreen(
     })
 }
 
-/** Detects collection pages so addons returning movie lists under S01 never render as TV seasons. */
+private const val PREPARES_AFTER_MS = 1_200L
+
+private val EPISODIC_KINDS = setOf("series", "anime", "tv")
+private val COLLECTION_MOVIE_ITEM_ID = Regex("""^(?:tt\d+|(?:tmdb|imdb):\d+)$""", RegexOption.IGNORE_CASE)
+
+/** Detects collection pages so addons returning movie lists under S01 never render as TV seasons, while protecting non-series episodic addons (anime/tv/other). */
 internal fun isCollectionMeta(meta: MetaDetail): Boolean =
     meta.kind.contains("collection", ignoreCase = true) ||
         meta.id.contains("collection", ignoreCase = true) ||
         meta.id.startsWith("tmdb.col", ignoreCase = true) ||
         meta.id.startsWith("col:", ignoreCase = true) ||
-        (!meta.kind.equals("series", ignoreCase = true) && meta.videos.size >= 2 && meta.videos.all { !it.id.contains(':') })
+        (meta.kind.lowercase() !in EPISODIC_KINDS && meta.videos.size >= 2 && (
+            meta.videos.all { COLLECTION_MOVIE_ITEM_ID.matches(it.id) } ||
+                (meta.kind.equals("movie", ignoreCase = true) && meta.videos.all { !it.id.contains(':') })
+            ))
 
 @Composable
 private fun BatchWatchedOption(label: String, detail: String, onClick: () -> Unit) {
@@ -1584,6 +1619,7 @@ private fun EpisodeRow(
     watchedCheck: (@Composable () -> Unit)?,
     picking: Boolean,
     onDownload: (() -> Unit)?,
+    downloadMenu: List<RowAction> = emptyList(),
     blurSpoiler: Boolean = false,
 ) {
     Row(
@@ -1597,15 +1633,15 @@ private fun EpisodeRow(
                 video.thumbnail,
                 showPicture,
                 number,
-                if (blurSpoiler) Modifier.fillMaxSize().blur(16.dp) else Modifier.fillMaxSize(),
+                if (blurSpoiler) Modifier.fillMaxSize().blur(16.dp).alpha(0.18f) else Modifier.fillMaxSize(),
                 number = number,
             )
             if (blurSpoiler) {
                 Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)),
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Spoiler", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.9f))
+                    Text("Spoiler", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.92f))
                 }
             }
             if (video.progress > 0f && !video.watched) ThinProgress(video.progress, Modifier.align(Alignment.BottomCenter))
@@ -1631,7 +1667,7 @@ private fun EpisodeRow(
                     arrowState(queued, done = offline != null, starting = picking),
                     spoken = listOfNotNull(episodeCode(video.season, video.episode), video.title).joinToString(" "),
                     enabled = true, onClick = onDownload, icon = Icons.Rounded.Download, outlined = false,
-                    touchSize = 36.dp,
+                    touchSize = 36.dp, menu = rememberRowMenu(downloadMenu),
                 )
             }
             if (!notOut || video.watched) watchedCheck?.invoke()

@@ -73,12 +73,27 @@ private fun nearestMultipleError(hz: Float, fps: Float): Float {
 internal class DisplayRateMatcher(
     private val activity: ComponentActivity,
     private val enabled: () -> Boolean,
+    private val rateOf: (String) -> Float? = { null },
+    private val keepRate: (String, Float) -> Unit = { _, _ -> },
 ) {
     private var lastFps: Float = 0f
+    private var currentMetaId: String? = null
+
+    fun begin(metaId: String?) {
+        currentMetaId = metaId?.takeIf { it.isNotBlank() }
+        lastFps = 0f
+        if (!enabled()) return
+        val remembered = currentMetaId?.let(rateOf) ?: return
+        if (remembered > 1f) {
+            lastFps = remembered
+            apply(remembered)
+        }
+    }
 
     fun onVideoFrameRate(fps: Float) {
         if (fps <= 1f) return
         lastFps = fps
+        currentMetaId?.let { keepRate(it, fps) }
         if (enabled()) apply(fps)
     }
 

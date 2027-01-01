@@ -163,4 +163,49 @@ class LocalOrganizerTest {
         kotlin.test.assertFalse(MovieCollections.belongsTo("Creating the World of Harry Potter", "Harry Potter Collection"))
         kotlin.test.assertFalse(MovieCollections.belongsTo("John Wick: The Making of a Legend", "John Wick Collection"))
     }
+
+    @Test
+    fun avoidsGenericCollectionFolderFalsePositivesAndPrefersVideoPrimaryMove() {
+        val entries = listOf(
+            dir("Movie Collection"),
+            file("Movie Collection/Heat.1995.mkv", size = 1_500_000_000L),
+            file("Movie Collection/Complete Shows.txt", size = 100L),
+            dir("TV Pack"),
+            file("TV Pack/README.txt", size = 50L),
+            file("TV Pack/Andor.S01E01.mkv", size = 800_000_000L),
+            file("TV Pack/Andor.S01E01.srt", size = 10_000L),
+            dir("LOTR.Trilogy.1080p.BluRay"),
+            file("LOTR.Trilogy.1080p.BluRay/README.txt", size = 40L),
+            file("LOTR.Trilogy.1080p.BluRay/LOTR.1.mkv", size = 2_000_000_000L),
+            file("LOTR.Trilogy.1080p.BluRay/LOTR.2.mkv", size = 2_000_000_000L),
+        )
+        val planDefault = LocalOrganizer.plan(
+            "/root",
+            entries,
+            metadataByRel = mapOf(
+                "Movie Collection/Heat.1995.mkv" to CinemetaMatch("tt0113277", "movie", "Heat", 1995, null, null),
+                "TV Pack/Andor.S01E01.mkv" to CinemetaMatch("tt9253284", "series", "Andor", 2022, null, null),
+            ),
+        )
+        // "Movie Collection" and "TV Pack" are generic folders, not release packs.
+        assertEquals(1, planDefault.packCount)
+        assertEquals(0, planDefault.skippedPacks)
+        val trilogy = planDefault.items.single { it.isPack }
+        // primaryMove must point to the video file, never README.txt/.srt.
+        assertTrue(trilogy.videoMove.sourceRel.endsWith(".mkv"))
+        assertTrue(planDefault.items.any { it.videoMove.targetRel == "Movies/Heat (1995)/Heat.1995.mkv" })
+        assertTrue(planDefault.items.any { it.videoMove.targetRel == "Shows/Andor (2022)/Season 01/Andor.S01E01.mkv" })
+
+        val planSkipPacks = LocalOrganizer.plan(
+            "/root",
+            entries,
+            metadataByRel = mapOf(
+                "Movie Collection/Heat.1995.mkv" to CinemetaMatch("tt0113277", "movie", "Heat", 1995, null, null),
+                "TV Pack/Andor.S01E01.mkv" to CinemetaMatch("tt9253284", "series", "Andor", 2022, null, null),
+            ),
+            skipPacks = true,
+        )
+        assertEquals(2, planSkipPacks.skippedPacks)
+        assertTrue(planSkipPacks.items.none { it.isPack })
+    }
 }

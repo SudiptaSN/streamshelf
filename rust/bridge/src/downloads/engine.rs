@@ -29,6 +29,8 @@ pub(crate) trait Engine: Send + Sync {
     /// Another stream can take its place while it has fewer than `below` bytes: it need not be
     /// tried for long.
     fn give_up_early(&self, _id: ItemId, _below: u64) {}
+    /// The order in which the items are worked on.
+    fn set_order(&self, _ids: &[ItemId]) {}
     fn pause(&self, ids: &[ItemId]);
     fn resume(&self, ids: &[ItemId]);
     fn remove(&self, ids: &[ItemId], delete_partial: bool);
@@ -49,6 +51,9 @@ impl Engine for Manager {
     }
     fn give_up_early(&self, id: ItemId, below: u64) {
         Manager::give_up_early(self, id, below)
+    }
+    fn set_order(&self, ids: &[ItemId]) {
+        Manager::set_order(self, ids)
     }
     fn pause(&self, ids: &[ItemId]) {
         Manager::pause(self, ids)
@@ -111,6 +116,11 @@ impl Engine for Router {
             self.links.give_up_early(id, below);
         }
     }
+    fn set_order(&self, ids: &[ItemId]) {
+        let (links, torrents) = Self::split(ids);
+        self.links.set_order(&links);
+        self.torrents.set_order(&torrents);
+    }
     fn pause(&self, ids: &[ItemId]) {
         let (links, torrents) = Self::split(ids);
         self.links.pause(&links);
@@ -150,6 +160,8 @@ const RETRIES: u32 = 5;
 const MAX_REDIRECTS: usize = 10;
 /// How often the engine looks for items to resolve when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
+/// How long a transfer that is ready waits for earlier ones that are not.
+const WAIT_FOR_EARLIER: Duration = Duration::from_secs(5);
 /// How long a server may take to answer while a link is resolved.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -166,6 +178,9 @@ struct Item {
     file_name: Option<String>,
     /// Handed to the app and not finished yet.
     ready: Option<Transfer>,
+    /// The app knows of `ready` (`hand_over`), which is there since `ready_at`.
+    told: bool,
+    ready_at: Instant,
     resolving: bool,
     /// Bumped by every command, so that a resolution that was overtaken is dropped.
     generation: u64,
@@ -343,6 +358,7 @@ impl ExternalEngine {
     async fn run(self: Arc<Self>) {
         while !self.stopped.load(SeqCst) {
             let now = Instant::now();
+            self.hand_over();
             let due: Vec<(ItemId, u64)> = {
                 let mut items = self.lock();
                 items
@@ -379,7 +395,7 @@ impl ExternalEngine {
         let Some(i) = items.iter_mut().find(|i| i.id == id && i.generation == generation && i.resolving) else { return };
         i.resolving = false;
         i.progress.set_resolving(false);
-        let event = match resolved {
+        match resolved {
             Resolved::Ready { url, headers, name, size } => {
                 let name = name.map(|n| sanitize(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "video".into());
                 if size.is_some() {
@@ -394,21 +410,37 @@ impl ExternalEngine {
                     staging_path: i.out_dir.join(&name).to_string_lossy().into_owned(),
                     expected_size: size.map(|s| s as i64),
                 };
-                i.ready = Some(transfer.clone());
-                Some(CoreEvent::TransferReady { transfer })
+                i.ready = Some(transfer);
+                i.told = false;
+                i.ready_at = Instant::now();
             }
-            Resolved::Retry(msg) => {
-                i.soft_fail(msg);
-                None
-            }
-            Resolved::Fail(msg) => {
-                i.hard_fail(msg);
-                None
-            }
-        };
+            Resolved::Retry(msg) => i.soft_fail(msg),
+            Resolved::Fail(msg) => i.hard_fail(msg),
+        }
         drop(items);
-        if let Some(event) = event {
-            self.ctx.emit(event);
+        self.wake.notify_one();
+    }
+
+    /// Hands what is ready to the app, in the order of the list: the system begins them in that
+    /// order. One waits a moment for those before it that are still being looked up.
+    fn hand_over(&self) {
+        let mut ready = Vec::new();
+        {
+            let mut items = self.lock();
+            let mut before = false;
+            for i in items.iter_mut() {
+                if let Some(transfer) = i.ready.as_ref().filter(|_| !i.told) {
+                    if before && i.ready_at.elapsed() < WAIT_FOR_EARLIER {
+                        continue;
+                    }
+                    i.told = true;
+                    ready.push(transfer.clone());
+                }
+                before |= i.resolving;
+            }
+        }
+        for transfer in ready {
+            self.ctx.emit(CoreEvent::TransferReady { transfer });
         }
     }
 
@@ -501,6 +533,8 @@ impl Engine for ExternalEngine {
             retry_at: None,
             file_name: None,
             ready: None,
+            told: false,
+            ready_at: Instant::now(),
             resolving: false,
             generation: 0,
             failures: 0,
@@ -530,6 +564,11 @@ impl Engine for ExternalEngine {
         if let Some(i) = self.lock().iter().find(|i| i.id == id) {
             i.progress.set_early_below(below);
         }
+    }
+
+    fn set_order(&self, ids: &[ItemId]) {
+        self.lock().sort_by_key(|i| ids.iter().position(|id| *id == i.id).unwrap_or(usize::MAX));
+        self.wake.notify_one();
     }
 
     fn pause(&self, ids: &[ItemId]) {

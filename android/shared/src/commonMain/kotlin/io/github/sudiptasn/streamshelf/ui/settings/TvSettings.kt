@@ -53,6 +53,7 @@ import io.github.sudiptasn.streamshelf.bridge.StorageStats
 import io.github.sudiptasn.streamshelf.bridge.User
 import io.github.sudiptasn.streamshelf.platform.DownloadFolder.Usual
 import io.github.sudiptasn.streamshelf.platform.Platform
+import io.github.sudiptasn.streamshelf.player.AddonSubtitles
 import io.github.sudiptasn.streamshelf.player.PlayerPrefs
 import io.github.sudiptasn.streamshelf.ui.AppViewModel
 import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
@@ -62,6 +63,7 @@ import io.github.sudiptasn.streamshelf.ui.common.lit
 import io.github.sudiptasn.streamshelf.ui.common.rememberRemotePlace
 import io.github.sudiptasn.streamshelf.ui.common.remotePlace
 import io.github.sudiptasn.streamshelf.ui.common.shade
+import io.github.sudiptasn.streamshelf.ui.detail.TitleCache
 import io.github.sudiptasn.streamshelf.ui.icons.House
 import io.github.sudiptasn.streamshelf.ui.streams.SmartPrefs
 import io.github.sudiptasn.streamshelf.ui.theme.Stage
@@ -80,7 +82,7 @@ import kotlinx.coroutines.launch
 
 /** A part of the settings, and its sign. */
 private enum class Part(val label: String, val icon: ImageVector) {
-    Account("Account", House.person), Addons("Addons", House.addon), Downloads("Downloads", House.download), Player("Player", House.play), About("About", House.info)
+    Account("Account", House.person), Addons("Addons", House.addon), Downloads("Downloads", House.download), Player("Player", House.play), Cache("Cache", House.storage), About("About", House.info)
 }
 
 /** A setting: what it is, how it is set, and what OK does. */
@@ -98,6 +100,8 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
     val folderNow = folder?.now?.collectAsStateWithLifecycle()?.value
     val prefs = remember { PlayerPrefs(Platform.current.settings("player")) }
     var autoplay by remember { mutableStateOf(prefs.autoplayNext) }
+    var decodeSound by remember { mutableStateOf(prefs.decodeSound) }
+    val scope = rememberCoroutineScope()
 
     fun <T> pick(name: String, options: List<T>, chosen: T, label: (T) -> String, onChoose: (T) -> Unit) =
         Setting(Part.Downloads, name, label(chosen), House.updown) { choice = Choice(name, options.map { option -> MenuItem(label(option), option == chosen) { onChoose(option) } }) }
@@ -123,9 +127,22 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
         pick("Largest movie", SmartPrefs.MOVIE_CHOICES, smart.movieGb, gigabytes) { app.setSmartPrefs(smart.copy(movieGb = it)) },
         pick("Best quality", SmartPrefs.HEIGHT_CHOICES, smart.maxHeight, { if (it == 2160) "4K" else "${it}p" }) { app.setSmartPrefs(smart.copy(maxHeight = it)) },
         pick("Subtitles", SmartPrefs.SUBTITLE_CHOICES.map { it.first }, smart.subtitles, { languages[it].orEmpty() }) { app.setSmartPrefs(smart.copy(subtitles = it)) },
+        Setting(Part.Downloads, "Skip packs", if (smart.skipPacks) "On" else "Off", null) { app.setSmartPrefs(smart.copy(skipPacks = !smart.skipPacks)) },
         Setting(Part.Player, "Play next episode automatically", if (autoplay) "On" else "Off", null) {
             autoplay = !autoplay
             prefs.autoplayNext = autoplay
+        },
+        Setting(Part.Player, "Decode sound in the app", if (decodeSound) "On" else "Off", null) {
+            decodeSound = !decodeSound
+            prefs.decodeSound = decodeSound
+        },
+        Setting(Part.Cache, "Clear image & metadata cache", "Free memory/disk", null) {
+            TitleCache.clear()
+            AddonSubtitles.clear()
+            scope.launch {
+                Platform.current.clearAllCaches()
+                app.say("Cache cleared")
+            }
         },
         Setting(Part.About, "Version", Platform.current.appVersion, null) { },
         Setting(Part.About, "Made with ❤️ by SudiptaSN", null, null) { },
@@ -133,7 +150,6 @@ internal fun TvSettings(app: AppViewModel, user: User?, addons: Int, smart: Smar
     )
 
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val remote = rememberRemotePlace()
     var here by rememberSaveable { mutableStateOf(Part.Account) }
     val starts = remember { Part.entries.associateWith { FocusRequester() } }

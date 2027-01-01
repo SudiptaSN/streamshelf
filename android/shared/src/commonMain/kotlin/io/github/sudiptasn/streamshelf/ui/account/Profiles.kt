@@ -104,6 +104,7 @@ class Profiles(private val scope: CoroutineScope, private val prefs: KeyValueSto
             try {
                 Platform.current.listening?.stop()
                 CoreProvider.await().switchProfile(id, pin)
+                io.github.sudiptasn.streamshelf.ui.detail.TitleCache.clear()
                 IncognitoState.setEnabled(false)
                 _state.update { it.copy(opening = null) }
             } catch (t: Throwable) {

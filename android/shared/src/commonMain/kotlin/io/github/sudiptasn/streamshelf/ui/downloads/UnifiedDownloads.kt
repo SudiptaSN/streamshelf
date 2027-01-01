@@ -9,16 +9,37 @@ import io.github.sudiptasn.streamshelf.local.LocalShowGroup
 import io.github.sudiptasn.streamshelf.local.LocalVideoItem
 import io.github.sudiptasn.streamshelf.local.MovieCollections
 
+/** Decodes percent-encoded UTF-8 sequences (`%2F`, `%2f`, `%20`, ...) in SAF URIs/paths without altering `+`. */
+internal fun urlDecodePath(s: String): String {
+    if ('%' !in s) return s
+    val bytes = ArrayList<Byte>(s.length)
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        if (c == '%' && i + 2 < s.length) {
+            val b = s.substring(i + 1, i + 3).toIntOrNull(16)
+            if (b != null) {
+                bytes.add(b.toByte())
+                i += 3
+                continue
+            }
+        }
+        c.toString().encodeToByteArray().forEach { bytes.add(it) }
+        i++
+    }
+    return bytes.toByteArray().decodeToString()
+}
+
 /** Normalizes a file or content URI/path for duplicate detection across Downloads & Local Library. */
 internal fun normalizeMediaKey(raw: String): String {
-    val stripped = raw.removePrefix("file://").replace('\\', '/').trimEnd('/')
+    val stripped = urlDecodePath(raw).removePrefix("file://").replace('\\', '/').trimEnd('/')
     return stripped.lowercase()
 }
 
-private val MOVIES_SEGMENT_REGEX = Regex("""(?i)(?:^|/)Movies/""")
+private val MOVIES_SEGMENT_REGEX = Regex("""(?i)(?:^|[/:])Movies/""")
 
-private fun fileNameOf(path: String): String =
-    path.replace('\\', '/').substringAfterLast('/').substringAfterLast("%2F").lowercase()
+internal fun fileNameOf(path: String): String =
+    urlDecodePath(path).replace('\\', '/').substringAfterLast('/').lowercase()
 
 /**
  * Returns the collection name for an [OfflineMovie], preferring the DB-backed `collection` field
@@ -26,11 +47,9 @@ private fun fileNameOf(path: String): String =
  */
 internal fun effectiveCollectionOf(movie: OfflineMovie): String? {
     movie.collection?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-    val clean = movie.filePath.replace('\\', '/')
-    val marker = "/Movies/"
-    val idx = clean.indexOf(marker, ignoreCase = true)
-    if (idx < 0) return null
-    val rest = clean.substring(idx + marker.length)
+    val clean = urlDecodePath(movie.filePath).replace('\\', '/')
+    val match = MOVIES_SEGMENT_REGEX.find(clean) ?: return null
+    val rest = clean.substring(match.range.last + 1)
     val folder = rest.substringBefore('/', missingDelimiterValue = "").trim()
     if (folder.isEmpty() || folder.equals("Movies", ignoreCase = true)) return null
     val standaloneNoYear = MovieCollections.sanitizeSegment(movie.name)
@@ -83,11 +102,11 @@ internal fun unifyShows(
 
     val merged = LinkedHashMap<String, UnifiedShowEntry>()
     val offlineByMeta = HashMap<String, OfflineShow>()
-    val offlineByName = HashMap<String, OfflineShow>()
+    val offlineByName = HashMap<String, MutableList<OfflineShow>>()
 
     for (show in offlineShows) {
         offlineByMeta[show.metaId] = show
-        offlineByName[MovieCollections.normalizeForMatch(show.name)] = show
+        offlineByName.getOrPut(MovieCollections.normalizeForMatch(show.name)) { mutableListOf() }.add(show)
         var epCount = 0
         for (season in show.seasons) {
             for (ep in season.episodes) {
@@ -110,7 +129,18 @@ internal fun unifyShows(
         )
     }
 
+    fun matchOfflineShow(local: LocalShowGroup): OfflineShow? {
+        if (local.metaId != null) return offlineByMeta[local.metaId]
+        val localYear = local.year ?: return null
+        val candidates = offlineByName[MovieCollections.normalizeForMatch(local.name)].orEmpty()
+        return candidates.singleOrNull { off ->
+            val offYear = off.year ?: return@singleOrNull false
+            kotlin.math.abs(offYear - localYear) <= 1
+        }
+    }
+
     for (local in localShows) {
+        val matchedOffline = matchOfflineShow(local)
         val uniqueEps = local.episodes.filter { ep ->
             val pathKey = normalizeMediaKey(ep.uri)
             if (pathKey in offlinePaths) return@filter false
@@ -119,20 +149,16 @@ internal fun unifyShows(
             if (ep.metaId != null && s != null && e != null && "${ep.metaId}:$s:$e" in offlineEpKeys) {
                 return@filter false
             }
-            val matchedShow = local.metaId?.let(offlineByMeta::get)
-                ?: offlineByName[MovieCollections.normalizeForMatch(local.name)]
-            if (matchedShow != null && s != null && e != null && "${matchedShow.metaId}:$s:$e" in offlineEpKeys) {
+            if (matchedOffline != null && s != null && e != null && "${matchedOffline.metaId}:$s:$e" in offlineEpKeys) {
                 return@filter false
             }
-            if (ep.sizeBytes > 0L && (ep.fileName.lowercase() to ep.sizeBytes) in offlineFileSizes) {
+            if (ep.sizeBytes > 0L && (fileNameOf(ep.fileName) to ep.sizeBytes) in offlineFileSizes) {
                 return@filter false
             }
             true
         }
         if (uniqueEps.isEmpty()) continue
 
-        val matchedOffline = local.metaId?.let(offlineByMeta::get)
-            ?: offlineByName[MovieCollections.normalizeForMatch(local.name)]
         if (matchedOffline != null) {
             val k = "show:${matchedOffline.metaId}"
             val cur = merged[k] ?: continue
@@ -203,8 +229,7 @@ internal fun unifyMovies(
 
     val uniqueLocal = localMovies.filter { lm ->
         if (normalizeMediaKey(lm.uri) in offlinePaths) return@filter false
-        if (lm.metaId != null && lm.metaId in offlineMetaIds) return@filter false
-        if (lm.sizeBytes > 0L && (lm.fileName.lowercase() to lm.sizeBytes) in offlineFileSizes) return@filter false
+        if (lm.sizeBytes > 0L && (fileNameOf(lm.fileName) to lm.sizeBytes) in offlineFileSizes) return@filter false
         true
     }
 
@@ -212,7 +237,7 @@ internal fun unifyMovies(
     val localDisplayNames = LinkedHashMap<String, String>()
     val standaloneLocal = ArrayList<LocalVideoItem>()
     for (lm in uniqueLocal) {
-        val clean = lm.relativePath.replace('\\', '/')
+        val clean = urlDecodePath(lm.relativePath).replace('\\', '/')
         val afterMovies = MOVIES_SEGMENT_REGEX.find(clean)?.let { clean.substring(it.range.last + 1) }
         val seg = afterMovies?.substringBefore('/', "")
         val standaloneNoYear = MovieCollections.sanitizeSegment(lm.displayTitle)
@@ -279,12 +304,12 @@ internal fun pruneLocalLibrary(
 ): LocalLibraryState {
     if (paths.isEmpty() && metaIds.isEmpty() && fileSizes.isEmpty() && epKeys.isEmpty()) return state
     val normPaths = paths.mapTo(HashSet(), ::normalizeMediaKey)
-    val normFileSizes = fileSizes.mapTo(HashSet()) { (name, size) -> name.lowercase() to size }
+    val normFileSizes = fileSizes.mapTo(HashSet()) { (name, size) -> fileNameOf(name) to size }
 
     val remainingMovies = state.movies.filterNot { m ->
         normalizeMediaKey(m.uri) in normPaths ||
             (m.metaId != null && m.metaId in metaIds) ||
-            (m.sizeBytes > 0L && (m.fileName.lowercase() to m.sizeBytes) in normFileSizes)
+            (m.sizeBytes > 0L && (fileNameOf(m.fileName) to m.sizeBytes) in normFileSizes)
     }
 
     val remainingShows = state.shows.mapNotNull { group ->
@@ -296,7 +321,7 @@ internal fun pruneLocalLibrary(
                 (ep.metaId != null && ep.metaId in metaIds) ||
                 (group.metaId != null && group.metaId in metaIds) ||
                 (epMeta != null && s != null && e != null && "$epMeta:$s:$e" in epKeys) ||
-                (ep.sizeBytes > 0L && (ep.fileName.lowercase() to ep.sizeBytes) in normFileSizes)
+                (ep.sizeBytes > 0L && (fileNameOf(ep.fileName) to ep.sizeBytes) in normFileSizes)
         }
         if (keptEps.isEmpty()) null
         else if (keptEps.size == group.episodes.size) group

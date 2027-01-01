@@ -82,7 +82,7 @@ internal fun TvDownloads(
         queueEntries.flatMap { entry ->
             when (entry) {
                 is QueueEntry.Single -> listOf("q:${entry.item.id}")
-                is QueueEntry.Group -> listOf(entry.key) + if (expandedGroups[entry.metaId] == true) entry.items.map { "q:${it.id}" } else emptyList()
+                is QueueEntry.Group -> listOf(entry.key) + if (expandedGroups[entry.key] == true) entry.items.map { "q:${it.id}" } else emptyList()
             }
         }
     }
@@ -119,8 +119,10 @@ internal fun TvDownloads(
                         is QueueEntry.Single -> item(key = entry.key, contentType = "film") {
                             val item = entry.item
                             val failed = item.state == DownloadState.FAILED
+                            val canWatchNow = item.state == DownloadState.DOWNLOADING || (item.state == DownloadState.PAUSED && item.downloadedBytes > 0L)
                             val menu = rememberRowMenu(
-                                listOf(
+                                listOfNotNull(
+                                    if (canWatchNow) RowAction("Play now", icon = House.play) { app.playActiveDownload(item) } else null,
                                     RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
                                     RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
                                     RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
@@ -146,20 +148,23 @@ internal fun TvDownloads(
                                 Modifier.remotePlace(remote, "q:${item.id}", first = first == "q:${item.id}"), menu,
                             ) {
                                 when (item.state) {
-                                    DownloadState.PAUSED -> app.resume(item.id)
-                                    DownloadState.FAILED -> app.retry(item.id)
                                     DownloadState.QUEUED -> onCancel(item)
                                     DownloadState.COMPLETED -> Unit
-                                    else -> app.pause(item.id)
+                                    else -> app.pressDownload(item.id)
                                 }
                             }
                         }
                         is QueueEntry.Group -> {
-                            val expanded = expandedGroups[entry.metaId] == true
+                            val expanded = expandedGroups[entry.key] == true
                             item(key = entry.key, contentType = "film") {
                                 val summary = remember(entry.items) { summarizeGroup(entry.items) }
+                                val countLabel = when (entry.kind) {
+                                    "series" -> episodes(entry.items.size)
+                                    "collection" -> "${entry.items.size} ${if (entry.items.size == 1) "movie" else "movies"}"
+                                    else -> "${entry.items.size} ${if (entry.items.size == 1) "file" else "files"}"
+                                }
                                 val sub = buildString {
-                                    append("${entry.items.size} episodes")
+                                    append(countLabel)
                                     if (summary.totalBytes != null) append(", ${formatBytes(summary.downloadedBytes)} of ${formatBytes(summary.totalBytes)}")
                                 }
                                 val stateLabel = when {
@@ -172,11 +177,18 @@ internal fun TvDownloads(
                                     listOfNotNull(
                                         RowAction("Open details", icon = House.info) { onOpenTitle(entry.kind, entry.metaId) },
                                         RowAction(if (summary.anyRunning) "Pause all" else "Resume all", icon = if (summary.anyRunning) House.pause else House.play) {
-                                            if (summary.anyRunning) entry.items.forEach { app.pause(it.id) }
-                                            else entry.items.forEach {
-                                                if (it.state == DownloadState.PAUSED) app.resume(it.id)
-                                                else if (it.state == DownloadState.FAILED) app.retry(it.id)
+                                            if (summary.anyRunning) {
+                                                app.pauseMany(
+                                                    entry.items
+                                                        .filter { it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED || it.state == DownloadState.PREPARING }
+                                                        .map { it.id },
+                                                )
+                                            } else {
+                                                app.resumeOrRetryMany(entry.items)
                                             }
+                                        },
+                                        RowAction("Cancel all", danger = true, icon = House.close) {
+                                            app.cancelMany(entry.items.map { it.id })
                                         },
                                     ),
                                     entry.title,
@@ -185,14 +197,16 @@ internal fun TvDownloads(
                                     stillOf(entry.metaId, entry.kind), entry.poster, entry.title, sub, stateLabel,
                                     progress = summary.progress,
                                     icon = House.right,
-                                    does = if (expanded) "Collapse episodes" else "Show episodes",
+                                    does = if (expanded) "Collapse items" else "Show items",
                                     Modifier.remotePlace(remote, entry.key, first = first == entry.key), menu,
-                                ) { expandedGroups[entry.metaId] = !expanded }
+                                ) { expandedGroups[entry.key] = !expanded }
                             }
                             if (expanded) items(entry.items, key = { "q:${it.id}" }, contentType = { "film" }) { item ->
                                 val failed = item.state == DownloadState.FAILED
+                                val canWatchNow = item.state == DownloadState.DOWNLOADING || (item.state == DownloadState.PAUSED && item.downloadedBytes > 0L)
                                 val menu = rememberRowMenu(
-                                    listOf(
+                                    listOfNotNull(
+                                        if (canWatchNow) RowAction("Play now", icon = House.play) { app.playActiveDownload(item) } else null,
                                         RowAction("Open details", icon = House.info) { onOpenTitle(item.kind, item.metaId) },
                                         RowAction("Choose another version", icon = House.episodes) { onOtherStream(item) },
                                         RowAction(if (failed) "Remove" else "Cancel the download", danger = true, icon = House.close) { onCancel(item) },
@@ -218,11 +232,9 @@ internal fun TvDownloads(
                                     Modifier.padding(start = 22.dp).remotePlace(remote, "q:${item.id}", first = false), menu,
                                 ) {
                                     when (item.state) {
-                                        DownloadState.PAUSED -> app.resume(item.id)
-                                        DownloadState.FAILED -> app.retry(item.id)
                                         DownloadState.QUEUED -> onCancel(item)
                                         DownloadState.COMPLETED -> Unit
-                                        else -> app.pause(item.id)
+                                        else -> app.pressDownload(item.id)
                                     }
                                 }
                             }

@@ -123,6 +123,7 @@ class TvFilm {
     /** There is more than one sound track. */
     var sounds by mutableStateOf(false)
     var fit by mutableStateOf(PictureFit.Whole)
+    var seekStepSecs by mutableIntStateOf(10)
 
     /** The key the remote goes to, each time [asked] grows. */
     var key by mutableStateOf(TvKey.Play)
@@ -139,13 +140,14 @@ class TvFilm {
         asked++
     }
 
-    fun shows(request: PlayRequest) {
+    fun shows(request: PlayRequest, seekStepSecs: Int = this.seekStepSecs) {
         kind = request.kind
         name = request.title
         logo = logoOf(request.metaId, request.kind)
         code = episodeWords(request.season, request.episode)
         // "S01E03 - Lord Snow"
         episode = if (code != null) request.subtitle?.substringAfter(" - ", "")?.takeIf { it.isNotBlank() } else request.subtitle
+        this.seekStepSecs = seekStepSecs.coerceIn(1, 120)
     }
 }
 
@@ -224,8 +226,10 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
                 Text("Ends at ${clockAt(Clock.System.now().toEpochMilliseconds() + left)}", style = style.copy(fontWeight = FontWeight.Medium), color = Quiet, maxLines = 1)
             }
         }
+        val step = film.seekStepSecs
+        val stepMs = step * 1_000L
         if (seeks) {
-            TimeLine(place, target, Modifier.at(TvKey.Line), onOk = { if (settle() == null) does.playPause() }) { by ->
+            TimeLine(place, target, stepMs, Modifier.at(TvKey.Line), onOk = { if (settle() == null) does.playPause() }) { by ->
                 if (place.durationMs <= 0) return@TimeLine does.step(by > 0)
                 val to = ((target ?: place.positionMs) + by).coerceIn(0, (place.durationMs - 1000).coerceAtLeast(0))
                 moved.to(to, film)
@@ -245,11 +249,27 @@ fun TvControls(film: TvFilm, does: TvDoes, alpha: () -> Float, live: Boolean, se
             // (Here and not after "Forward": the words of the keys at the right open over that place.)
             if (hasNext) FilmKey(House.next, "Next episode", onNext, Modifier.at(TvKey.Next))
         }
-        if (seeks) FilmKey(House.back10, "Back 10 seconds", { does.step(false) }, Modifier.padding(start = 374.dp, top = 458.dp).at(TvKey.Back), sign = 30.dp, opens = false)
+        if (seeks) FilmKey(
+            House.back10,
+            "Back $step seconds",
+            { does.step(false) },
+            Modifier.padding(start = 374.dp, top = 458.dp).at(TvKey.Back),
+            sign = 30.dp,
+            opens = false,
+            textBadge = if (step == 10) null else "-${step}s",
+        )
         FilmKey(
             if (film.playing) House.pause else House.play, if (film.playing) "Pause" else "Play", does.playPause, Modifier.padding(start = 450.dp, top = 450.dp).at(TvKey.Play), size = 60.dp, sign = 32.dp, opens = false,
         )
-        if (seeks) FilmKey(House.forward10, "Forward 10 seconds", { does.step(true) }, Modifier.padding(start = 542.dp, top = 458.dp).at(TvKey.Forward), sign = 30.dp, opens = false)
+        if (seeks) FilmKey(
+            House.forward10,
+            "Forward $step seconds",
+            { does.step(true) },
+            Modifier.padding(start = 542.dp, top = 458.dp).at(TvKey.Forward),
+            sign = 30.dp,
+            opens = false,
+            textBadge = if (step == 10) null else "+${step}s",
+        )
         Row(Modifier.align(Alignment.TopEnd).padding(end = 47.dp, top = 458.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilmKey(if (film.subtitlesOn) House.subtitlesOn else House.subtitles, "Subtitles", does.subtitles, Modifier.at(TvKey.Subtitles))
             if (film.sounds) FilmKey(House.audio, "Sound", does.sound, Modifier.at(TvKey.Sound))
@@ -272,7 +292,16 @@ private fun FilmName(film: TvFilm) {
 }
 
 @Composable
-private fun FilmKey(icon: ImageVector, word: String, onClick: () -> Unit, modifier: Modifier, size: Dp = 44.dp, sign: Dp = 26.dp, opens: Boolean = true) {
+private fun FilmKey(
+    icon: ImageVector,
+    word: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    size: Dp = 44.dp,
+    sign: Dp = 26.dp,
+    opens: Boolean = true,
+    textBadge: String? = null,
+) {
     val touches = remember { MutableInteractionSource() }
     val on = touches.hasRemote()
     Row(
@@ -280,7 +309,13 @@ private fun FilmKey(icon: ImageVector, word: String, onClick: () -> Unit, modifi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Lit(on) {
-            Box(Modifier.size(size), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(sign), tint = shade(KeyPaper)) }
+            Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+                if (textBadge != null) {
+                    Text(textBadge, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = shade(KeyPaper), maxLines = 1)
+                } else {
+                    Icon(icon, null, Modifier.size(sign), tint = shade(KeyPaper))
+                }
+            }
             if (opens) AnimatedVisibility(on, enter = expandHorizontally(tween(160)) + fadeIn(tween(160)), exit = shrinkHorizontally(tween(140)) + fadeOut(tween(90))) {
                 Text(word, Modifier.padding(end = 20.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
             }
@@ -303,7 +338,7 @@ private class MovedLine {
 
 /** How far the film is. Left and right move it, faster the longer they are held. */
 @Composable
-private fun TimeLine(place: TvPlace, target: Long?, modifier: Modifier, onOk: () -> Unit, onMove: (Long) -> Unit) {
+private fun TimeLine(place: TvPlace, target: Long?, stepMs: Long, modifier: Modifier, onOk: () -> Unit, onMove: (Long) -> Unit) {
     val touches = remember { MutableInteractionSource() }
     val on = touches.hasRemote()
     var held by remember { mutableIntStateOf(0) }
@@ -318,7 +353,7 @@ private fun TimeLine(place: TvPlace, target: Long?, modifier: Modifier, onOk: ()
                 }
                 if (event.type == KeyEventType.KeyDown) {
                     held++
-                    onMove(way * STEP_MS * (if (held > 30) 6 else if (held > 12) 3 else 1))
+                    onMove(way * stepMs * (if (held > 30) 6 else if (held > 12) 3 else 1))
                 } else {
                     held = 0
                 }
@@ -402,32 +437,33 @@ private fun SubtitlePanel(all: List<MenuChoice>, style: SubtitleStyle, onStyle: 
             PanelRow(name, { if (list.size > 1) inside = name else onChoose(list[0].id) }, value = if (list.size > 1) "${list.size} versions" else null, chosen = chosen, sign = if (list.size > 1) House.right else null)
         }
         SmallHeading("On the screen")
-        SizeRow(style.size) { onStyle(style.copy(size = it, fontSizeSp = it.defaultSp)) }
+        SizeRow(style.fontSizeSp) { nextSp ->
+            val clamped = nextSp.coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP)
+            onStyle(style.copy(size = SubtitleSize.nearest(clamped), fontSizeSp = clamped))
+        }
         PanelRow("Dark box behind", { onStyle(style.copy(background = !style.background)) }, value = if (style.background) "On" else "Off")
     }
 }
 
-/** Left and right change it at once: the subtitle beside the panel shows how it looks. */
+/** Left and right adjust exact font size in sp at once: the subtitle beside the panel shows how it looks. */
 @Composable
-private fun SizeRow(size: SubtitleSize, onSize: (SubtitleSize) -> Unit) {
-    val sizes = SubtitleSize.entries
-    fun by(step: Int) = sizes.getOrNull(size.ordinal + step)?.let(onSize)
+private fun SizeRow(fontSizeSp: Int, onSizeSp: (Int) -> Unit) {
+    fun by(delta: Int) = onSizeSp((fontSizeSp + delta).coerceIn(SubtitleStyle.MIN_FONT_SP, SubtitleStyle.MAX_FONT_SP))
     PanelLine(
-        { onSize(sizes[(size.ordinal + 1) % sizes.size]) },
+        {
+            val next = if (fontSizeSp + 2 > SubtitleStyle.MAX_FONT_SP) SubtitleStyle.MIN_FONT_SP else fontSizeSp + 2
+            onSizeSp(next)
+        },
         Modifier.onPreviewKeyEvent { event ->
             val step = if (event.key == Key.DirectionLeft) -1 else if (event.key == Key.DirectionRight) 1 else return@onPreviewKeyEvent false
             if (event.type == KeyEventType.KeyDown) by(step)
             true
-        }.semantics { stateDescription = size.spoken },
+        }.semantics { stateDescription = "$fontSizeSp sp" },
     ) { on ->
         Text("Size", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-        sizes.forEach { one ->
-            val chosen = one == size
-            Box(contentAlignment = Alignment.TopCenter) {
-                Text(one.label, style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium), color = if (chosen) shade(Stage.Paper) else if (on) Stage.InkSoft else Stage.Mid, maxLines = 1)
-                if (chosen) Box(Modifier.padding(top = 22.dp).size(14.dp, 3.dp).background(shade(Stage.Lamp), CircleShape))
-            }
-        }
+        Text("−", style = MaterialTheme.typography.labelLarge, color = if (on) Stage.InkSoft else Stage.Mid, modifier = Modifier.padding(horizontal = 4.dp))
+        Text("$fontSizeSp sp", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = shade(Stage.Paper), maxLines = 1)
+        Text("+", style = MaterialTheme.typography.labelLarge, color = if (on) Stage.InkSoft else Stage.Mid, modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 
@@ -482,6 +518,7 @@ internal fun BoxScope.TvNextUp(next: NextUpEpisode, card: NextUpCard, controls: 
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
+    val sweep = rememberNextUpSweep(next, card)
     val lift by animateDpAsState(if (controls) 176.dp else 48.dp, tween(220), label = "lift")
     Box(
         Modifier.align(Alignment.BottomEnd).fillMaxWidth().height(320.dp + lift).drawBehind {
@@ -503,6 +540,19 @@ internal fun BoxScope.TvNextUp(next: NextUpEpisode, card: NextUpCard, controls: 
                     NextUpCard.StillThere -> null
                 }
                 Text(note.orEmpty(), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = Quiet, maxLines = 1)
+                if (card is NextUpCard.Offer && card.seconds != null) {
+                    Box(
+                        Modifier
+                            .padding(top = 6.dp)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Stage.Paper.copy(alpha = 0.25f))
+                            .drawBehind {
+                                drawRect(Stage.Lamp, size = Size(size.width * sweep.coerceIn(0f, 1f), size.height))
+                            },
+                    )
+                }
                 Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val begin = Modifier.focusRequester(first)
                     when (card) {

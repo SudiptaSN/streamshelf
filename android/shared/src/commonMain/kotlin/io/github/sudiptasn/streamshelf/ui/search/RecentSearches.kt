@@ -49,7 +49,15 @@ class RecentSearchesViewModel : ViewModel() {
     val searches: StateFlow<List<String>> = _searches
 
     init {
-        change { }
+        viewModelScope.launch {
+            io.github.sudiptasn.streamshelf.platform.IncognitoState.enabled.collect { incognito ->
+                if (incognito) {
+                    _searches.value = emptyList()
+                } else {
+                    change { }
+                }
+            }
+        }
     }
 
     fun remember(query: String) {
@@ -65,16 +73,20 @@ class RecentSearchesViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 val core = CoreProvider.await()
-                _searches.value = withContext(ioDispatcher) {
+                val loaded = withContext(ioDispatcher) {
                     action(core)
                     core.recentSearches()
                 }
+                _searches.value = visibleRecentSearches(loaded, io.github.sudiptasn.streamshelf.platform.IncognitoState.isEnabled())
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
             }
         }
     }
 }
+
+internal fun visibleRecentSearches(raw: List<String>, incognito: Boolean): List<String> =
+    if (incognito) emptyList() else raw
 
 @Composable
 fun RecentSearches(searches: List<String>, onSearch: (String) -> Unit, onForget: (String?) -> Unit) {

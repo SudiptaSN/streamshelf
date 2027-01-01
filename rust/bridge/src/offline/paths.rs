@@ -97,13 +97,25 @@ pub fn episode_label(meta: &MetaSnapshot) -> String {
     }
 }
 
-/// The extension (lowercase, no dot) of a file name, if it looks like one ("mkv", "mp4").
+/// Known file extensions so extensionless release names like `Movie.2024` or `Movie.x265` are not stripped.
+fn is_known_extension(ext_lower: &str) -> bool {
+    matches!(
+        ext_lower,
+        "mkv" | "mp4" | "m4v" | "avi" | "mov" | "webm" | "ts" | "m2ts" | "mpg" | "mpeg"
+            | "wmv" | "divx" | "flv" | "ogv" | "3gp" | "vob" | "iso" | "part" | "bin"
+            | "html" | "srt" | "vtt" | "ass" | "ssa" | "sub" | "mka" | "aac" | "ac3"
+            | "dts" | "flac" | "mp3" | "m4a" | "opus" | "ogg" | "wav"
+    )
+}
+
+/// The extension (lowercase, no dot) of a file name, if it looks like a real extension ("mkv", "mp4").
 pub fn extension_of(file_name: &str) -> Option<String> {
     let (stem, ext) = file_name.rsplit_once('.')?;
     if stem.is_empty() || ext.is_empty() || ext.len() > 5 || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    Some(ext.to_ascii_lowercase())
+    let lower = ext.to_ascii_lowercase();
+    is_known_extension(&lower).then_some(lower)
 }
 
 /// The extension for the final file: the downloaded file's, else the stream's file name hint's,
@@ -135,14 +147,20 @@ pub fn target_path(downloads_dir: &Path, meta: &MetaSnapshot, ext: &str) -> Path
 /// a meaningful filename, or `None` for generic/junk download names (`video`, `download`,
 /// `stream`, hex hashes, short stems) so callers fall back to the generated title/episode name.
 pub fn pick_source_filename(hint: Option<&str>, downloaded_name: &str, ext: &str) -> Option<String> {
+    pick_source_filename_hints(&[hint], downloaded_name, ext)
+}
+
+/// Like `pick_source_filename`, trying multiple ordered hints (e.g. `filename`, then
+/// `description`) before falling back to `downloaded_name`.
+pub fn pick_source_filename_hints(hints: &[Option<&str>], downloaded_name: &str, ext: &str) -> Option<String> {
     let ext = if ext.is_empty() { DEFAULT_EXT } else { ext };
-    for raw in hint.into_iter().chain(std::iter::once(downloaded_name)) {
+    for raw in hints.iter().copied().flatten().chain(std::iter::once(downloaded_name)) {
         let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
         if base.is_empty() {
             continue;
         }
         let stem = match base.rsplit_once('.') {
-            Some((s, e)) if !s.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()) => s,
+            Some((s, e)) if !s.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()) && is_known_extension(&e.to_ascii_lowercase()) => s,
             _ => base,
         };
         let lower = stem.trim().to_ascii_lowercase();
@@ -155,11 +173,23 @@ pub fn pick_source_filename(hint: Option<&str>, downloaded_name: &str, ext: &str
 }
 
 fn is_generic_stem(lower: &str) -> bool {
-    matches!(
+    if matches!(
         lower,
         "download" | "file" | "video" | "stream" | "index" | "play" | "playback" | "watch"
-            | "media" | "output" | "master" | "playlist" | "unknown" | "untitled" | "movie" | "episode"
-    )
+            | "media" | "output" | "master" | "playlist" | "unknown" | "untitled" | "movie"
+            | "episode" | "720p" | "1080p" | "2160p" | "480p" | "4k" | "videoplayback"
+            | "manifest"
+    ) {
+        return true;
+    }
+    for prefix in ["stream_", "file_", "video_"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_hex_hash(lower: &str) -> bool {
@@ -186,7 +216,7 @@ pub fn pack_rel_target(pack_path: Option<&str>) -> Option<String> {
     for (idx, part) in parts.iter().enumerate() {
         if idx == parts.len() - 1 {
             let (stem, ext) = match part.rsplit_once('.') {
-                Some((s, e)) if !s.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                Some((s, e)) if !s.is_empty() && is_known_extension(e) => {
                     (s, Some(e.to_ascii_lowercase()))
                 }
                 _ => (*part, None),
@@ -214,11 +244,21 @@ pub fn rel_target_with_source(
     source_hint: Option<&str>,
     downloaded_name: &str,
 ) -> String {
+    rel_target_with_hints(meta, ext, pack_path, &[source_hint], downloaded_name)
+}
+
+pub fn rel_target_with_hints(
+    meta: &MetaSnapshot,
+    ext: &str,
+    pack_path: Option<&str>,
+    source_hints: &[Option<&str>],
+    downloaded_name: &str,
+) -> String {
     if let Some(pack) = pack_rel_target(pack_path) {
         return pack;
     }
     let ext = if ext.is_empty() { DEFAULT_EXT } else { ext };
-    let Some(source_name) = pick_source_filename(source_hint, downloaded_name, ext) else {
+    let Some(source_name) = pick_source_filename_hints(source_hints, downloaded_name, ext) else {
         return rel_target(meta, ext);
     };
     let dir = title_dir(Path::new(""), meta);
@@ -472,5 +512,31 @@ mod tests {
         std::fs::write(&p2, b"x").unwrap();
         assert_eq!(free_path(p).file_name().unwrap().to_string_lossy(), "Movie (2008) (3).mp4");
         assert_eq!(dir_size(dir.path()), 2);
+    }
+
+    #[test]
+    fn preserves_year_and_codec_stems_and_uses_description_hints() {
+        let mut m = meta("movie", "Dune: Part Two", Some(2024));
+        m.collection = Some("Dune Collection".into());
+        assert_eq!(
+            rel_target_with_source(&m, "mkv", None, Some("Dune.Part.Two.2024"), "tmp.mkv"),
+            "Movies/Dune Collection/Dune.Part.Two.2024.mkv"
+        );
+        assert_eq!(
+            rel_target_with_source(&m, "mkv", None, Some("Dune.Part.Two.x265"), "tmp.mkv"),
+            "Movies/Dune Collection/Dune.Part.Two.x265.mkv"
+        );
+        // Description fallback when filename is None and CDN stem is generic.
+        assert_eq!(
+            rel_target_with_hints(&m, "mkv", None, &[None, Some("Dune.Part.Two.2024.1080p.WEB.x265.mkv")], "videoplayback.mkv"),
+            "Movies/Dune Collection/Dune.Part.Two.2024.1080p.WEB.x265.mkv"
+        );
+        for generic in ["720p.mp4", "1080p.mkv", "videoplayback.mp4", "stream_1.mkv", "file_12.mp4", "manifest.mkv"] {
+            assert_eq!(
+                rel_target_with_source(&m, "mkv", None, Some(generic), generic),
+                "Movies/Dune Collection/Dune Part Two (2024).mkv",
+                "expected generic stem fallback for {generic}"
+            );
+        }
     }
 }

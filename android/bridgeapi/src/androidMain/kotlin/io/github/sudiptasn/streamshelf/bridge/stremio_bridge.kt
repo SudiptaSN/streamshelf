@@ -908,6 +908,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_check_addon(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_clear_caches(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_continue_watching(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_delete_offline(
@@ -1002,6 +1004,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_request_streams(
     ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_request_streams_of(
+    ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_resolve_stream(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_resume_all_downloads(
@@ -1027,6 +1031,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options(
+    ): Int
+    external fun uniffi_stremio_bridge_checksum_method_bridge_set_incognito(
     ): Int
     external fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(
     ): Int
@@ -1143,6 +1149,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_check_addon(`ptr`: Long,`url`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_stremio_bridge_fn_method_bridge_clear_caches(`ptr`: Long,
+    ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_continue_watching(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_stremio_bridge_fn_method_bridge_delete_offline(`ptr`: Long,`downloadIds`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1237,6 +1245,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_request_streams(`ptr`: Long,`requestId`: Long,`kind`: RustBuffer.ByValue,`metaId`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_stremio_bridge_fn_method_bridge_request_streams_of(`ptr`: Long,`requestId`: Long,`kind`: RustBuffer.ByValue,`metaId`: RustBuffer.ByValue,`videoId`: RustBuffer.ByValue,`addonUrls`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_resolve_stream(`ptr`: Long,`stream`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_stremio_bridge_fn_method_bridge_resume_all_downloads(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1262,6 +1272,8 @@ internal object UniffiLib {
     external fun uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(`ptr`: Long,`metaId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_set_download_engine_options(`ptr`: Long,`options`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_stremio_bridge_fn_method_bridge_set_incognito(`ptr`: Long,`incognito`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(`ptr`: Long,`dir`: RustBuffer.ByValue,
     ): Long
@@ -1490,6 +1502,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_check_addon() and 0xFFFF) != 47093) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_clear_caches() and 0xFFFF) != 52247) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_continue_watching() and 0xFFFF) != 29066) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1631,6 +1646,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 9113) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams_of() and 0xFFFF) != 47159) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream() and 0xFFFF) != 44410) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1668,6 +1686,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options() and 0xFFFF) != 28721) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_incognito() and 0xFFFF) != 3495) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir() and 0xFFFF) != 9902) {
@@ -2470,6 +2491,31 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         { FfiConverterTypeAddonOffer.lift(it) },
         // Error FFI converter
         CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Clears Rust transient caches (`saved_home`, `saved_calendar`, `saved_titles`, in-memory
+     * `metas`) without logging out or touching encrypted credentials or the library.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearCaches`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_clear_caches(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 
@@ -3479,6 +3525,28 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * `request_streams`, of some addons alone: those at `addon_urls` (`StreamGroup.addon_url`), as they failed
+     * before. The events are the same, and name only them. The ids of the streams differ from those of the other
+     * addons' streams in an earlier request.
+     */override fun `requestStreamsOf`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String, `addonUrls`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_request_streams_of(
+        it,
+        
+        FfiConverterLong.lower(`requestId`),
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`metaId`),
+        FfiConverterString.lower(`videoId`),
+        FfiConverterSequenceString.lower(`addonUrls`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * The link the player opens for this stream. A `Url` stream returns at once. A `Torrent`
      * stream is fetched by the app itself (Android): it returns an address on this device when the first
      * bytes are there, which can take a minute (`torrent_status` tells how it goes); cancelling
@@ -3749,6 +3817,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterTypeDownloadEngineOptions.lower(`options`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Enables or disables Incognito mode in Rust (suppresses `saved_titles` persistence and
+     * `look_for_new_episodes` while active; not persisted across sessions).
+     */override fun `setIncognito`(`incognito`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_incognito(
+        it,
+        
+        FfiConverterBoolean.lower(`incognito`),_status)
 }
     }
     

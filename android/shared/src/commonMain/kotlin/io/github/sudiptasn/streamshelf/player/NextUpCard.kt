@@ -1,8 +1,8 @@
 package io.github.sudiptasn.streamshelf.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -115,6 +115,41 @@ fun BoxScope.NextUpLayer(state: NextUpState, nextUp: NextUp, small: Boolean, sid
     }
 }
 
+/**
+ * Computes the sweep fill target (0..1) for the Next Up countdown.
+ * When `offerSeconds == totalSeconds` on the opening second, sweeps toward `1f / totalSeconds`
+ * (avoiding a 1-second `0f` stall), and reaches `1.0f` when `offerSeconds == 1` (avoiding a `0.9f` stop).
+ */
+internal fun nextUpSweepTarget(offerSeconds: Int?, totalSeconds: Int): Float = when {
+    offerSeconds == null -> 1f
+    totalSeconds <= 0 -> 0f
+    else -> ((totalSeconds - offerSeconds + 1).toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+}
+
+@Composable
+internal fun rememberNextUpSweep(next: NextUpEpisode, card: NextUpCard): Float {
+    val offerSeconds = (card as? NextUpCard.Offer)?.seconds
+    var totalSeconds by remember(next.code, next.title, card::class) {
+        mutableIntStateOf(offerSeconds ?: 0)
+    }
+    if (offerSeconds != null && offerSeconds > totalSeconds) {
+        totalSeconds = offerSeconds
+    }
+    val targetProgress = nextUpSweepTarget(offerSeconds, totalSeconds)
+    val sweep = remember(next.code, next.title, card::class) { Animatable(0f) }
+    LaunchedEffect(targetProgress, offerSeconds) {
+        if (offerSeconds == null) {
+            sweep.snapTo(1f)
+        } else {
+            sweep.animateTo(
+                targetValue = targetProgress,
+                animationSpec = tween(durationMillis = 950, easing = LinearEasing),
+            )
+        }
+    }
+    return sweep.value
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Card(
@@ -129,23 +164,7 @@ private fun Card(
     val textScale = LocalDensity.current.fontScale
     val heading = if (card == NextUpCard.StillThere) "Are you still watching?" else "Next episode"
     val shape = RoundedCornerShape(20.dp)
-    var totalSeconds by remember(next.code, next.title) { mutableIntStateOf(0) }
-    val offerSeconds = (card as? NextUpCard.Offer)?.seconds
-    LaunchedEffect(offerSeconds) {
-        if (offerSeconds != null && offerSeconds > totalSeconds) {
-            totalSeconds = offerSeconds
-        }
-    }
-    val targetProgress = when {
-        offerSeconds == null -> 1f
-        totalSeconds <= 0 -> 0f
-        else -> (1f - (offerSeconds.toFloat() / totalSeconds.toFloat())).coerceIn(0f, 1f)
-    }
-    val sweep by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = if (offerSeconds == null) 0 else 950, easing = LinearEasing),
-        label = "nextUpSweep",
-    )
+    val sweep = rememberNextUpSweep(next, card)
 
     Column(
         modifier = Modifier

@@ -30,15 +30,14 @@ fun applyFeedPrefs(rows: List<CatalogRow>, prefs: FeedPrefs): List<CatalogRow> {
         .map { it.value }
 }
 
-/** Filters Discover catalogs according to [prefs], falling back to [catalogs] if all were hidden. */
+/** Filters Discover catalogs according to [prefs], preserving an explicit hide-all choice. */
 fun applyDiscoverPrefs(
     catalogs: List<DiscoverCatalog>,
     prefs: FeedPrefs,
     keyOf: (DiscoverCatalog) -> String,
 ): List<DiscoverCatalog> {
     if (catalogs.isEmpty() || prefs.hiddenDiscoverCatalogs.isEmpty()) return catalogs
-    val visible = catalogs.filter { keyOf(it) !in prefs.hiddenDiscoverCatalogs }
-    return visible.ifEmpty { catalogs }
+    return catalogs.filter { keyOf(it) !in prefs.hiddenDiscoverCatalogs }
 }
 
 /** Orders remembered Home rows according to [FeedPrefs.homeRowOrder]. */
@@ -127,7 +126,11 @@ object FeedState {
     }
 
     private fun encodePairs(pairs: List<Pair<String, String>>): String =
-        pairs.joinToString("\n") { (k, v) -> "${k.replace("\t", " ").replace("\n", " ")}\t${v.replace("\t", " ").replace("\n", " ")}" }
+        pairs.joinToString("\n") { (k, v) ->
+            val cleanK = k.replace("\r", "").replace('\t', ' ').replace('\n', ' ')
+            val cleanV = v.replace("\r", "").replace('\t', ' ').replace('\n', ' ')
+            "$cleanK\t$cleanV"
+        }
 
     private fun decodePairs(raw: String?): List<Pair<String, String>> =
         raw.orEmpty().lines().mapNotNull { line ->

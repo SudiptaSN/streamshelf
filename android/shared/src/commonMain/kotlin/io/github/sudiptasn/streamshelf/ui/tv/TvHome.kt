@@ -42,12 +42,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sudiptasn.streamshelf.bridge.CatalogRow
 import io.github.sudiptasn.streamshelf.bridge.DiscoverQuery
 import io.github.sudiptasn.streamshelf.bridge.LibraryItem
 import io.github.sudiptasn.streamshelf.bridge.PosterShape
 import io.github.sudiptasn.streamshelf.live.Kinds
 import io.github.sudiptasn.streamshelf.player.MenuBackHandler
+import io.github.sudiptasn.streamshelf.ui.settings.FeedState
+import io.github.sudiptasn.streamshelf.ui.settings.applyFeedPrefs
 import io.github.sudiptasn.streamshelf.ui.common.Blank
 import io.github.sudiptasn.streamshelf.ui.common.FromTop
 import io.github.sudiptasn.streamshelf.ui.common.RemotePlace
@@ -89,11 +92,19 @@ internal fun Modifier.dimmedIn(list: LazyListState, key: Any): Modifier = graphi
 /** The title the remote is on has the screen; the rows pass below it, one at a time. */
 @Composable
 internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, onOpen: (kind: String, id: String) -> Unit, onSeeAll: (DiscoverQuery) -> Unit, onRemove: (LibraryItem) -> Unit) {
-    val going = remember(state.continueWatching, state.rows) {
-        val known = state.rows.flatMap { it.items }.associateBy { it.id }
-        state.continueWatching.map { it to it.front(known[it.id]) }
+    FeedState.ensureLoaded()
+    val feedPrefs by FeedState.prefs.collectAsStateWithLifecycle()
+    val shownRows = remember(state.rows, feedPrefs.hiddenHomeRows, feedPrefs.homeRowOrder) {
+        applyFeedPrefs(state.rows, feedPrefs)
     }
-    val spotlight = rememberSpotlight(going.firstOrNull()?.second ?: state.rows.firstOrNull()?.items?.firstOrNull()?.front())
+    val going = remember(state.continueWatching, shownRows, feedPrefs.showContinueWatching) {
+        if (!feedPrefs.showContinueWatching) emptyList()
+        else {
+            val known = shownRows.flatMap { it.items }.associateBy { it.id }
+            state.continueWatching.map { it to it.front(known[it.id]) }
+        }
+    }
+    val spotlight = rememberSpotlight(going.firstOrNull()?.second ?: shownRows.firstOrNull()?.items?.firstOrNull()?.front())
     val top = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val below by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 60 } }
@@ -109,7 +120,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
         }
     }
     // The addons answer in no order. A row that comes in above the others takes the remote, unless somebody has used it.
-    val first = if (going.isNotEmpty()) "continue" else state.rows.firstOrNull()?.id
+    val first = if (going.isNotEmpty()) "continue" else shownRows.firstOrNull()?.id
     val opened = rememberSaveable { Scene.presses }
     var before by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(first) {
@@ -120,7 +131,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
         withFrameNanos { }
         runCatching { top.requestFocus() }
     }
-    RemoteStays(remote, remember(going) { going.map { "continue:${it.first.id}" } }, orElse = state.rows.firstOrNull()?.let { row -> row.items.firstOrNull()?.let { "${row.id}:${it.id}" } })
+    RemoteStays(remote, remember(going) { going.map { "continue:${it.first.id}" } }, orElse = shownRows.firstOrNull()?.let { row -> row.items.firstOrNull()?.let { "${row.id}:${it.id}" } })
     CompositionLocalProvider(LocalSpotlight provides spotlight) {
         TvRows(list) {
                 if (going.isNotEmpty()) item(key = "continue", contentType = "continue") {
@@ -141,7 +152,7 @@ internal fun TvHome(state: HomeState, list: LazyListState, remote: RemotePlace, 
                         }
                     }
                 }
-                items(state.rows, key = { it.id }, contentType = { "row" }) { row -> TitleRow(row, list, remote, top.takeIf { going.isEmpty() && row === state.rows.first() }, onOpen, onSeeAll) }
+                items(shownRows, key = { it.id }, contentType = { "row" }) { row -> TitleRow(row, list, remote, top.takeIf { going.isEmpty() && row === shownRows.first() }, onOpen, onSeeAll) }
         }
     }
 }

@@ -29,11 +29,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -240,7 +246,10 @@ internal fun PlayerScreen(
                     visible = state.unlockHintVisible,
                     enter = fadeIn(),
                     exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
+                        .padding(horizontal = 16.dp, vertical = 24.dp),
                 ) {
                     SwipeToUnlockBar(
                         onDragChanged = onUnlockDragChanged,
@@ -321,6 +330,7 @@ internal fun PlayerScreen(
                     playingVideoId = playingId(),
                     playingSeason = season(),
                     isPlaybackActive = state.isPlaying && !state.buffering,
+                    showVisualizer = state.showSourceVisualizer,
                     onPlayEpisode = { ep ->
                         onCloseEpisodes()
                         nextUp.playEpisode(ep)
@@ -413,10 +423,12 @@ private fun SwipeToUnlockBar(
     onDragChanged: (Boolean) -> Unit,
     onUnlock: () -> Unit,
 ) {
-    val trackWidth = 238.dp
     val trackHeight = 50.dp
     val thumbSize = 42.dp
-    val maxDragPx = with(LocalDensity.current) { (trackWidth - thumbSize - 8.dp).toPx() }.coerceAtLeast(1f)
+    val density = LocalDensity.current
+    val thumbAndPaddingPx = with(density) { (thumbSize + 8.dp).toPx() }
+    var measuredWidthPx by remember { mutableFloatStateOf(with(density) { 260.dp.toPx() }) }
+    val maxDragPx = (measuredWidthPx - thumbAndPaddingPx).coerceAtLeast(1f)
     val accent = PlayerOverlayTheme.accent
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -426,8 +438,11 @@ private fun SwipeToUnlockBar(
 
     Box(
         modifier = Modifier
-            .width(trackWidth)
+            .widthIn(min = 248.dp, max = 310.dp)
             .height(trackHeight)
+            .onSizeChanged { size ->
+                if (size.width > 0) measuredWidthPx = size.width.toFloat()
+            }
             .clip(CircleShape)
             .background(OverlayGlassBg)
             .border(0.9.dp, OverlayGlassRim, CircleShape),
@@ -445,9 +460,11 @@ private fun SwipeToUnlockBar(
             color = Color.White.copy(alpha = (0.92f - fraction * 0.55f).coerceAtLeast(0.4f)),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(start = 34.dp, end = 12.dp)
+                .padding(start = 52.dp, end = 16.dp)
                 .alpha(if (fraction > 0.15f && fraction < 0.78f) 0.78f else 1f),
         )
         Box(

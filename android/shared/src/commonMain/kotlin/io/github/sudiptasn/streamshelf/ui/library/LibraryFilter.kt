@@ -62,8 +62,10 @@ data class LibraryFilter(
         }
         return when (sort) {
             LibrarySort.LastWatched -> shown
-            LibrarySort.Name -> shown.sortedBy { it.name.trim().lowercase() }
-            LibrarySort.NameReverse -> shown.sortedByDescending { it.name.trim().lowercase() }
+            LibrarySort.Name -> shown.sortedWith(compareBy<LibraryItem>({ it.name.trim().lowercase() }, { it.id }))
+            LibrarySort.NameReverse -> shown.sortedWith(
+                compareByDescending<LibraryItem> { it.name.trim().lowercase() }.thenByDescending { it.id },
+            )
             LibrarySort.MostWatched -> shown.sortedByDescending { it.timesWatched }
         }
     }

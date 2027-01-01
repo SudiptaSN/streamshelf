@@ -47,6 +47,11 @@ interface AppPlatform {
     /** Clears cached poster/backdrop images from memory and disk. */
     fun clearMediaCache() {}
 
+    /** Clears all app/core transient caches off the main thread without touching credentials or downloads. */
+    suspend fun clearAllCaches() {
+        clearMediaCache()
+    }
+
     /** Inside a dialog: what is behind it stays as bright as it is. */
     @Composable
     fun Undimmed() {}
@@ -60,6 +65,9 @@ interface AppPlatform {
 
     /** Whether the device has a usable network connection right now. */
     fun isOnline(): Boolean
+
+    /** Monotonic counter incremented when the validated active network changes or connectivity transitions. */
+    val networkKey: StateFlow<Long>
 
     /** The connectivity, now and on every change. */
     fun observeOnline(): Flow<Boolean>
@@ -329,6 +337,8 @@ interface KeyValueStore {
     fun putString(key: String, value: String?)
     fun getBoolean(key: String, default: Boolean): Boolean
     fun putBoolean(key: String, value: Boolean)
+    fun clearKeysWithPrefix(prefix: String) {}
+    fun clearAll() {}
 }
 
 object Platform {

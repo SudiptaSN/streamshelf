@@ -6,6 +6,7 @@ pub mod live;
 pub mod manager;
 pub mod naming;
 pub mod net;
+mod order;
 pub mod platform;
 pub mod plugins;
 pub mod progress;

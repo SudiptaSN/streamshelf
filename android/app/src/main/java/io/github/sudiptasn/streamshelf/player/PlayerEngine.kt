@@ -2,15 +2,20 @@ package io.github.sudiptasn.streamshelf.player
 
 import android.app.ActivityManager
 import android.content.Context
+import android.media.MediaCodecInfo.CodecProfileLevel
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.CodecSpecificDataUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
@@ -24,13 +29,19 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.mediacodec.DefaultMediaCodecAdapterFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -128,15 +139,123 @@ private class AudioDelaySink(
     }
 }
 
+private val BOTH_CHIP_AND_SW = setOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265, MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_AV1)
+
+private val ALIKE_PROFILES = mapOf(
+    MimeTypes.VIDEO_H265 to setOf(
+        CodecProfileLevel.HEVCProfileMain10,
+        CodecProfileLevel.HEVCProfileMain10HDR10,
+        CodecProfileLevel.HEVCProfileMain10HDR10Plus,
+    ),
+    MimeTypes.VIDEO_VP9 to setOf(
+        CodecProfileLevel.VP9Profile2,
+        CodecProfileLevel.VP9Profile2HDR,
+        CodecProfileLevel.VP9Profile2HDR10Plus,
+    ),
+    MimeTypes.VIDEO_AV1 to setOf(
+        CodecProfileLevel.AV1ProfileMain10,
+        CodecProfileLevel.AV1ProfileMain10HDR10,
+        CodecProfileLevel.AV1ProfileMain10HDR10Plus,
+    ),
+)
+
+private val MORE_COLOURS = Regex("(hvc1|hev1)\\.[ABC]?([4-57-9]|1\\d)\\..*")
+private const val FOUR_K_PIXELS = 4096L * 2304L
+
+internal fun takesProfile(mime: String, profile: Int, named: Collection<Int>): Boolean =
+    profile in named || ALIKE_PROFILES[mime]?.let { alike -> profile in alike && named.any { it in alike } } == true
+
+internal fun fitsTheProcessor(width: Int, height: Int, totalMemory: Long, is64Bit: Boolean): Boolean {
+    val points = width.toLong() * height
+    return points <= FOUR_K_PIXELS || (is64Bit && points * 3 * 16 <= totalMemory / 4)
+}
+
+internal fun fitsTheProcessor(context: Context, width: Int, height: Int): Boolean {
+    val memory = ActivityManager.MemoryInfo().also {
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
+    }
+    return fitsTheProcessor(width, height, memory.totalMem, Process.is64Bit())
+}
+
+@OptIn(UnstableApi::class)
+internal fun plays8K(context: Context): Boolean = fitsTheProcessor(context, 7680, 4320) || try {
+    listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1, MimeTypes.VIDEO_VP9).any { mime ->
+        MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false).any {
+            it.hardwareAccelerated && it.isVideoSizeAndRateSupportedV21(7680, 4320, 24.0)
+        }
+    }
+} catch (_: MediaCodecUtil.DecoderQueryException) {
+    true
+}
+
+internal fun tooLargeMessage(onTv: Boolean): String =
+    "This video is larger than 4K, and this ${if (onTv) "TV" else "device"} cannot play it. Choose another version."
+
+@OptIn(UnstableApi::class)
+internal fun chipFirst(failedDecoders: Set<String>) = MediaCodecSelector { mimeType, secure, tunneling ->
+    val primary = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).filter { it.name !in failedDecoders }
+    val fellBackToHevc = primary.isEmpty() && mimeType == MimeTypes.VIDEO_DOLBY_VISION
+    val resolved = if (fellBackToHevc) {
+        MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, secure, tunneling).filter { it.name !in failedDecoders }
+    } else {
+        primary
+    }
+    val effectiveMime = if (fellBackToHevc) MimeTypes.VIDEO_H265 else mimeType
+    resolved.filter { it.hardwareAccelerated }.takeIf { effectiveMime in BOTH_CHIP_AND_SW && it.isNotEmpty() } ?: resolved
+}
+
+@OptIn(UnstableApi::class)
+private fun MediaCodecInfo.isFor(context: Context, format: Format): Boolean {
+    if (!hardwareAccelerated || format.codecs?.matches(MORE_COLOURS) == true) return false
+    if (isFormatFunctionallySupported(context, format)) return true
+    val profile = CodecSpecificDataUtil.getCodecProfileAndLevel(format)?.first ?: return false
+    return mimeType == format.sampleMimeType && takesProfile(mimeType, profile, profileLevels.map { it.profile })
+}
+
+@OptIn(UnstableApi::class)
+internal class OnTheProcessor(
+    private val context: Context,
+    private val decoders: MediaCodecSelector,
+    renderer: Renderer,
+) : ForwardingRenderer(renderer) {
+    private val all = renderer.capabilities
+
+    private val rest = object : RendererCapabilities by all {
+        override fun supportsFormat(format: Format): Int {
+            if (!fitsTheProcessor(context, format.width, format.height)) {
+                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+            }
+            val support = all.supportsFormat(format)
+            return if (RendererCapabilities.getFormatSupport(support) == C.FORMAT_HANDLED && chipTakes(format)) {
+                RendererCapabilities.create(C.FORMAT_EXCEEDS_CAPABILITIES)
+            } else {
+                support
+            }
+        }
+    }
+
+    private fun chipTakes(format: Format): Boolean {
+        val mime = format.sampleMimeType ?: return false
+        return try {
+            decoders.getDecoderInfos(mime, false, false).any { it.isFor(context, format) }
+        } catch (_: MediaCodecUtil.DecoderQueryException) {
+            false
+        }
+    }
+
+    override fun getCapabilities(): RendererCapabilities = rest
+}
+
 @OptIn(UnstableApi::class)
 private class PlayerRenderers(
-    context: Context,
+    private val app: Context,
     private val ffmpeg: Boolean,
     failedDecoders: Set<String>,
     private val preferSoftware: Boolean,
     private val subtitleDelayMs: () -> Long,
     private val audioDelayMs: () -> Long,
-) : DefaultRenderersFactory(context) {
+    private val decodesSound: () -> Boolean,
+) : DefaultRenderersFactory(app) {
     init {
         setExtensionRendererMode(if (preferSoftware && ffmpeg) EXTENSION_RENDERER_MODE_PREFER else EXTENSION_RENDERER_MODE_ON)
         // A device decoder that fails to start: try the next one for the same format.
@@ -144,26 +263,22 @@ private class PlayerRenderers(
         // A device decoder that started and then failed on this video ([failedDecoders], filled
         // by the activity) is not offered again: the next one takes over, or FFmpeg.
         // Dolby Vision streams fall back cleanly to HEVC (HDR10) when no usable DV decoder exists.
-        setMediaCodecSelector { mimeType, secure, tunneling ->
-            val primary = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling).filter { it.name !in failedDecoders }
-            if (primary.isEmpty() && mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
-                MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, secure, tunneling).filter { it.name !in failedDecoders }
-            } else {
-                primary
-            }
-        }
+        setMediaCodecSelector(chipFirst(failedDecoders))
     }
 
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): AudioSink = AudioDelaySink(
-        DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-            .build(),
-        audioDelayMs,
+    ): AudioSink = DecodedSound(
+        AudioDelaySink(
+            DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .build(),
+            audioDelayMs,
+        ),
+        decodesSound,
     )
 
     override fun buildAudioRenderers(
@@ -202,7 +317,11 @@ private class PlayerRenderers(
             context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out,
         )
         if (!preferSoftware && ffmpeg) {
-            out += FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
+            out += OnTheProcessor(
+                context,
+                mediaCodecSelector,
+                FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
+            )
         }
     }
 
@@ -219,6 +338,13 @@ private class PlayerRenderers(
             out[i] = OffsetTextRenderer(out[i], subtitleDelayMs)
         }
     }
+
+    /** Raise decoder thread priority so 4K/HDR frames aren't starved by background loaders. */
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory = DefaultMediaCodecAdapterFactory(
+        app,
+        { HandlerThread("StreamShelf:decoded", Process.THREAD_PRIORITY_AUDIO) },
+        { HandlerThread("StreamShelf:decode", Process.THREAD_PRIORITY_AUDIO) },
+    )
 }
 
 /** True if the FFmpeg decoder libraries of this build load on this device. */
@@ -281,6 +407,7 @@ internal fun buildPlayer(
     preferredAudioLanguage: String = "",
     seekStepMs: Long = SEEK_STEP_MS,
     tunnelingEnabled: Boolean = false,
+    decodesSound: () -> Boolean = { false },
     onSubtitleFailed: (String) -> Unit = {},
 ): ExoPlayer {
     // Media3's own log lines can hold the address being opened (a signed link) or its host, in
@@ -296,7 +423,8 @@ internal fun buildPlayer(
     val silent = ConcurrentHashMap.newKeySet<String>()
     val mediaSources = DefaultMediaSourceFactory(
         DataSource.Factory {
-            SubtitleAwareDataSource(media.createDataSource(), plain.createDataSource(), subtitleLinks, silent, stream, onSubtitleFailed)
+            val video = media.createDataSource()
+            SubtitleAwareDataSource(if (localFile || stream == null) ReadAhead(video) else video, plain.createDataSource(), subtitleLinks, silent, stream, onSubtitleFailed)
         },
     ).setLoadErrorHandlingPolicy(SomeAreFinal(closed))
 
@@ -337,7 +465,10 @@ internal fun buildPlayer(
         .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ backBufferMs > 0)
         .build()
 
-    return ExoPlayer.Builder(context, PlayerRenderers(context, ffmpeg, failedDecoders, preferSoftware, subtitleDelayMs, audioDelayMs))
+    return ExoPlayer.Builder(
+        context,
+        PlayerRenderers(context.applicationContext, ffmpeg, failedDecoders, preferSoftware, subtitleDelayMs, audioDelayMs, decodesSound),
+    )
         .setMediaSourceFactory(mediaSources)
         .setTrackSelector(selector)
         // From the key frame before it: the picture of a jump back is there without a request.

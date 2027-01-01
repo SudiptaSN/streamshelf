@@ -34,12 +34,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -55,6 +58,7 @@ import io.github.sudiptasn.streamshelf.ui.common.episodeCode
 import io.github.sudiptasn.streamshelf.ui.icons.CheckCircle
 import io.github.sudiptasn.streamshelf.ui.icons.Close
 import io.github.sudiptasn.streamshelf.ui.icons.Icons
+import io.github.sudiptasn.streamshelf.ui.settings.FeedState
 import io.github.sudiptasn.streamshelf.ui.theme.Palette
 
 private val DrawerBg: Color get() = PlayerOverlayTheme.panelBg
@@ -78,12 +82,14 @@ internal fun BoxScope.PlayerEpisodesDrawer(
     playingVideoId: String,
     playingSeason: Int?,
     isPlaybackActive: Boolean = true,
+    showVisualizer: Boolean = true,
     onPlayEpisode: (Video) -> Unit,
     onChooseSources: (Video) -> Unit,
     onDismiss: () -> Unit,
 ) {
     MenuBackHandler(onBack = onDismiss)
     val accent = PlayerOverlayTheme.accent
+    val feedPrefs by FeedState.prefs.collectAsState()
     val seasons = remember(episodes) {
         episodes.mapNotNull { it.season }.distinct().sortedWith(compareBy { if (it == 0) Int.MAX_VALUE else it })
     }
@@ -206,8 +212,24 @@ internal fun BoxScope.PlayerEpisodesDrawer(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val blurSpoiler = feedPrefs.blurUnwatchedThumbs && !ep.watched && !ep.thumbnail.isNullOrBlank()
                         Box(Modifier.width(108.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(9.dp))) {
-                            EpisodeArtwork(ep.thumbnail, showPicture, ep.title, Modifier.fillMaxSize(), number = ep.episode?.toString(), showTitle = false)
+                            EpisodeArtwork(
+                                ep.thumbnail,
+                                showPicture,
+                                ep.title,
+                                if (blurSpoiler) Modifier.fillMaxSize().blur(16.dp).alpha(0.18f) else Modifier.fillMaxSize(),
+                                number = ep.episode?.toString(),
+                                showTitle = false,
+                            )
+                            if (blurSpoiler) {
+                                Box(
+                                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Spoiler", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.92f))
+                                }
+                            }
                             if (isPlaying || hasLocal) {
                                 Text(
                                     if (isPlaying) "PLAYING" else "LOCAL",
@@ -244,7 +266,7 @@ internal fun BoxScope.PlayerEpisodesDrawer(
                                 Text(desc, style = MaterialTheme.typography.bodySmall, color = DrawerTextDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        if (isPlaying) {
+                        if (isPlaying && showVisualizer) {
                             SourceSwitchVisualizer(barCount = 4, compact = true, active = isPlaybackActive, tint = accent)
                         }
                         IconButton(onClick = { onChooseSources(ep) }, modifier = Modifier.size(36.dp)) {

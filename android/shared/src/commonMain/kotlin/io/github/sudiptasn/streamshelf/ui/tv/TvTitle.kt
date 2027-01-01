@@ -6,6 +6,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -50,9 +53,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -78,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sudiptasn.streamshelf.bridge.MetaDetail
 import io.github.sudiptasn.streamshelf.bridge.Video
+import io.github.sudiptasn.streamshelf.platform.SimilarItem
+import io.github.sudiptasn.streamshelf.ui.common.Artwork
 import io.github.sudiptasn.streamshelf.ui.common.Blank
 import io.github.sudiptasn.streamshelf.ui.common.Button
 import io.github.sudiptasn.streamshelf.ui.common.EpisodeArtwork
@@ -91,6 +98,7 @@ import io.github.sudiptasn.streamshelf.ui.common.isAppPage
 import io.github.sudiptasn.streamshelf.ui.common.lit
 import io.github.sudiptasn.streamshelf.ui.common.loading
 import io.github.sudiptasn.streamshelf.ui.common.openOutside
+import io.github.sudiptasn.streamshelf.ui.common.posterThumbUrl
 import io.github.sudiptasn.streamshelf.ui.common.pulse
 import io.github.sudiptasn.streamshelf.ui.common.rememberPulse
 import io.github.sudiptasn.streamshelf.ui.common.rememberRemotePlace
@@ -107,7 +115,13 @@ import kotlin.time.Clock
 import kotlinx.coroutines.launch
 
 /** What can be done with an episode, and what there is to say of it. */
-internal class EpisodeState(val day: String?, val note: String?, val notOut: Boolean, val actions: List<RowAction>)
+internal class EpisodeState(
+    val day: String?,
+    val note: String?,
+    val notOut: Boolean,
+    val actions: List<RowAction>,
+    val blurSpoiler: Boolean = false,
+)
 
 /** The big button. [done]: how much of it was seen, [left]: "49 min left". */
 internal class PlayState(val label: String, val starting: Boolean, val done: Float, val left: String?, val onPlay: () -> Unit)
@@ -121,11 +135,14 @@ internal fun TvTitle(
     meta: MetaDetail, front: Front, ready: Boolean, play: PlayState?, actions: List<TitleAction>, note: String?,
     seasons: List<Int>, season: Int?, onSeason: (Int) -> Unit,
     episodes: List<Video>, next: Video?, stateOf: @Composable (Video) -> EpisodeState, onEpisode: (Video) -> Unit,
+    similar: List<SimilarItem> = emptyList(),
+    onOtherTitle: (kind: String, metaId: String) -> Unit = { _, _ -> },
 ) {
     val series = episodes.isNotEmpty() || seasons.size > 1 || (meta.kind == "series" && !ready)
     val spotlight = rememberSpotlight(front, if (series) Plan.Series else Plan.Film)
     val remote = rememberRemotePlace()
     var about by rememberSaveable { mutableStateOf(false) }
+    var showSimilar by rememberSaveable { mutableStateOf(false) }
     // A series opens at the episode to watch now.
     val opensAt = next != null && episodes.any { it.id == next.id }
     val height = if (series) 40.dp else 44.dp
@@ -139,6 +156,9 @@ internal fun TvTitle(
                 LazyRow(Modifier.fillMaxWidth().focusRestorer(), contentPadding = PaddingValues(horizontal = TvSide), horizontalArrangement = Arrangement.spacedBy(if (series) 12.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (play != null) item(key = "watch") { PlayButton(play, height, Modifier.remotePlace(remote, "watch", first = !opensAt)) }
                     itemsIndexed(actions) { i, action -> RoundAction(action, height, Modifier.remotePlace(remote, "action:$i", first = play == null && i == 0)) }
+                    if (similar.isNotEmpty()) {
+                        item(key = "similar") { RoundAction(TitleAction("More like this", House.right) { showSimilar = true }, height, Modifier.remotePlace(remote, "similar", first = false)) }
+                    }
                     item(key = "about") { RoundAction(TitleAction("About", House.info) { about = true }, height, Modifier.remotePlace(remote, "about", first = play == null && actions.isEmpty())) }
                 }
             }
@@ -148,6 +168,9 @@ internal fun TvTitle(
         else if (ready) Billing(meta)
     }
     if (about) AboutPanel(meta) { about = false }
+    if (showSimilar && similar.isNotEmpty()) {
+        SimilarPanel(similar, onOpen = { k, mid -> showSimilar = false; onOtherTitle(k, mid) }) { showSimilar = false }
+    }
 }
 
 @Composable
@@ -197,10 +220,22 @@ private fun BoxScope.Episodes(
     stateOf: @Composable (Video) -> EpisodeState, onEpisode: (Video) -> Unit, remote: io.github.sudiptasn.streamshelf.ui.common.RemotePlace, spotlight: Spotlight,
 ) {
     Titled(Modifier.padding(top = 298.dp)) {
+        val seasonRow = rememberLazyListState()
+        var seasonScrolledOnce by remember(seasons) { mutableStateOf(false) }
+        LaunchedEffect(season, seasons) {
+            val idx = seasons.indexOf(season)
+            if (idx >= 0) {
+                if (seasonScrolledOnce) seasonRow.animateScrollToItem(idx)
+                else {
+                    seasonRow.scrollToItem(idx)
+                    seasonScrolledOnce = true
+                }
+            }
+        }
         Row(Modifier.height(38.dp).onFocusChanged { if (it.hasFocus) spotlight.wanted = null }, verticalAlignment = Alignment.CenterVertically) {
             val numbers = seasons.count { it > 0 } > 1
             if (numbers) Text("Season", Modifier.padding(start = TvSide, end = 8.dp), style = poster(26, 30, 500), color = Stage.Mid, maxLines = 1)
-            LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(start = if (numbers) 0.dp else TvSide - 10.dp, end = TvSide), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyRow(Modifier.focusRestorer(), state = seasonRow, contentPadding = PaddingValues(start = if (numbers) 0.dp else TvSide - 10.dp, end = TvSide), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(seasons, key = { it }) { number ->
                     FilterChip(selected = number == season, onClick = { onSeason(number) }, label = { Text(if (number == 0) "Specials" else if (numbers) "$number" else "Season $number") })
                 }
@@ -229,7 +264,22 @@ private fun EpisodeTile(video: Video, state: EpisodeState, show: String, showPic
     val number = video.episode?.toString().orEmpty()
     Column(Modifier.width(EpisodeWidth)) {
         LitPicture(touches, menu, onClick, modifier.fillMaxWidth().height(EpisodeHeight), named = true) {
-            EpisodeArtwork(video.thumbnail, showPicture, show, Modifier.fillMaxSize().alpha(if (state.notOut) 0.45f else 1f), number = "")
+            val blur = state.blurSpoiler && !video.thumbnail.isNullOrBlank()
+            EpisodeArtwork(
+                video.thumbnail,
+                showPicture,
+                show,
+                Modifier.fillMaxSize().then(if (blur) Modifier.blur(16.dp).alpha(0.18f) else Modifier.alpha(if (state.notOut) 0.45f else 1f)),
+                number = "",
+            )
+            if (blur) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Spoiler", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.92f))
+                }
+            }
             Foot(92.dp)
             Text(number, Modifier.align(Alignment.BottomStart).padding(start = 11.dp, bottom = 5.dp), style = poster(46, 37), maxLines = 1)
             if (video.watched) Icon(House.check, contentDescription = "Watched", tint = Stage.Lamp, modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(20.dp))
@@ -309,6 +359,27 @@ private fun AboutPanel(meta: MetaDetail, onDismiss: () -> Unit) {
             if (meta.cast.isNotEmpty()) Fact("Cast", meta.cast.take(12), links[1], onDismiss)
             if (meta.genres.isNotEmpty()) Fact(if (meta.genres.size > 1) "Genres" else "Genre", meta.genres, links[2], onDismiss)
             if (links[3].isNotEmpty()) Fact("Similar", links[3].keys.take(8), links[3], onDismiss)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SimilarPanel(items: List<SimilarItem>, onOpen: (kind: String, metaId: String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismiss, rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 54.dp, bottom = 32.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("More like this", style = MaterialTheme.typography.headlineMedium)
+            LazyRow(contentPadding = PaddingValues(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(items, key = { it.id }) { item ->
+                    val touches = remember { MutableInteractionSource() }
+                    Column(Modifier.width(120.dp)) {
+                        LitPicture(touches, rememberRowMenu(emptyList()), { onOpen(item.kind, item.id) }, Modifier.fillMaxWidth().aspectRatio(2f / 3f), named = false) {
+                            Artwork(posterThumbUrl(item.poster), item.name, Modifier.fillMaxSize())
+                        }
+                        Text(item.name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
     }
 }

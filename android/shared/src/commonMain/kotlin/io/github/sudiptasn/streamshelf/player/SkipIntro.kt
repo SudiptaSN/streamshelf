@@ -40,22 +40,61 @@ data class EpisodeSegments(val intro: LongRange?, val outroStartMs: Long?)
 
 private val INTRO_BLOCK = Regex(""""intro"\s*:\s*\{([^}]*)\}""")
 private val OUTRO_BLOCK = Regex(""""outro"\s*:\s*\{([^}]*)\}""")
-private val START_MS = Regex(""""start_ms"\s*:\s*(\d+)""")
-private val END_MS = Regex(""""end_ms"\s*:\s*(\d+)""")
-private val IH_OBJECT = Regex("""\{([^}]*)\}""")
+private val START_MS = Regex(""""start_ms"\s*:\s*(\d+(?:\.\d+)?)""")
+private val END_MS = Regex(""""end_ms"\s*:\s*(\d+(?:\.\d+)?)""")
 private val IH_START = Regex(""""start"\s*:\s*(\d+(?:\.\d+)?)""")
 private val IH_END = Regex(""""end"\s*:\s*(\d+(?:\.\d+)?)""")
-private val IH_LABEL = Regex(""""label"\s*:\s*"([^"]*)"""")
+private val IH_LABEL = Regex(""""label"\s*:\s*"((?:\\.|[^"\\])*)"""")
+
+/** Extracts balanced top-level `{...}` JSON objects (handling nested `{}` and escaped `\"`). */
+private fun extractJsonObjects(body: String): List<String> {
+    val objects = ArrayList<String>()
+    var depth = 0
+    var start = -1
+    var inString = false
+    var escaped = false
+    for (i in body.indices) {
+        val ch = body[i]
+        if (escaped) {
+            escaped = false
+            continue
+        }
+        if (inString) {
+            when (ch) {
+                '\\' -> escaped = true
+                '"' -> inString = false
+            }
+            continue
+        }
+        when (ch) {
+            '"' -> inString = true
+            '{' -> {
+                if (depth == 0) start = i
+                depth++
+            }
+            '}' -> {
+                if (depth > 0) {
+                    depth--
+                    if (depth == 0 && start >= 0) {
+                        objects += body.substring(start, i + 1)
+                        start = -1
+                    }
+                }
+            }
+        }
+    }
+    return objects
+}
 
 /** Parses IntroDB `/segments` JSON without adding a serialization dependency. */
 internal fun parseEpisodeSegments(body: String): EpisodeSegments? {
     val intro = INTRO_BLOCK.find(body)?.groupValues?.getOrNull(1)?.let { block ->
-        val start = START_MS.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return@let null
-        val end = END_MS.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return@let null
+        val start = START_MS.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toLong() ?: return@let null
+        val end = END_MS.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toLong() ?: return@let null
         if (start >= 0L && end > start + 2_000L) start..end else null
     }
     val outroStart = OUTRO_BLOCK.find(body)?.groupValues?.getOrNull(1)?.let { block ->
-        START_MS.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
+        START_MS.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toLong()?.takeIf { it > 0L }
     }
     return if (intro == null && outroStart == null) null else EpisodeSegments(intro, outroStart)
 }
@@ -67,8 +106,7 @@ internal fun parseEpisodeSegments(body: String): EpisodeSegments? {
 internal fun parseIntroHaterSegments(body: String): EpisodeSegments? {
     var intro: LongRange? = null
     var outroStartMs: Long? = null
-    for (match in IH_OBJECT.findAll(body)) {
-        val block = match.groupValues[1]
+    for (block in extractJsonObjects(body)) {
         val label = IH_LABEL.find(block)?.groupValues?.getOrNull(1)?.lowercase() ?: continue
         val startSec = IH_START.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: continue
         val endSec = IH_END.find(block)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -102,12 +140,12 @@ fun resolveEpisodeNumbers(videoId: String, season: Int?, episode: Int?): Pair<In
 
 private const val INTRO_SEGMENTS_STORE = "intro_segments"
 
-private fun serializeSegments(seg: EpisodeSegments): String =
-    "${seg.intro?.first ?: -1},${seg.intro?.last ?: -1}|${seg.outroStartMs ?: -1}"
+private fun serializeSegments(seg: EpisodeSegments?): String =
+    "${seg?.intro?.first ?: -1},${seg?.intro?.last ?: -1}|${seg?.outroStartMs ?: -1}|1"
 
-private fun deserializeSegments(raw: String): EpisodeSegments? {
+private fun deserializeSegments(raw: String): Pair<Boolean, EpisodeSegments?> {
     val parts = raw.split('|')
-    if (parts.size != 2) return null
+    if (parts.size < 2) return false to null
     val introParts = parts[0].split(',')
     val intro = if (introParts.size == 2) {
         val s = introParts[0].toLongOrNull() ?: -1L
@@ -115,7 +153,9 @@ private fun deserializeSegments(raw: String): EpisodeSegments? {
         if (s >= 0L && e > s + 2_000L) s..e else null
     } else null
     val outro = parts[1].toLongOrNull()?.takeIf { it > 0L }
-    return if (intro == null && outro == null) null else EpisodeSegments(intro, outro)
+    val seg = if (intro == null && outro == null) null else EpisodeSegments(intro, outro)
+    val completeOrChecked = parts.size >= 3
+    return completeOrChecked to seg
 }
 
 /**
@@ -128,27 +168,32 @@ suspend fun fetchEpisodeSegments(metaId: String, season: Int?, episode: Int?): E
     if (!imdbId.startsWith("tt") || season == null || episode == null || season <= 0 || episode <= 0) return null
     val key = "$imdbId:$season:$episode"
     val store = runCatching { Platform.current.settings(INTRO_SEGMENTS_STORE) }.getOrNull()
-    val cached = store?.getString(key)?.let(::deserializeSegments)
-    if (cached != null && cached.intro != null && cached.outroStartMs != null) return cached
+    val raw = store?.getString(key)
+    val (checked, cached) = if (raw != null) deserializeSegments(raw) else false to null
+    if (checked || (cached != null && cached.intro != null && cached.outroStartMs != null)) return cached
     if (!runCatching { Platform.current.isOnline() }.getOrDefault(true)) return cached
 
+    var hadResponse = false
     val dbUrl = "https://api.introdb.app/segments?imdb_id=$imdbId&season=$season&episode=$episode"
-    val dbParsed = runCatching { Platform.current.fetchText(dbUrl, timeoutMs = 9_000) }
-        .getOrNull()?.let(::parseEpisodeSegments)
+    val dbText = runCatching { Platform.current.fetchText(dbUrl, timeoutMs = 9_000) }.getOrNull()
+    if (dbText != null) hadResponse = true
+    val dbParsed = dbText?.let(::parseEpisodeSegments)
 
     val merged = if (dbParsed != null && dbParsed.intro != null && dbParsed.outroStartMs != null) {
         dbParsed
     } else {
         val ihUrl = "https://introhater.com/api/v1/segments/$imdbId:$season:$episode"
-        val ihParsed = runCatching { Platform.current.fetchText(ihUrl, timeoutMs = 8_000) }
-            .getOrNull()?.let(::parseIntroHaterSegments)
+        val ihText = runCatching { Platform.current.fetchText(ihUrl, timeoutMs = 8_000) }.getOrNull()
+        if (ihText != null) hadResponse = true
+        val ihParsed = ihText?.let(::parseIntroHaterSegments)
         val intro = dbParsed?.intro ?: ihParsed?.intro ?: cached?.intro
         val outro = dbParsed?.outroStartMs ?: ihParsed?.outroStartMs ?: cached?.outroStartMs
         if (intro == null && outro == null) null else EpisodeSegments(intro, outro)
-    } ?: return cached
-
-    store?.putString(key, serializeSegments(merged))
-    return merged
+    }
+    if (merged != null || hadResponse) {
+        store?.putString(key, serializeSegments(merged ?: cached))
+    }
+    return merged ?: cached
 }
 
 /**

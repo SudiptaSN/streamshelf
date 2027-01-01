@@ -237,6 +237,8 @@ enum Kind {
     /// Local disk problem.
     Disk,
     Cancelled,
+    /// The file has more connections than it should: this one left, its place is given up already.
+    Over,
     /// The host asks to wait (plugin `Busy`).
     Wait,
 }
@@ -274,7 +276,7 @@ impl Fail {
             Kind::Fatal | Kind::Disk => Outcome::Failed { msg: self.msg },
             Kind::Wait => Outcome::Wait { msg: self.msg, retry_after: self.retry_after },
             Kind::Busy => Outcome::Retry { msg: self.msg, progressed, busy: true, retry_after: self.retry_after },
-            Kind::Retry | Kind::NoRanges => {
+            Kind::Retry | Kind::NoRanges | Kind::Over => {
                 Outcome::Retry { msg: self.msg, progressed, busy: false, retry_after: self.retry_after }
             }
         }
@@ -1533,6 +1535,8 @@ struct FileCtx {
     renewed_at: tokio::sync::Mutex<Option<Instant>>,
     fp: Arc<FileProgress>,
     stats: Arc<Stats>,
+    /// Connections over the target leave in the middle of a request.
+    gives_way: bool,
 }
 
 /// How a connection starts: with the probe's answer, or with a piece to request.
@@ -1615,6 +1619,7 @@ async fn run_segmented(
         renewed_at: tokio::sync::Mutex::new(None),
         fp: fp.clone(),
         stats: ctx.stats.clone(),
+        gives_way: ctx.hosts.in_order(),
     });
     let meta_base = Meta {
         v: 1,
@@ -1804,6 +1809,10 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
         idx = None;
         let wait = match f.kind {
             Kind::Cancelled => break,
+            Kind::Over => {
+                conn.counted = false;
+                break;
+            }
             // The server asks to wait (CDN 429): the whole file waits.
             Kind::Wait => {
                 fc.set_fatal(f);
@@ -1823,6 +1832,10 @@ async fn worker(fc: Arc<FileCtx>, ctx: Arc<Ctx>, mut conn: Conn, start: Start) {
                 let limit = conn.permit.refused();
                 let after = f.retry_after;
                 fc.note_error(f);
+                // (With a list in order the server's limit is known now, and no more are opened.)
+                if limit && ctx.hosts.in_order() {
+                    break;
+                }
                 // The server limits connections: leave the work to the ones it accepts.
                 if limit || fc.streaming.load(SeqCst) > 0 {
                     failed = true;
@@ -1983,7 +1996,7 @@ impl FileCtx {
         while self.fp.workers.load(SeqCst) < target {
             let permit = match &self.group {
                 Some((g, cap)) => ctx.hosts.try_acquire_capped(g, *cap),
-                None => ctx.hosts.try_acquire(&self.host),
+                None => ctx.hosts.try_acquire_for(&self.host, self.fp.id),
             };
             let Some(permit) = permit else { break };
             let Some(idx) = self.claim() else { break };
@@ -2303,6 +2316,10 @@ impl FileCtx {
                 }
                 break Ok(());
             }
+            // Another download gets its place, at once: requests are long.
+            if self.gives_way && self.fp.workers.try_update(SeqCst, SeqCst, |w| (w > self.target()).then(|| w - 1)).is_ok() {
+                break Err(Fail::new(Kind::Over, ""));
+            }
             if buf.len() >= BUF_SIZE {
                 if let Err(f) = self.flush(idx, buf, &mut offset).await {
                     break Err(f);
@@ -2447,6 +2464,7 @@ mod tests {
             renewed_at: tokio::sync::Mutex::new(None),
             fp: Arc::new(FileProgress::new(1, "f".into())),
             stats: Arc::new(Stats::default()),
+            gives_way: false,
         }
     }
 

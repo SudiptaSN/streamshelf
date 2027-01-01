@@ -36,6 +36,7 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -56,6 +57,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -63,6 +65,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
@@ -241,9 +244,10 @@ internal class PlayerUiState {
     /** Prefer FFmpeg software decoders (reloads at current position when toggled). */
     var preferSoftware by mutableStateOf(false)
 
-    /** Quick-toggle mirrors of [PlayerPrefs.autoplayNext] & [PlayerPrefs.subtitlesOffByDefault]. */
+    /** Quick-toggle mirrors of [PlayerPrefs.autoplayNext], [subtitlesOffByDefault], & [seekStepSecs]. */
     var autoplayNext by mutableStateOf(true)
     var subtitlesOffByDefault by mutableStateOf(true)
+    var seekStepSecs by mutableIntStateOf(10)
 
     /** Live playback snapshot backing the custom Stremio Android mobile controls. */
     var isPlaying by mutableStateOf(false)
@@ -307,7 +311,20 @@ class PlayerActivity : ComponentActivity() {
     /** Failed external subtitle URLs for the current video (prevents retry loops on fallback). */
     private val failedSubtitleUrls: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private val displayRate by lazy { DisplayRateMatcher(this) { prefs?.matchFrameRate == true } }
+    private val displayRate by lazy {
+        DisplayRateMatcher(
+            this,
+            enabled = { prefs?.matchFrameRate == true },
+            rateOf = { metaId -> prefs?.rateOf(metaId) },
+            keepRate = { metaId, fps -> prefs?.keepRate(metaId, fps) },
+        )
+    }
+
+    /** Decode non-PCM audio in software when true (user setting or AVR/TV passthrough fallback). */
+    @Volatile private var decodesSound = false
+
+    /** Guards against repeating 8K -> 4K fallback for the same playback request. */
+    private var tried8KFallback = false
 
     /** The subtitle files saved with the download that is played. */
     private var savedSubtitles: List<SubtitleTrack> = emptyList()
@@ -409,10 +426,14 @@ class PlayerActivity : ComponentActivity() {
         (savedInstanceState?.getFloat(STATE_BRIGHTNESS, -1f) ?: intent?.getFloatExtra(STATE_BRIGHTNESS, -1f))?.takeIf { it >= 0 }?.let { screenAndSound.brightness = it }
 
         val prefs = PlayerPrefs(SharedPrefsStore(this, "player")).also { this.prefs = it }
+        decodesSound = prefs.decodeSound
         ui.subtitleStyle = prefs.subtitleStyle
+        displayRate.begin(request.metaId)
         ui.preferSoftware = prefs.preferSoftwareDecoder
         ui.autoplayNext = prefs.autoplayNext
         ui.subtitlesOffByDefault = prefs.subtitlesOffByDefault
+        ui.seekStepSecs = prefs.seekStepSecs
+        ui.film.seekStepSecs = prefs.seekStepSecs
         ui.showSourceVisualizer = prefs.showSourceVisualizer
         ui.film.fit = PictureFit.entries.getOrElse(prefs.resizeModeOrdinal) { PictureFit.Whole }
         localFile = isDownloadedFile(request.url)
@@ -540,6 +561,20 @@ class PlayerActivity : ComponentActivity() {
             intent = PlayerIntents.intent(this@PlayerActivity, ready)
             torrent = isTorrentAddress(ready.url)
             ui.otherPlayer = OtherPlayer.labelFor(ready)
+            if (prefs.alwaysExternalPlayer && !Kinds.isOnAir(ready.kind) && OtherPlayer.labelFor(ready) != null) {
+                val startMs = intent?.getLongExtra(PlayerIntents.EXTRA_START_MS, -1L)?.takeIf { it >= 0L }
+                val problem = try {
+                    OtherPlayer.open(ready, startMs)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    t.userMessage()
+                }
+                if (problem == null) {
+                    finish()
+                    return@launch
+                }
+                flashPill(problem, ms = 3_200L)
+            }
             try {
                 putPlayer(ready, prefs)
             } catch (t: Throwable) {
@@ -589,6 +624,7 @@ class PlayerActivity : ComponentActivity() {
             preferredAudioLanguage = prefs.preferredAudioLanguage,
             seekStepMs = prefs.seekStepSecs * 1_000L,
             tunnelingEnabled = prefs.tunnelingEnabled,
+            decodesSound = { decodesSound },
             onSubtitleFailed = { failedUrl -> main.post { handleSubtitleFailed(failedUrl) } },
         )
         this.player = player
@@ -902,20 +938,46 @@ class PlayerActivity : ComponentActivity() {
         closePanels()
         val req = request ?: return
         val old = player ?: return
-        val pos = old.currentPosition.coerceAtLeast(0L)
+        reopenCurrentPlayer(old, req, prefs)
+        flashPill(if (next) "Software decoder (FFmpeg)" else "Auto decoder (HW + FFmpeg)", 1_400L)
+    }
+
+    /**
+     * Releases [old] BEFORE creating and preparing the rebuilt player so MediaCodec instances
+     * aren't double-allocated simultaneously, while preserving track overrides, playback speed,
+     * and live-stream no-seek semantics.
+     */
+    private fun reopenCurrentPlayer(old: ExoPlayer, req: PlayRequest, prefs: PlayerPrefs) {
+        val isLive = ui.live
+        val pos = if (isLive) 0L else old.currentPosition.coerceAtLeast(0L)
         val wasPlaying = old.playWhenReady
+        val savedSpeed = old.playbackParameters.speed
+        val params = old.trackSelectionParameters
+        val savedAudioIdx = menuTracks(old.currentTracks, C.TRACK_TYPE_AUDIO)
+            .indexOfFirst { (g, i) -> params.overrides[g.mediaTrackGroup]?.trackIndices?.contains(i) == true }
+            .takeIf { it >= 0 }
+        val savedSubId = menuTracks(old.currentTracks, C.TRACK_TYPE_TEXT, includeForced = true)
+            .firstOrNull { (g, i) -> params.overrides[g.mediaTrackGroup]?.trackIndices?.contains(i) == true }
+            ?.let { (g, i) -> g.getTrackFormat(i).id }
+        val savedSubsOff = savedSubId == null &&
+            params.ignoredTextSelectionFlags == C.SELECTION_FLAG_FORCED.inv() &&
+            params.overrides.values.none { it.type == C.TRACK_TYPE_TEXT }
+        afterReopening = Reopened(savedSubId, savedAudioIdx, savedSubsOff)
+
         val item = mediaItem(req, subtitleFiles + lateSubtitles)
         playerView?.setKeepContentOnPlayerReset(true)
-        val rebuilt = newPlayer(req, prefs)
-        playerView?.player = forControls(rebuilt)
-        openSession(rebuilt)
-        rebuilt.setMediaItem(item, pos)
-        rebuilt.playWhenReady = wasPlaying
-        rebuilt.prepare()
         old.removeListener(listener)
         old.removeAnalyticsListener(decoderLog)
-        old.release()
-        flashPill(if (next) "Software decoder (FFmpeg)" else "Auto decoder (HW + FFmpeg)", 1_400L)
+        closeSession()
+        runCatching { old.release() }
+
+        val rebuilt = newPlayer(req, prefs)
+        if (savedSpeed != 1f) rebuilt.setPlaybackSpeed(savedSpeed)
+        playerView?.player = forControls(rebuilt)
+        openSession(rebuilt)
+        if (isLive) rebuilt.setMediaItem(item) else rebuilt.setMediaItem(item, pos)
+        rebuilt.playWhenReady = wasPlaying
+        if (foreground) rebuilt.prepare() else pendingPrepare = true
     }
 
     private fun startHold2x() {
@@ -1311,7 +1373,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** What the user had chosen when the video was opened again, by place: its tracks are new ones then. */
-    private class Reopened(val subtitleId: String?, val audio: Int?)
+    private class Reopened(val subtitleId: String?, val audio: Int?, val subtitlesOff: Boolean = false)
 
     /** Opens the video again where it is, now with [lateSubtitles] too, and shows the one with [subtitleId] (null: the best by language). */
     private fun reopenWithLateSubtitles(subtitleId: String?) {
@@ -1343,9 +1405,16 @@ class PlayerActivity : ComponentActivity() {
         wanted.audio?.let { menuTracks(tracks, C.TRACK_TYPE_AUDIO).getOrNull(it) }?.let { (group, i) ->
             parameters.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
         }
-        // Media3 puts the number of the source before the id it was given ("1:addon:...").
-        wanted.subtitleId?.let { id -> menuTracks(tracks, C.TRACK_TYPE_TEXT).firstOrNull { (group, i) -> group.getTrackFormat(i).id?.endsWith(id) == true } }
-            ?.let { (group, i) -> parameters.showSubtitle(group, i) }
+        if (wanted.subtitlesOff) {
+            parameters.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
+                .setPreferredTextLanguage(null)
+                .setPreferredTextRoleFlags(0)
+        } else {
+            // Media3 puts the number of the source before the id it was given ("1:addon:...").
+            wanted.subtitleId?.let { id -> menuTracks(tracks, C.TRACK_TYPE_TEXT, includeForced = true).firstOrNull { (group, i) -> group.getTrackFormat(i).id?.endsWith(id) == true } }
+                ?.let { (group, i) -> parameters.showSubtitle(group, i) }
+        }
         player.trackSelectionParameters = parameters.build()
     }
 
@@ -1460,7 +1529,27 @@ class PlayerActivity : ComponentActivity() {
 
     private val nextUpPlayer = object : NextUpPlayer {
         override fun playNext(request: PlayRequest, finished: Boolean) {
-            if (!isFinishing) switchTo(request, finished)
+            if (isFinishing) return
+            if (prefs?.alwaysExternalPlayer == true && !Kinds.isOnAir(request.kind) && OtherPlayer.labelFor(request) != null) {
+                endHold2x()
+                if (finished) reportEnded() else if (started && !ended && !failed) report(PlaybackEvent.STOPPED)
+                lifecycleScope.launch {
+                    val problem = try {
+                        OtherPlayer.open(request, 0L)
+                    } catch (t: Throwable) {
+                        if (t is CancellationException) throw t
+                        t.userMessage()
+                    }
+                    if (problem == null) {
+                        finish()
+                    } else if (!isFinishing) {
+                        flashPill(problem, ms = 3_200L)
+                        switchTo(request, finished)
+                    }
+                }
+                return
+            }
+            switchTo(request, finished)
         }
 
         override fun onFallbackCandidates(candidates: List<StreamItem>, attempt: Int, total: Int) {
@@ -1591,6 +1680,7 @@ class PlayerActivity : ComponentActivity() {
     private fun switchTo(next: PlayRequest, finished: Boolean) {
         val prefs = prefs ?: return
         val view = playerView ?: return
+        endHold2x()
         val old = player
         choices = choicesNow()
         if (finished) reportEnded() else if (started && !ended && !failed) report(PlaybackEvent.STOPPED)
@@ -1637,8 +1727,10 @@ class PlayerActivity : ComponentActivity() {
         torrent = isTorrentAddress(next.url)
         ui.otherPlayer = OtherPlayer.labelFor(next)
         givenBack = false
+        tried8KFallback = false
         ui.buffering = false
         request = next
+        displayRate.begin(next.metaId)
         ui.currentStream = next.stream
         ui.currentUrl = next.url
         ui.currentVideoId = next.videoId
@@ -1686,6 +1778,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** The video is over: the next episode comes, or a question about it, or the player closes. */
     private fun goOnOrClose() {
+        endHold2x()
         ended = true
         report(PlaybackEvent.ENDED)
         // Nothing to control any more; the card has its own buttons.
@@ -1851,6 +1944,7 @@ class PlayerActivity : ComponentActivity() {
     /** The "next" key of a headset or a keyboard: the controller would take it for a playlist, and there is none. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (remoteWithoutControls(event)) return true
+        if (ui.locked && event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) return true
         if (event.keyCode != KeyEvent.KEYCODE_MEDIA_NEXT || nextUp.state.value.next == null || failed || ui.live) {
             val taken = super.dispatchKeyEvent(event)
             // As long as keys are pressed the controls stay.
@@ -1945,8 +2039,9 @@ class PlayerActivity : ComponentActivity() {
         // The system accepts ratios between 1:2.39 and 2.39:1.
         val ratio = if (w > 0f && h > 0f) (w / h).coerceIn(0.42f, 2.38f) else 16f / 9f
         val isPlaying = player?.playWhenReady == true && loaded && !failed && !ended
+        val stepSecs = prefs?.seekStepSecs ?: 10
         val actions = buildList {
-            if (!ui.live) add(pipAction(ACTION_PIP_BACK, android.R.drawable.ic_media_rew, "Back 10s", 101))
+            if (!ui.live) add(pipAction(ACTION_PIP_BACK, android.R.drawable.ic_media_rew, "Back ${stepSecs}s", 101))
             add(
                 pipAction(
                     ACTION_PIP_PLAY_PAUSE,
@@ -2439,7 +2534,9 @@ class PlayerActivity : ComponentActivity() {
             if (hasPictureOrSound && !playing) {
                 // Neither the picture nor the sound can be decoded: the player would "play" nothing.
                 Log.w(TAG, "player: no track of this video can be decoded on this device")
-                fail("This device cannot play this format.")
+                val tooLarge = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 && it.getTrackFormat(0).let { fmt -> !fitsTheProcessor(this@PlayerActivity, fmt.width, fmt.height) } }
+                val message = if (tooLarge) tooLargeMessage(onTv) else "This device cannot play this format."
+                if (!tooLarge || !try4KFallback(message)) fail(message)
             }
         }
 
@@ -2616,14 +2713,16 @@ class PlayerActivity : ComponentActivity() {
             goOnOrClose()
             return
         }
-        if (retryWithAnotherDecoder(error)) return
-        if (tryNextFallbackStream()) return
+        if (retryDecoded(error) || retryWithAnotherDecoder(error)) return
+        val tooLarge = isTooLarge(error)
+        if (tooLarge && try4KFallback(tooLargeMessage(onTv))) return
+        if (!tooLarge && tryNextFallbackStream()) return
         // The codes of a network error say "server" and "link": a torrent has neither.
         val notSent = torrent && error.errorCode in PlaybackException.ERROR_CODE_IO_UNSPECIFIED until PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
         val paused = player?.playWhenReady == false && !pausedByStop
         // A live stream was opened again and again before this.
         val lost = ui.live && started && error.errorCode < PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
-        fail(if (notSent) torrentErrorMessage(started) else if (lost) LIVE_LOST_MESSAGE else streamErrorMessage(error.errorCode, started))
+        fail(if (notSent) torrentErrorMessage(started) else if (lost) LIVE_LOST_MESSAGE else if (tooLarge) tooLargeMessage(onTv) else streamErrorMessage(error.errorCode, started))
         // The system had closed the app in the background, and the torrent's address went with it:
         // a new one is asked for, once. On mobile data only as "Try again", by hand.
         val addressGone = torrent && restored && !started && error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
@@ -2737,6 +2836,66 @@ class PlayerActivity : ComponentActivity() {
      *
      * A decoder that fails to start is not this case: the player itself goes on to the next one.
      */
+    private fun retryDecoded(error: PlaybackException): Boolean {
+        val sound = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+        val player = player ?: return false
+        if (!sound || decodesSound) return false
+        val req = request ?: return false
+        val prefs = prefs ?: return false
+        decodesSound = true
+        Log.w(TAG, "player: audio output rejected passthrough (${error.errorCodeName}), falling back to in-app PCM decoding")
+        reopenCurrentPlayer(player, req, prefs)
+        return true
+    }
+
+    private fun isTooLarge(error: PlaybackException): Boolean {
+        val format = (error as? ExoPlaybackException)
+            ?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }
+            ?.rendererFormat ?: return false
+        return MimeTypes.isVideo(format.sampleMimeType) && !fitsTheProcessor(this, format.width, format.height)
+    }
+
+    private fun isOver4KStream(stream: StreamItem): Boolean {
+        val text = listOfNotNull(stream.name, stream.description, stream.filename).joinToString(" ")
+        return Regex("\\b(8k|4320p|7680x4320)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
+    }
+
+    private fun try4KFallback(errorMessage: String): Boolean {
+        val currentReq = request ?: return false
+        if (started || localFile || ui.live || tried8KFallback) return false
+        tried8KFallback = true
+        val candidates = dynamicFallbackQueue.filterTo(ArrayDeque()) { !isOver4KStream(it) }
+        dynamicFallbackQueue = candidates
+        loading?.cancel()
+        ui.waiting = true
+        ui.error = null
+        ui.autoStatus = "8K unsupported — looking for 4K…"
+        loading = lifecycleScope.launch {
+            val pool = if (candidates.isNotEmpty()) {
+                candidates.toList()
+            } else {
+                runCatching { CoreNextUpSource.allStreams(currentReq.kind, currentReq.metaId, currentReq.videoId) }
+                    .getOrDefault(emptyList())
+                    .filter { it.playable && !isOver4KStream(it) && it.id != currentReq.stream?.id }
+            }
+            for (candidate in pool.take(3)) {
+                val link = runCatching { CoreNextUpSource.resolve(candidate) }.getOrNull() ?: continue
+                if (isFinishing || failed || this@PlayerActivity.request !== currentReq) {
+                    releaseTorrent(link.url)
+                    return@launch
+                }
+                ui.autoStatus = null
+                switchTo(currentReq.copy(url = link.url, headers = link.headers, stream = candidate), finished = false)
+                flashPill("8K unsupported — switched to 4K", 2_000L)
+                return@launch
+            }
+            ui.autoStatus = null
+            if (!isFinishing && this@PlayerActivity.request === currentReq) fail(errorMessage)
+        }
+        return true
+    }
+
     private fun retryWithAnotherDecoder(error: PlaybackException): Boolean {
         val player = player ?: return false
         var cause: Throwable? = error.cause
@@ -2752,7 +2911,7 @@ class PlayerActivity : ComponentActivity() {
         }
         // The system took the decoder away for another app: nothing is wrong with it.
         if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED) return false
-        if (name == null || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
+        if (name == null || isTooLarge(error) || decoderRetries >= MAX_FAILED_DECODERS || !failedDecoders.add(name)) return false
         decoderRetries++
         // Only a decoder that never showed a picture of this video is a candidate for being left
         // out of later videos: one that fails in the middle may have met a damaged piece.

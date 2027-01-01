@@ -75,6 +75,18 @@ object LocalOrganizer {
     private val PACK_KEYWORDS = Regex(
         """(?i)\b(?:complete|full[\s._-]*series|seasons?[\s._-]*\d{1,2}[\s._-]*(?:to|-)[\s._-]*\d{1,2}|s\d{1,2}[\s._-]*-[\s._-]*s?\d{1,2}|collection|trilogy|quadrilogy|duology|anthology|box[\s._-]*set|saga|pack)\b""",
     )
+    private val DISTINCT_PACK_KEYWORDS = Regex(
+        """(?i)\b(?:trilogy|quadrilogy|duology|anthology|box[\s._-]*set|saga|full[\s._-]*series|complete[\s._-]*series)\b""",
+    )
+    private val GENERIC_FOLDER_WORDS = setOf(
+        "movie", "movies", "film", "films", "show", "shows", "tv", "series", "video", "videos", "media",
+        "all", "my", "the", "a", "an", "best", "top", "new", "old", "favorite", "favorites", "favourite",
+        "favourites", "downloaded", "downloads", "download", "unsorted", "misc", "other", "temp", "library",
+        "complete", "full", "collection", "collections", "pack", "packs", "box", "set", "boxset", "anthology",
+        "saga", "trilogy", "duology", "quadrilogy",
+        "action", "comedy", "horror", "drama", "thriller", "scifi", "sci", "fi", "fantasy", "anime", "kids",
+        "family", "documentary", "documentaries", "romance",
+    )
     private val SEASON_PACK_DIR = Regex("""(?i)\b(?:season[\s._-]*\d{1,2}|s\d{1,2})\b(?!\s*e\d)""")
     private val PLAIN_SEASON_FOLDER = Regex("""(?i)^season\s+\d{1,2}$""")
     private val RELEASE_HINT = Regex(
@@ -92,12 +104,23 @@ object LocalOrganizer {
         return (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()
     }
 
-    private fun isPackFolderName(name: String): Boolean {
+    internal fun isPackFolderName(name: String): Boolean {
         val clean = name.trim()
         if (clean.equals("Movies", ignoreCase = true) || clean.equals("Shows", ignoreCase = true)) return false
         if (PLAIN_SEASON_FOLDER.matches(clean)) return false
-        return PACK_KEYWORDS.containsMatchIn(clean) ||
-            (SEASON_PACK_DIR.containsMatchIn(clean) && RELEASE_HINT.containsMatchIn(clean))
+        if (SEASON_PACK_DIR.containsMatchIn(clean) && RELEASE_HINT.containsMatchIn(clean)) return true
+        if (MULTI_SEASON_MARKER.containsMatchIn(clean)) {
+            val remainder = clean.replace(MULTI_SEASON_MARKER, " ").replace(RELEASE_HINT, " ")
+                .lowercase().split(Regex("""[^a-z0-9]+""")).filter { it.isNotEmpty() && it !in GENERIC_FOLDER_WORDS }
+            return remainder.isNotEmpty()
+        }
+        if (!PACK_KEYWORDS.containsMatchIn(clean)) return false
+        val tokens = clean.replace(RELEASE_HINT, " ")
+            .lowercase()
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.isNotEmpty() && it !in GENERIC_FOLDER_WORDS }
+        // Require a specific franchise/title token (so "Movie Collection", "Complete Shows", "TV Pack" are never treated as packs).
+        return tokens.isNotEmpty()
     }
 
     fun isSubtitleFile(name: String): Boolean {
@@ -113,6 +136,7 @@ object LocalOrganizer {
         entries: List<LocalFolderEntry>,
         metadataByRel: Map<String, CinemetaMatch> = emptyMap(),
         collectionByTitle: Map<String, String> = emptyMap(),
+        skipPacks: Boolean = false,
     ): OrganizePlan {
         val files = entries.filter { !it.isDir }.map {
             it.copy(relativePath = normalizeRel(it.relativePath))
@@ -150,7 +174,32 @@ object LocalOrganizer {
         }
         val packDirs = videoCountsByDir
             .filter { (dir, count) ->
-                count >= 2 && isPackFolderName(dir.substringAfterLast('/'))
+                if (count < 2) return@filter false
+                val dirName = dir.substringAfterLast('/')
+                if (!isPackFolderName(dirName)) return@filter false
+                // Guard against loose user folders like "My Collection/" containing unrelated movies unless
+                // it has release/season/distinct-pack hints or coherent franchise/series files inside.
+                val videosInside = videos.filter { parentOf(it.relativePath).lowercase() == dir || parentOf(it.relativePath).lowercase().startsWith("$dir/") }
+                val hasStrongPackMarker = RELEASE_HINT.containsMatchIn(dirName) ||
+                    MULTI_SEASON_MARKER.containsMatchIn(dirName) ||
+                    SEASON_PACK_DIR.containsMatchIn(dirName) ||
+                    DISTINCT_PACK_KEYWORDS.containsMatchIn(dirName)
+                if (hasStrongPackMarker) return@filter true
+                val parsedInside = videosInside.map { LocalMediaParser.parse(it.name, it.relativePath) }
+                if (parsedInside.any { it.isSeries } || videosInside.any { metadataByRel[it.relativePath]?.kind == "series" }) {
+                    return@filter true
+                }
+                val movieCols = videosInside.mapNotNull { v ->
+                    val m = metadataByRel[v.relativePath]
+                    val p = LocalMediaParser.parse(v.name, v.relativePath)
+                    val t = (m?.name ?: p.title).trim()
+                    val norm = MovieCollections.normalizeForMatch(t)
+                    collectionByTitle[norm]?.takeIf { it.isNotBlank() }
+                        ?: collectionByTitle[m?.id.orEmpty()]?.takeIf { it.isNotBlank() }
+                        ?: MovieCollections.detectSingle(t, m?.year ?: p.year)
+                }
+                val distinctCols = movieCols.map { it.lowercase() }.distinct()
+                distinctCols.size == 1 && movieCols.size == videosInside.size
             }
             .keys
 
@@ -257,6 +306,10 @@ object LocalOrganizer {
                 skippedAppManaged += packVideos.size
                 continue
             }
+            if (skipPacks) {
+                skippedPacks += packVideos.size
+                continue
+            }
             val packDirName = packRel.substringAfterLast('/')
             val parsedPack = LocalMediaParser.parse(packDirName, packRel)
             val parsedVideos = packVideos.map { v -> v to LocalMediaParser.parse(v.name, v.relativePath) }
@@ -327,8 +380,9 @@ object LocalOrganizer {
                 continue
             }
             moves.forEach { plannedTargets += it.targetRel.lowercase() }
-            val primaryMove = moves.first()
-            val restMoves = moves.drop(1)
+            val primaryMove = moves.firstOrNull { LocalMediaParser.isVideoFile(it.sourceRel.substringAfterLast('/')) }
+                ?: moves.first()
+            val restMoves = moves.filter { it !== primaryMove }
             items += OrganizeItem(
                 category = category,
                 title = packTitle,

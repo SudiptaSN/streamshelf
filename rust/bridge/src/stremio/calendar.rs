@@ -283,8 +283,10 @@ impl Stremio {
             });
             for (kind, id, res) in answered_within(asks, CATALOG_TIMEOUT).await.into_iter().flatten() {
                 if let Some((meta, addon)) = res {
-                    let (ctx, save_uid, save_id, save_meta, save_addon) = (self.ctx.clone(), uid.clone(), id.clone(), meta.clone(), addon.clone());
-                    runtime().spawn_blocking(move || saved_titles::save(&ctx, save_uid, kind, save_id, save_addon, save_meta));
+                    if !self.ctx.is_incognito() {
+                        let (ctx, save_uid, save_id, save_meta, save_addon) = (self.ctx.clone(), uid.clone(), id.clone(), meta.clone(), addon.clone());
+                        runtime().spawn_blocking(move || saved_titles::save(&ctx, save_uid, kind, save_id, save_addon, save_meta));
+                    }
                     let kept = self.metas.keep(&id, meta, addon);
                     out.insert(id, kept);
                 }
@@ -343,7 +345,7 @@ impl Stremio {
     /// Looks for new episodes of the library's series (stremio-core asks the addons at most
     /// every six hours). LibraryChanged is sent when there are other ones than before.
     pub(super) fn look_for_new_episodes(&self) {
-        if self.ctx.is_online() {
+        if self.ctx.is_online() && !self.ctx.is_incognito() {
             self.core.action(ActionCtx::PullNotifications);
         }
     }

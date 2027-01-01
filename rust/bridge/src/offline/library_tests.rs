@@ -137,11 +137,12 @@ fn a_picked_folder_whose_card_is_taken_out() {
 
     card.gone.store(true, SeqCst);
     a.offline.refresh();
-    assert_eq!(a.ids(), [""; 0]);
+    // P2-DIR-02: rows on a temporarily unavailable SAF root stay listed rather than being hidden/dropped.
+    assert_eq!(a.ids(), ["tt1"]);
     // A download that finishes meanwhile is not lost: it stays in the app's own folder.
     let kept = a.finish("d2", &episode(1), b"one");
     assert!(Path::new(&kept).is_file());
-    assert_eq!(a.ids(), ["tt2:1:1"]);
+    assert_eq!(a.ids(), ["tt1", "tt2:1:1"]);
     assert!(a.offline.move_all().is_err());
     assert!(Path::new(&kept).is_file() && !a.offline.is_moving());
 

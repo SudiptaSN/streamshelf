@@ -1,15 +1,20 @@
 package io.github.sudiptasn.streamshelf.player
 
 import io.github.sudiptasn.streamshelf.bridge.StreamItem
+import io.github.sudiptasn.streamshelf.live.Kinds
 import io.github.sudiptasn.streamshelf.live.LiveTitles
 import io.github.sudiptasn.streamshelf.live.startsAsSound
 import io.github.sudiptasn.streamshelf.platform.HomeNetwork
 import io.github.sudiptasn.streamshelf.platform.Platform
 import io.github.sudiptasn.streamshelf.platform.monotonicMillis
 import io.github.sudiptasn.streamshelf.torrents.releaseTorrent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** What the player needs to play one video and report its progress (docs/CONTRACT.md, section 4). */
 data class PlayRequest(
@@ -40,6 +45,7 @@ data class PlayRequest(
 
 /** The screens call it, the platform implements it ([io.github.sudiptasn.streamshelf.platform.AppPlatform.play]). */
 object PlayerLauncher {
+    private val externalScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var lastLaunchAt = Long.MIN_VALUE / 2
 
     /** Active playback hint so background retention jobs never remove a file being played. */
@@ -75,7 +81,7 @@ object PlayerLauncher {
         otherStreams.value = request
     }
 
-    /** Opens the full-screen player. */
+    /** Opens the full-screen player, or hands off to the external player when [PlayerPrefs.alwaysExternalPlayer] is enabled. */
     fun play(request: PlayRequest) {
         // A double tap must not open two players (the first is not known to the platform yet).
         val now = monotonicMillis()
@@ -84,10 +90,22 @@ object PlayerLauncher {
             return
         }
         lastLaunchAt = now
-        activeVideoId = request.videoId
-        activeUrl = request.url
         // A new video was chosen: an older wish for "other streams" is over.
         otherStreams.value = null
+        val alwaysExternal = PlayerPrefs(Platform.current.settings("player")).alwaysExternalPlayer
+        if (alwaysExternal && !request.unresolved && !Kinds.isOnAir(request.kind) && OtherPlayer.labelFor(request) != null) {
+            externalScope.launch {
+                val error = runCatching { OtherPlayer.open(request) }.getOrElse { it.message ?: "External player failed" }
+                if (error != null) launchLocally(request)
+            }
+            return
+        }
+        launchLocally(request)
+    }
+
+    private fun launchLocally(request: PlayRequest) {
+        activeVideoId = request.videoId
+        activeUrl = request.url
         val listening = Platform.current.listening
         if (listening != null && startsAsSound(request, LiveTitles.shared.of(request.metaId))) HomeNetwork.before(request.url) { listening.play(request) }
         else Platform.current.play(request)

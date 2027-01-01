@@ -414,6 +414,11 @@ void uniffi_stremio_bridge_fn_method_bridge_cancel_streams(uint64_t ptr, int64_t
 uint64_t uniffi_stremio_bridge_fn_method_bridge_check_addon(uint64_t ptr, RustBuffer url
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CLEAR_CACHES
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CLEAR_CACHES
+uint64_t uniffi_stremio_bridge_fn_method_bridge_clear_caches(uint64_t ptr
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CONTINUE_WATCHING
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_CONTINUE_WATCHING
 RustBuffer uniffi_stremio_bridge_fn_method_bridge_continue_watching(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -649,6 +654,11 @@ void uniffi_stremio_bridge_fn_method_bridge_request_search(uint64_t ptr, int64_t
 void uniffi_stremio_bridge_fn_method_bridge_request_streams(uint64_t ptr, int64_t request_id, RustBuffer kind, RustBuffer meta_id, RustBuffer video_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REQUEST_STREAMS_OF
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_REQUEST_STREAMS_OF
+void uniffi_stremio_bridge_fn_method_bridge_request_streams_of(uint64_t ptr, int64_t request_id, RustBuffer kind, RustBuffer meta_id, RustBuffer video_id, RustBuffer addon_urls, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RESOLVE_STREAM
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_RESOLVE_STREAM
 uint64_t uniffi_stremio_bridge_fn_method_bridge_resolve_stream(uint64_t ptr, RustBuffer stream
@@ -712,6 +722,11 @@ void uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_DOWNLOAD_ENGINE_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_DOWNLOAD_ENGINE_OPTIONS
 void uniffi_stremio_bridge_fn_method_bridge_set_download_engine_options(uint64_t ptr, RustBuffer options, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_INCOGNITO
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_INCOGNITO
+void uniffi_stremio_bridge_fn_method_bridge_set_incognito(uint64_t ptr, int8_t incognito, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_FN_METHOD_BRIDGE_SET_LIBRARY_DIR
@@ -1223,6 +1238,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_check_addon(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CLEAR_CACHES
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CLEAR_CACHES
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_clear_caches(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CONTINUE_WATCHING
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_CONTINUE_WATCHING
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_continue_watching(void
@@ -1505,6 +1526,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_request_streams(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REQUEST_STREAMS_OF
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_REQUEST_STREAMS_OF
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_request_streams_of(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RESOLVE_STREAM
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_RESOLVE_STREAM
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_resolve_stream(void
@@ -1580,6 +1607,12 @@ uint16_t uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_DOWNLOAD_ENGINE_OPTIONS
 #define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_DOWNLOAD_ENGINE_OPTIONS
 uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_INCOGNITO
+#define UNIFFI_FFIDEF_UNIFFI_STREMIO_BRIDGE_CHECKSUM_METHOD_BRIDGE_SET_INCOGNITO
+uint16_t uniffi_stremio_bridge_checksum_method_bridge_set_incognito(void
     
 );
 #endif

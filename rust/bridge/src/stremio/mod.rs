@@ -736,17 +736,16 @@ impl Stremio {
     /// Connectivity changed (already stored in `ctx`). Back online:
     /// - unlocks addons if the last pull failed while offline, and
     /// - syncs library/progress/watched marks recorded while offline (when `back` is true).
-    pub fn online_changed(&self, back: bool) {
+    pub fn online_changed(self: &Arc<Self>, back: bool) {
         if !self.ctx.is_online() || self.user().is_none() || self.pin_needed().is_some() {
             return;
         }
-        let (core, addons) = (self.core.clone(), self.addons_locked());
+        let this = self.clone();
         runtime().spawn(async move {
-            if addons {
-                core.action(ActionCtx::PullAddonsFromAPI);
-            }
-            if back {
-                core.action(ActionCtx::SyncLibraryWithAPI);
+            let _guard = this.addon_change.lock().await;
+            this.unlock_addons().await;
+            if back && this.ctx.is_online() {
+                this.core.action(ActionCtx::SyncLibraryWithAPI);
             }
         });
     }
@@ -808,9 +807,11 @@ impl Stremio {
         match fetch_meta(&self.askable(), kind, id).await {
             _ if self.uid() != uid => Err(other_profile()),
             Ok((meta, addon)) => {
-                let (ctx, uid, save_kind, asked, saved, from) =
-                    (self.ctx.clone(), self.uid(), kind.to_owned(), id.to_owned(), meta.clone(), addon.clone());
-                runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, save_kind, asked, from, saved));
+                if !self.ctx.is_incognito() {
+                    let (ctx, uid, save_kind, asked, saved, from) =
+                        (self.ctx.clone(), self.uid(), kind.to_owned(), id.to_owned(), meta.clone(), addon.clone());
+                    runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, save_kind, asked, from, saved));
+                }
                 Ok(self.metas.keep(id, meta, addon))
             }
             Err(e) => self.metas.any(id).map(|kept| kept.meta).ok_or(e),
@@ -871,6 +872,18 @@ impl Stremio {
         Ok(())
     }
 
+    /// Clears transient caches (`saved_home`, `saved_calendar`, `saved_titles`, in-memory
+    /// `metas`) without logging out or touching encrypted credentials or the library (`P5-07`).
+    pub async fn clear_caches(&self) {
+        if let Err(e) = AppEnv::set_storage::<SavedHome>(HOME_STORAGE_KEY, None).await {
+            log::warn!("stremio storage: the saved home rows were not removed: {}", e.message());
+        }
+        calendar::forget().await;
+        let ctx = self.ctx.clone();
+        let _ = tokio::task::spawn_blocking(move || saved_titles::forget(&ctx)).await;
+        self.metas.clear();
+    }
+
     /// The logged-in user, from memory (no network).
     pub fn user(&self) -> Option<User> {
         self.core.model().profile.auth.as_ref().map(map::user)
@@ -887,6 +900,7 @@ impl Stremio {
         if self.pin_needed().is_some() {
             return Ok(());
         }
+        let _addon_guard = self.addon_change.lock().await;
         let mut rx = self.core.subscribe();
         self.core.action(ActionCtx::PullAddonsFromAPI);
         self.core.action(ActionCtx::SyncLibraryWithAPI);
@@ -1303,8 +1317,10 @@ impl Stremio {
         let meta = match fetch_meta(&self.askable(), &kind, &id).await {
             _ if self.uid() != uid => return Err(other_profile()),
             Ok((meta, addon)) => {
-                let (ctx, asked, saved, from) = (self.ctx.clone(), id.clone(), meta.clone(), addon.clone());
-                runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, kind, asked, from, saved));
+                if !self.ctx.is_incognito() {
+                    let (ctx, asked, saved, from) = (self.ctx.clone(), id.clone(), meta.clone(), addon.clone());
+                    runtime().spawn_blocking(move || saved_titles::save(&ctx, uid, kind, asked, from, saved));
+                }
                 self.metas.keep(&id, meta, addon)
             }
             Err(e) => self.metas.any(&id).ok_or(e)?.meta,
@@ -1332,6 +1348,15 @@ impl Stremio {
     /// events carrying the caller's `request_id`: StreamsStarted, then one StreamsLoaded per
     /// addon, then StreamsFinished (always, also after `cancel_streams`).
     pub fn request_streams(self: &Arc<Self>, request_id: i64, kind: String, meta_id: String, video_id: String) {
+        self.ask_for_streams(request_id, kind, meta_id, video_id, None)
+    }
+
+    /// The same, of the addons at these addresses alone (`StreamGroup.addon_url`).
+    pub fn request_streams_of(self: &Arc<Self>, request_id: i64, kind: String, meta_id: String, video_id: String, addon_urls: Vec<String>) {
+        self.ask_for_streams(request_id, kind, meta_id, video_id, Some(addon_urls))
+    }
+
+    fn ask_for_streams(self: &Arc<Self>, request_id: i64, kind: String, meta_id: String, video_id: String, only: Option<Vec<String>>) {
         let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
         // Same id asked again: the old request ends (its sender is dropped).
         self.stream_requests.lock().unwrap_or_else(|e| e.into_inner()).insert(request_id, cancel_tx);
@@ -1342,10 +1367,18 @@ impl Stremio {
             let addons = this.askable();
             let torrents = this.ctx.torrents_usable();
             let path = ResourcePath::without_extra(STREAM_RESOURCE_NAME, &kind, &video_id);
-            let plan = AggrRequest::AllOfResource(path).plan(&addons);
-            let mut addon_names: Vec<String> = plan.iter().map(|(addon, _)| addons::addon_name(addon)).collect();
-            let own = this.own_streams(&addons, &kind, &meta_id, &video_id);
-            let mut addon_urls: Vec<String> = plan.iter().map(|(_, request)| request.base.to_string()).collect();
+            // With its place among all the addons, which the ids of its streams begin with: they differ from those of the
+            // others also when only some are asked.
+            let plan: Vec<_> = AggrRequest::AllOfResource(path)
+                .plan(&addons)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, (_, request))| only.as_ref().is_none_or(|only| only.iter().any(|url| *url == request.base.as_str())))
+                .collect();
+            let mut addon_names: Vec<String> = plan.iter().map(|(_, (addon, _))| addons::addon_name(addon)).collect();
+            // (What came with the title's details has not failed.)
+            let own = if only.is_none() { this.own_streams(&addons, &kind, &meta_id, &video_id) } else { None };
+            let mut addon_urls: Vec<String> = plan.iter().map(|(_, (_, request))| request.base.to_string()).collect();
             addon_names.splice(0..0, own.iter().map(|group| group.addon_name.clone()));
             addon_urls.splice(0..0, own.iter().map(|group| group.addon_url.clone()));
             this.ctx.emit(CoreEvent::StreamsStarted { request_id, addon_names, addon_urls });
@@ -1355,7 +1388,6 @@ impl Stremio {
 
             let mut pending = plan
                 .into_iter()
-                .enumerate()
                 .map(|(index, (addon, request))| {
                     let name = addons::addon_name(addon);
                     async move {

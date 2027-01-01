@@ -91,5 +91,21 @@ class AioStreamsPresetTest {
         assertEquals(7, reloaded.episodeGb)
         assertEquals(35, reloaded.movieGb)
         assertEquals(42, reloaded.minPreferredSeeders)
+        assertFalse(reloaded.skipPacks)
+        prefs.save(reloaded.copy(skipPacks = true))
+        assertTrue(prefs.load().skipPacks)
+    }
+
+    @Test
+    fun normalizesSubpathIpv6ShortUrlsAndUnescapesUnicodeJson() {
+        assertEquals("http://x.y", AioStreamsPreset.normalizeInstanceUrl("http://x.y/"))
+        assertEquals("https://[::1]:3000", AioStreamsPreset.normalizeInstanceUrl("https://[::1]:3000/"))
+        assertEquals(
+            "https://example.org/aio",
+            AioStreamsPreset.normalizeInstanceUrl("https://example.org/aio/stremio/abc-123/enc-cfg/manifest.json"),
+        )
+        assertEquals("Bad <input> \u0026 more", AioStreamsPreset.unescapeJson("Bad \\u003cinput\\u003e \\u0026 more"))
+        assertNull(validateIntInput("99999999999999999999", 1, 1000).first)
+        assertTrue(validateIntInput("99999999999999999999", 1, 1000).second?.contains("maximum") == true)
     }
 }

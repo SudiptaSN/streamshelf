@@ -407,6 +407,13 @@ impl Bridge {
         self.stremio.request_streams(request_id, kind, meta_id, video_id)
     }
 
+    /// `request_streams`, of some addons alone: those at `addon_urls` (`StreamGroup.addon_url`), as they failed
+    /// before. The events are the same, and name only them. The ids of the streams differ from those of the other
+    /// addons' streams in an earlier request.
+    pub fn request_streams_of(&self, request_id: i64, kind: String, meta_id: String, video_id: String, addon_urls: Vec<String>) {
+        self.stremio.request_streams_of(request_id, kind, meta_id, video_id, addon_urls)
+    }
+
     /// Stops a stream request (the sheet was closed). `StreamsFinished` still arrives.
     pub fn cancel_streams(&self, request_id: i64) {
         self.stremio.cancel_streams(request_id)
@@ -805,5 +812,22 @@ impl Bridge {
     pub fn set_metered(&self, metered: bool) {
         self.ctx.set_metered(metered);
         self.downloads.online_changed();
+    }
+
+    /// Enables or disables Incognito mode in Rust (suppresses `saved_titles` persistence and
+    /// `look_for_new_episodes` while active; not persisted across sessions).
+    pub fn set_incognito(&self, incognito: bool) {
+        self.ctx.set_incognito(incognito);
+    }
+
+    /// Clears Rust transient caches (`saved_home`, `saved_calendar`, `saved_titles`, in-memory
+    /// `metas`) without logging out or touching encrypted credentials or the library.
+    pub async fn clear_caches(&self) {
+        let s = self.stremio.clone();
+        let _ = on_runtime(async move {
+            s.clear_caches().await;
+            Ok(())
+        })
+        .await;
     }
 }

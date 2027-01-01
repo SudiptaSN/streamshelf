@@ -33,6 +33,8 @@ data class SmartPrefs(
     val allowHttpFallback: Boolean = true,
     /** Prefer season packs when downloading an entire season. */
     val preferSeasonPack: Boolean = true,
+    /** Exclude season/multi-episode/franchise packs when smart-picking streams. */
+    val skipPacks: Boolean = false,
     /** Skip already-watched episodes when tapping "Download Season X". */
     val skipWatchedInSeason: Boolean = true,
     /** Minimum seeders required for full uploader priority ranking. */
@@ -69,7 +71,8 @@ data class SmartPrefs(
             minPreferredSeeders = minPreferredSeeders,
             uploaderOrder = uploaderOrder,
             preferredUploader = preferredUploader,
-            preferSeasonPack = preferPack,
+            preferSeasonPack = preferPack && !skipPacks,
+            skipPacks = skipPacks,
             targetSeason = targetSeason,
         )
     }
@@ -128,6 +131,7 @@ class SmartPrefsStore(private val store: KeyValueStore) {
             preferTorrents = store.getBoolean(KEY_PREFER_TORRENTS, usual.preferTorrents),
             allowHttpFallback = store.getBoolean(KEY_HTTP_FALLBACK, usual.allowHttpFallback),
             preferSeasonPack = store.getBoolean(KEY_SEASON_PACK, usual.preferSeasonPack),
+            skipPacks = store.getBoolean(KEY_SKIP_PACKS, usual.skipPacks),
             skipWatchedInSeason = store.getBoolean(KEY_SKIP_WATCHED, usual.skipWatchedInSeason),
             minPreferredSeeders = number(KEY_MIN_SEEDERS, 0, usual.minPreferredSeeders),
             uploaderOrder = savedOrder,
@@ -146,6 +150,7 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         store.putBoolean(KEY_PREFER_TORRENTS, prefs.preferTorrents)
         store.putBoolean(KEY_HTTP_FALLBACK, prefs.allowHttpFallback)
         store.putBoolean(KEY_SEASON_PACK, prefs.preferSeasonPack)
+        store.putBoolean(KEY_SKIP_PACKS, prefs.skipPacks)
         store.putBoolean(KEY_SKIP_WATCHED, prefs.skipWatchedInSeason)
         store.putString(KEY_MIN_SEEDERS, prefs.minPreferredSeeders.toString())
         store.putString(KEY_UPLOADERS, prefs.uploaderOrder.joinToString(","))
@@ -163,6 +168,7 @@ class SmartPrefsStore(private val store: KeyValueStore) {
         const val KEY_PREFER_TORRENTS = "smart_prefer_torrents"
         const val KEY_HTTP_FALLBACK = "smart_http_fallback"
         const val KEY_SEASON_PACK = "smart_season_pack"
+        const val KEY_SKIP_PACKS = "smart_skip_packs"
         const val KEY_SKIP_WATCHED = "smart_skip_watched"
         const val KEY_MIN_SEEDERS = "smart_min_seeders"
         const val KEY_UPLOADERS = "smart_uploader_order"

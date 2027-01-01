@@ -24,6 +24,7 @@
 pub(crate) mod engine;
 mod queue;
 pub(crate) use queue::new_id;
+pub(crate) mod server;
 pub(crate) mod stored;
 mod subtitles;
 
@@ -80,6 +81,8 @@ pub struct Downloads {
     links: Option<Arc<fastdl::manager::Manager>>,
     /// The built-in torrent engine (its downloads are part of `manager`).
     torrents: Arc<Torrents>,
+    /// Loopback HTTP server for playing active/partial HTTP downloads (`open_active`).
+    server: tokio::sync::OnceCell<Arc<server::StagingServer>>,
     state: Mutex<queue::State>,
     /// Held while a `DownloadsChanged` event is built and sent, so that the events reach the
     /// app in the order of the states they show.
@@ -241,12 +244,51 @@ impl Downloads {
         stored::is_torrent(stream) && self.ctx.torrents_on()
     }
 
-    /// Returns a playable link for an active or partially downloaded queue item.
-    /// Torrents reuse the live local torrent session; HTTP URLs stream progressively without
-    /// locking or altering `.staging/<id>/`.
+    /// Returns a playable link for an active or partially downloaded queue item (`P2-PLAY-01`, `P2-PLAY-03`).
+    /// Torrents reuse the live local torrent session (and work offline when buffered); HTTP URLs
+    /// serve cached `.staging/<id>/` bytes via the loopback HTTP server with completion handoff
+    /// and expired-URL refresh.
     pub async fn open_active(&self, id: String) -> CoreResult<PlayableStream> {
-        let stream = self.stream_of(&id).ok_or_else(|| CoreError::not_found("This download is no longer in the queue"))?;
-        self.resolve_stream(stream).await
+        let Some(stream) = self.stream_of(&id) else {
+            if let Ok(Some(row)) = self.offline.db().get(&id) {
+                if row.state == crate::offline::db::RowState::Completed {
+                    if let Some(file_path) = row.file_path.filter(|p| self.offline.is_there(p)) {
+                        return Ok(PlayableStream { url: file_path, headers: std::collections::HashMap::new() });
+                    }
+                }
+            }
+            return Err(CoreError::not_found("This download is no longer in the queue"));
+        };
+        match stream.source {
+            StreamSource::Url { .. } => {
+                let staging = crate::offline::paths::staging_dir(&self.ctx.downloads_dir, &id);
+                if !self.ctx.is_online() && !server::has_local_bytes(&staging) {
+                    return Err(CoreError::network(NO_NETWORK));
+                }
+                let srv = self
+                    .server
+                    .get_or_try_init(|| server::StagingServer::start(self.ctx.clone(), self.offline.clone(), self.refetch.clone()))
+                    .await
+                    .map_err(|e| CoreError::internal(format!("cannot start local download server: {e}")))?;
+                let ext = stream
+                    .filename
+                    .as_deref()
+                    .and_then(crate::offline::paths::extension_of)
+                    .unwrap_or_else(|| "mp4".to_string());
+                let url = srv.register(&id, stream, &ext);
+                Ok(PlayableStream { url, headers: std::collections::HashMap::new() })
+            }
+            StreamSource::Torrent { info_hash, file_idx, trackers } => {
+                if let Some(why) = self.torrents_off() {
+                    return Err(CoreError::unsupported(why));
+                }
+                let req = stored::torrent_request(&info_hash, file_idx, stream.filename.as_deref(), &trackers);
+                self.torrents.watch_active(&req).await
+            }
+            StreamSource::External { .. } | StreamSource::Unsupported { .. } => {
+                Err(CoreError::unsupported("This stream cannot be played in the app"))
+            }
+        }
     }
 
     /// The link the player opens. `Url`: as is, with the stream's headers. `Torrent`: an address

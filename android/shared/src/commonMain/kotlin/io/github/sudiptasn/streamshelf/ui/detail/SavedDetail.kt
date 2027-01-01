@@ -59,54 +59,22 @@ fun savedDetailOf(
     localLibrary: LocalLibraryState,
     metaId: String,
 ): MetaDetail? {
-    savedDetailOf(library, metaId)?.let { return it }
-
+    val finishedMovie = library.movies.firstOrNull { it.metaId == metaId }
+    val finishedShow = library.shows.firstOrNull { it.metaId == metaId }
     val queued = downloads.filter { it.metaId == metaId }
-    if (queued.isNotEmpty()) {
-        val first = queued.first()
-        val isSeries = queued.any { it.kind == "series" } || queued.size > 1
-        return if (isSeries) {
-            val videos = queued.mapIndexed { idx, item ->
-                val se = QUEUED_SE_REGEX.find(item.subtitle)
-                val season = se?.groupValues?.getOrNull(1)?.toIntOrNull()
-                val episode = se?.groupValues?.getOrNull(2)?.toIntOrNull() ?: (idx + 1)
-                Video(
-                    id = item.videoId,
-                    title = item.subtitle.ifBlank { item.title },
-                    season = season ?: 1,
-                    episode = episode,
-                    released = null,
-                    overview = null,
-                    thumbnail = item.poster,
-                    watched = false,
-                    progress = 0f,
-                )
-            }
-            MetaDetail(
-                id = first.metaId,
-                kind = "series",
-                name = first.title.ifBlank { first.metaId },
-                poster = first.poster,
-                background = null,
-                logo = null,
-                description = null,
-                releaseInfo = null,
-                year = null,
-                runtime = null,
-                imdbRating = null,
-                genres = emptyList(),
-                cast = emptyList(),
-                directors = emptyList(),
-                videos = videos,
-                defaultVideoId = null,
-                inLibrary = false,
-                watched = false,
-                resumeVideoId = null,
-                resumePositionMs = 0,
-            )
-        } else {
+    val localMovie = localLibrary.movies.firstOrNull { it.metaId == metaId }
+    val localShow = localLibrary.shows.firstOrNull { it.metaId == metaId || it.key == metaId }
+
+    val hasEpisodicQueue = queued.any {
+        it.kind.equals("series", ignoreCase = true) || parseSeasonEpisode(it.subtitle) != null
+    }
+    val isSeries = finishedShow != null || localShow != null || hasEpisodicQueue
+
+    if (!isSeries) {
+        if (finishedMovie != null) return savedDetailOf(library, metaId)
+        queued.firstOrNull()?.let { first ->
             val year = first.subtitle.trim().take(4).toIntOrNull()?.takeIf { it in 1888..2100 }
-            MetaDetail(
+            return MetaDetail(
                 id = first.metaId,
                 kind = first.kind.takeUnless { it.equals("collection", ignoreCase = true) } ?: "movie",
                 name = first.title.ifBlank { first.metaId },
@@ -129,40 +97,127 @@ fun savedDetailOf(
                 resumePositionMs = 0,
             )
         }
+        return localMovie?.let { m ->
+            MetaDetail(
+                id = metaId, kind = "movie", name = m.displayTitle,
+                poster = m.poster, background = null, logo = null, description = m.description,
+                releaseInfo = m.year?.toString(), year = m.year, runtime = null, imdbRating = null,
+                genres = emptyList(), cast = emptyList(), directors = emptyList(),
+                videos = emptyList(), defaultVideoId = m.videoId,
+                inLibrary = false, watched = false,
+                resumeVideoId = null, resumePositionMs = 0,
+            )
+        }
     }
 
-    localLibrary.movies.firstOrNull { it.metaId == metaId }?.let { m ->
-        return MetaDetail(
-            id = metaId, kind = "movie", name = m.displayTitle,
-            poster = m.poster, background = null, logo = null, description = m.description,
-            releaseInfo = m.year?.toString(), year = m.year, runtime = null, imdbRating = null,
-            genres = emptyList(), cast = emptyList(), directors = emptyList(),
-            videos = emptyList(), defaultVideoId = m.videoId,
-            inLibrary = false, watched = false,
-            resumeVideoId = null, resumePositionMs = 0,
+    val seenIds = HashSet<String>()
+    val seenSE = HashSet<Pair<Int, Int>>()
+    val merged = ArrayList<Video>()
+
+    fun addVideo(video: Video) {
+        if (!seenIds.add(video.id)) return
+        val s = video.season
+        val e = video.episode
+        if (s != null && e != null && e > 0 && !seenSE.add(s to e)) return
+        merged += video
+    }
+
+    // Priority order: finished offline library > queued downloads > scanned local files.
+    finishedShow?.seasons?.flatMap { it.episodes }?.forEach { e ->
+        addVideo(
+            Video(
+                id = e.videoId,
+                title = e.title,
+                season = e.season,
+                episode = e.episode,
+                released = null,
+                overview = e.overview,
+                thumbnail = e.thumbnailPath,
+                watched = e.watched,
+                progress = if (e.durationMs > 0 && !e.watched) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f,
+            ),
         )
     }
-    localLibrary.shows.firstOrNull { it.metaId == metaId }?.let { show ->
-        val videos = show.episodes
-            .sortedWith(compareBy({ it.parsed.season == 0 }, { it.parsed.season ?: 1 }, { it.parsed.episode ?: 0 }))
-            .map { e ->
-                Video(
-                    id = e.videoId, title = e.fileName, season = e.parsed.season ?: 1, episode = e.parsed.episode ?: 0,
-                    released = null, overview = e.description, thumbnail = show.poster,
-                    watched = false, progress = 0f,
-                )
-            }
-        return MetaDetail(
-            id = metaId, kind = "series", name = show.name,
-            poster = show.poster, background = null, logo = null, description = show.description,
-            releaseInfo = show.year?.toString(), year = show.year, runtime = null, imdbRating = null,
-            genres = emptyList(), cast = emptyList(), directors = emptyList(),
-            videos = videos, defaultVideoId = null,
-            inLibrary = false, watched = false,
-            resumeVideoId = null, resumePositionMs = 0,
+
+    queued.forEachIndexed { idx, item ->
+        val se = parseSeasonEpisode(item.subtitle)
+        val season = se?.first
+        val episode = se?.second ?: (idx + 1)
+        addVideo(
+            Video(
+                id = item.videoId,
+                title = item.subtitle.ifBlank { item.title },
+                season = season ?: 1,
+                episode = episode,
+                released = null,
+                overview = null,
+                thumbnail = item.poster,
+                watched = false,
+                progress = 0f,
+            ),
         )
+    }
+
+    localShow?.episodes?.forEach { e ->
+        addVideo(
+            Video(
+                id = e.videoId,
+                title = e.displayTitle.takeIf { it.isNotBlank() } ?: e.fileName.substringBeforeLast('.'),
+                season = e.parsed.season ?: 1,
+                episode = e.parsed.episode ?: 0,
+                released = null,
+                overview = e.description,
+                thumbnail = e.poster ?: localShow.poster,
+                watched = false,
+                progress = 0f,
+            ),
+        )
+    }
+
+    val videos = merged.sortedWith(compareBy({ it.season == 0 }, { it.season ?: Int.MAX_VALUE }, { it.episode ?: Int.MAX_VALUE }, { it.id }))
+    val firstQueued = queued.firstOrNull()
+    val name = finishedShow?.name ?: localShow?.name ?: firstQueued?.title?.ifBlank { metaId } ?: metaId
+    val kind = finishedShow?.kind ?: firstQueued?.kind?.takeIf { it.equals("series", ignoreCase = true) || it.equals("anime", ignoreCase = true) } ?: "series"
+    val poster = finishedShow?.posterPath ?: localShow?.poster ?: firstQueued?.poster
+    val description = finishedShow?.description ?: localShow?.description
+    val year = finishedShow?.year ?: localShow?.year
+    return MetaDetail(
+        id = finishedShow?.metaId ?: metaId,
+        kind = kind,
+        name = name,
+        poster = poster,
+        background = null,
+        logo = null,
+        description = description,
+        releaseInfo = year?.toString(),
+        year = year,
+        runtime = null,
+        imdbRating = null,
+        genres = emptyList(),
+        cast = emptyList(),
+        directors = emptyList(),
+        videos = videos,
+        defaultVideoId = null,
+        inLibrary = false,
+        watched = videos.isNotEmpty() && videos.all { it.watched },
+        resumeVideoId = null,
+        resumePositionMs = 0,
+    )
+}
+
+private val QUEUED_SE_PATTERNS = listOf(
+    Regex("""\bS(\d{1,4})\s*E(\d{1,5})\b""", RegexOption.IGNORE_CASE),
+    Regex("""\bSeason\s+(\d{1,4})\b.*?\bEpisode\s+(\d{1,5})\b""", RegexOption.IGNORE_CASE),
+    Regex("""\b(0\d|[1-9]\d?)x(\d{1,5})\b""", RegexOption.IGNORE_CASE),
+)
+
+internal fun parseSeasonEpisode(subtitle: String): Pair<Int, Int>? {
+    if (subtitle.isBlank()) return null
+    for (regex in QUEUED_SE_PATTERNS) {
+        val m = regex.find(subtitle) ?: continue
+        val s = m.groupValues.getOrNull(1)?.toIntOrNull() ?: continue
+        val e = m.groupValues.getOrNull(2)?.toIntOrNull() ?: continue
+        return s to e
     }
     return null
 }
-
-private val QUEUED_SE_REGEX = Regex("""S(\d{1,2})E(\d{1,3})""", RegexOption.IGNORE_CASE)

@@ -57,31 +57,170 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Simple magnet URI parser in pure Kotlin (for instant UI preview without round-tripping). */
-private data class MagnetPreview(
+internal data class MagnetPreview(
     val infoHash: String,
     val displayName: String,
     val trackers: List<String>,
-    val fileIdx: Int?,
-)
+    val fileIndices: List<Int>,
+    val isV2Only: Boolean = false,
+) {
+    val fileIdx: Int? get() = fileIndices.firstOrNull()
+}
 
-private fun parseMagnetPreview(uri: String): MagnetPreview? {
+private val HEX40_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
+private const val BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+internal fun base32ToHex(raw: String): String? {
+    val clean = raw.trim().trimEnd('=').uppercase()
+    if (clean.length != 32) return null
+    var buffer = 0
+    var bitsLeft = 0
+    val out = ByteArray(20)
+    var outIdx = 0
+    for (ch in clean) {
+        val val5 = BASE32_ALPHABET.indexOf(ch)
+        if (val5 < 0) return null
+        buffer = (buffer shl 5) or val5
+        bitsLeft += 5
+        if (bitsLeft >= 8) {
+            bitsLeft -= 8
+            if (outIdx >= out.size) return null
+            out[outIdx++] = ((buffer ushr bitsLeft) and 0xFF).toByte()
+        }
+    }
+    if (outIdx != 20) return null
+    val hexChars = "0123456789abcdef"
+    return buildString(40) {
+        for (b in out) {
+            val v = b.toInt() and 0xFF
+            append(hexChars[v ushr 4])
+            append(hexChars[v and 0x0F])
+        }
+    }
+}
+
+internal fun parseSelectOnly(raw: String): List<Int> {
+    if (raw.isBlank()) return emptyList()
+    val out = LinkedHashSet<Int>()
+    for (token in raw.split(',')) {
+        val part = token.trim()
+        if (part.isEmpty()) continue
+        if ('-' in part) {
+            val start = part.substringBefore('-').trim().toIntOrNull() ?: continue
+            val end = part.substringAfter('-').trim().toIntOrNull() ?: continue
+            if (start >= 0 && end >= start && end - start <= 1000) {
+                for (i in start..end) out += i
+            }
+        } else {
+            part.toIntOrNull()?.takeIf { it >= 0 }?.let { out += it }
+        }
+    }
+    return out.toList()
+}
+
+internal fun parseMagnetPreview(uri: String): MagnetPreview? {
     val q = uri.substringAfter("magnet:?", "").takeIf { it.isNotEmpty() } ?: return null
     var hash = ""
+    var sawBtmh = false
     var dn = ""
     val trackers = ArrayList<String>()
-    var so: Int? = null
+    val soIndices = LinkedHashSet<Int>()
     for (part in q.split('&')) {
         val k = part.substringBefore('=')
         val v = urlDecode(part.substringAfter('=', ""))
         when (k.lowercase()) {
-            "xt" -> if (v.startsWith("urn:btih:", ignoreCase = true)) hash = v.substringAfter("urn:btih:").lowercase()
+            "xt" -> when {
+                v.startsWith("urn:btih:", ignoreCase = true) -> {
+                    val rawHash = v.substring(9).trim()
+                    val normalized = when {
+                        HEX40_REGEX.matches(rawHash) -> rawHash.lowercase()
+                        else -> base32ToHex(rawHash)
+                    }
+                    if (normalized != null) hash = normalized
+                }
+                v.startsWith("urn:btmh:", ignoreCase = true) -> sawBtmh = true
+            }
             "dn" -> if (v.isNotBlank()) dn = v
             "tr" -> if (v.isNotBlank()) trackers += v
-            "so" -> so = v.toIntOrNull()
+            "so" -> soIndices.addAll(parseSelectOnly(v))
         }
     }
-    if (hash.length < 32) return null
-    return MagnetPreview(hash, dn.ifBlank { hash.take(12) }, trackers.distinct(), so)
+    if (hash.isEmpty()) {
+        return if (sawBtmh) MagnetPreview("", dn, trackers.distinct(), soIndices.toList(), isV2Only = true) else null
+    }
+    return MagnetPreview(hash, dn.ifBlank { hash.take(12) }, trackers.distinct(), soIndices.toList())
+}
+
+/** Parses a bencoded `.torrent` byte array to check `info.private == 1` cleanly. */
+internal fun isPrivateTorrent(bytes: ByteArray): Boolean {
+    if (bytes.isEmpty() || bytes[0] != 'd'.code.toByte()) return false
+    var pos = 0
+
+    fun readBytes(): ByteArray? {
+        val colon = (pos until bytes.size).firstOrNull { bytes[it] == ':'.code.toByte() } ?: return null
+        val len = bytes.decodeToString(pos, colon).toIntOrNull() ?: return null
+        if (len < 0) return null
+        val start = colon + 1
+        if (start + len > bytes.size) return null
+        pos = start + len
+        return bytes.copyOfRange(start, pos)
+    }
+
+    fun readInt(): Long? {
+        if (pos >= bytes.size || bytes[pos] != 'i'.code.toByte()) return null
+        pos++
+        val end = (pos until bytes.size).firstOrNull { bytes[it] == 'e'.code.toByte() } ?: return null
+        val v = bytes.decodeToString(pos, end).toLongOrNull() ?: return null
+        pos = end + 1
+        return v
+    }
+
+    fun skipValue(): Boolean {
+        if (pos >= bytes.size) return false
+        return when (bytes[pos].toInt().toChar()) {
+            'i' -> readInt() != null
+            'l' -> {
+                pos++
+                while (pos < bytes.size && bytes[pos] != 'e'.code.toByte()) {
+                    if (!skipValue()) return false
+                }
+                if (pos >= bytes.size) return false
+                pos++
+                true
+            }
+            'd' -> {
+                pos++
+                while (pos < bytes.size && bytes[pos] != 'e'.code.toByte()) {
+                    if (readBytes() == null) return false
+                    if (!skipValue()) return false
+                }
+                if (pos >= bytes.size) return false
+                pos++
+                true
+            }
+            in '0'..'9' -> readBytes() != null
+            else -> false
+        }
+    }
+
+    pos++ // enter top-level dict
+    while (pos < bytes.size && bytes[pos] != 'e'.code.toByte()) {
+        val key = readBytes()?.decodeToString() ?: return false
+        if (key == "info") {
+            if (pos >= bytes.size || bytes[pos] != 'd'.code.toByte()) return false
+            pos++ // enter info dict
+            while (pos < bytes.size && bytes[pos] != 'e'.code.toByte()) {
+                val infoKey = readBytes()?.decodeToString() ?: return false
+                if (infoKey == "private") {
+                    return readInt() == 1L
+                }
+                if (!skipValue()) return false
+            }
+            return false
+        }
+        if (!skipValue()) return false
+    }
+    return false
 }
 
 private fun urlDecode(s: String): String {
@@ -125,7 +264,7 @@ fun AddTorrentSheet(app: AppViewModel) {
     val selectedIdx = remember(request) { mutableStateListOf<Int>() }
     val scope = rememberCoroutineScope()
 
-    fun applyMetaDefaults(parsed: TorrentMeta, preselectIndex: Int? = null) {
+    fun applyMetaDefaults(parsed: TorrentMeta, preselectIndices: List<Int> = emptyList()) {
         meta = parsed
         val media = LocalMediaParser.parse(parsed.name)
         val cleanTitle = media.title.ifBlank { parsed.name }
@@ -133,9 +272,12 @@ fun AddTorrentSheet(app: AppViewModel) {
         if (parsedYear == null) parsedYear = media.year
         val videoFiles = parsed.files.filter { it.isVideo }
         isSeries = media.isSeries || videoFiles.count { LocalMediaParser.parse(it.path, it.path).isSeries } >= 2
+        val preselected = if (preselectIndices.isNotEmpty()) {
+            val idxSet = preselectIndices.toSet()
+            parsed.files.filter { it.index in idxSet }
+        } else emptyList()
         val defaults = when {
-            preselectIndex != null && parsed.files.any { it.index == preselectIndex } ->
-                parsed.files.filter { it.index == preselectIndex }
+            preselected.isNotEmpty() -> preselected
             videoFiles.isNotEmpty() -> videoFiles
             else -> parsed.files.take(1)
         }
@@ -159,16 +301,18 @@ fun AddTorrentSheet(app: AppViewModel) {
         when (request) {
             is IncomingTorrent.Magnet -> {
                 val parsed = parseMagnetPreview(request.uri)
-                if (parsed == null) {
-                    error = "This magnet link does not contain a valid info hash."
-                } else {
-                    magnet = parsed
-                    val media = LocalMediaParser.parse(parsed.displayName)
-                    val cleanTitle = media.title.ifBlank { parsed.displayName }
-                    nameInput = cleanTitle
-                    parsedYear = media.year
-                    isSeries = media.isSeries
-                    collectionInput = if (!media.isSeries) MovieCollections.detectSingle(cleanTitle, media.year).orEmpty() else ""
+                when {
+                    parsed == null -> error = "This magnet link does not contain a valid info hash."
+                    parsed.isV2Only -> error = "BitTorrent v2-only magnets (urn:btmh) are not supported yet; use a v1/hybrid btih magnet or .torrent file."
+                    else -> {
+                        magnet = parsed
+                        val media = LocalMediaParser.parse(parsed.displayName)
+                        val cleanTitle = media.title.ifBlank { parsed.displayName }
+                        nameInput = cleanTitle
+                        parsedYear = media.year
+                        isSeries = media.isSeries
+                        collectionInput = if (!media.isSeries) MovieCollections.detectSingle(cleanTitle, media.year).orEmpty() else ""
+                    }
                 }
                 loading = false
             }
@@ -188,14 +332,14 @@ fun AddTorrentSheet(app: AppViewModel) {
 
     LaunchedEffect(request, fetchAttempt) {
         if (request !is IncomingTorrent.Magnet || meta != null) return@LaunchedEffect
-        val parsed = parseMagnetPreview(request.uri) ?: return@LaunchedEffect
+        val parsed = parseMagnetPreview(request.uri)?.takeIf { !it.isV2Only } ?: return@LaunchedEffect
         fetchingFiles = true
         filesError = null
         try {
             val core = CoreProvider.await()
             val extra = if (torrentPrefs.injectCuratedTrackers) torrentPrefs.mergedTrackers() else emptyList()
             val fetched = withContext(ioDispatcher) { core.inspectMagnet(request.uri, extra) }
-            applyMetaDefaults(fetched, preselectIndex = parsed.fileIdx)
+            applyMetaDefaults(fetched, preselectIndices = parsed.fileIndices)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             filesError = t.userMessage()
@@ -203,6 +347,9 @@ fun AddTorrentSheet(app: AppViewModel) {
         fetchingFiles = false
     }
 
+    val isPrivate = remember(request) {
+        (request as? IncomingTorrent.TorrentFile)?.let { isPrivateTorrent(it.bytes) } == true
+    }
     val boostCount = torrentPrefs.mergedTrackers().size
     val displayTitle = nameInput.trim().ifBlank { meta?.name ?: magnet?.displayName ?: "Torrent" }
     val cleanCollection = collectionInput.trim().takeIf { !isSeries && it.isNotEmpty() }
@@ -235,7 +382,13 @@ fun AddTorrentSheet(app: AppViewModel) {
                             buildString {
                                 append(if (totalBytes > 0) formatBytes(totalBytes) else "Magnet link")
                                 append(" · ")
-                                append(if (torrentPrefs.injectCuratedTrackers) "$rawTrackers + $boostCount curated trackers" else "$rawTrackers trackers")
+                                append(
+                                    when {
+                                        isPrivate -> "$rawTrackers trackers (private)"
+                                        torrentPrefs.injectCuratedTrackers && boostCount > 0 -> "$rawTrackers + $boostCount curated trackers"
+                                        else -> "$rawTrackers trackers"
+                                    },
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = Palette.TextDim,

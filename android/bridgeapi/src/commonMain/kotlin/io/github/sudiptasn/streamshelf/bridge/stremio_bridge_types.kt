@@ -254,6 +254,12 @@ public interface BridgeInterface {
     suspend fun `checkAddon`(`url`: kotlin.String): AddonOffer
     
     /**
+     * Clears Rust transient caches (`saved_home`, `saved_calendar`, `saved_titles`, in-memory
+     * `metas`) without logging out or touching encrypted credentials or the library.
+     */
+    suspend fun `clearCaches`()
+    
+    /**
      * Titles in progress and titles with new episodes, most recent first. No network.
      */
     fun `continueWatching`(): List<LibraryItem>
@@ -527,6 +533,13 @@ public interface BridgeInterface {
     fun `requestStreams`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String)
     
     /**
+     * `request_streams`, of some addons alone: those at `addon_urls` (`StreamGroup.addon_url`), as they failed
+     * before. The events are the same, and name only them. The ids of the streams differ from those of the other
+     * addons' streams in an earlier request.
+     */
+    fun `requestStreamsOf`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String, `addonUrls`: List<kotlin.String>)
+    
+    /**
      * The link the player opens for this stream. A `Url` stream returns at once. A `Torrent`
      * stream is fetched by the app itself (Android): it returns an address on this device when the first
      * bytes are there, which can take a minute (`torrent_status` tells how it goes); cancelling
@@ -603,6 +616,12 @@ public interface BridgeInterface {
      * Updates HTTP download engine tuning (speed profile) live.
      */
     fun `setDownloadEngineOptions`(`options`: DownloadEngineOptions)
+    
+    /**
+     * Enables or disables Incognito mode in Rust (suppresses `saved_titles` persistence and
+     * `look_for_new_episodes` while active; not persisted across sessions).
+     */
+    fun `setIncognito`(`incognito`: kotlin.Boolean)
     
     /**
      * Finished downloads go to `dir` from now on (as `BridgeConfig.library_dir`, which the app

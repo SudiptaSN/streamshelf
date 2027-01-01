@@ -1,7 +1,7 @@
 package io.github.sudiptasn.streamshelf.ui.streams
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -26,10 +26,13 @@ import androidx.compose.ui.unit.sp
 import io.github.sudiptasn.streamshelf.bridge.DownloadItem
 import io.github.sudiptasn.streamshelf.bridge.DownloadState
 import io.github.sudiptasn.streamshelf.ui.common.Lit
+import io.github.sudiptasn.streamshelf.ui.common.RowMenu
+import io.github.sudiptasn.streamshelf.ui.common.RowMenuPopup
 import io.github.sudiptasn.streamshelf.ui.common.hasRemote
 import io.github.sudiptasn.streamshelf.ui.common.lit
 import io.github.sudiptasn.streamshelf.ui.common.markIn
 import io.github.sudiptasn.streamshelf.ui.common.onTv
+import io.github.sudiptasn.streamshelf.ui.common.rememberRowMenu
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.icons.ArrowDownward
 import io.github.sudiptasn.streamshelf.ui.icons.DownloadDone
@@ -84,6 +87,8 @@ internal fun DownloadArrow(
     outlined: Boolean = true,
     /** Outer touch box size (matches compact rows like [EpisodeRow] at 36.dp). */
     touchSize: Dp = 48.dp,
+    /** Long-press / right-click actions (Pause/Resume, Cancel download). */
+    menu: RowMenu = rememberRowMenu(emptyList()),
 ) {
     val active = enabled || arrow !is ArrowState.Idle
     // The mark is smaller than what a finger can hit.
@@ -94,23 +99,29 @@ internal fun DownloadArrow(
         modifier
             .size(touchSize)
             .then(if (onTv) Modifier.lit(on) else Modifier.clip(CircleShape))
-            .clickable(
+            .combinedClickable(
                 interactionSource = touches, indication = if (onTv) null else markIn(CircleShape),
                 enabled = when (arrow) {
                     is ArrowState.Idle -> enabled
-                    is ArrowState.Failed, is ArrowState.Paused -> true
-                    else -> false
+                    is ArrowState.Starting, is ArrowState.Done -> false
+                    else -> true
                 },
                 onClickLabel = when (arrow) {
+                    is ArrowState.Queued -> "Pause"
+                    is ArrowState.Running -> "Pause the download of $spoken"
                     is ArrowState.Failed -> "Retry the download of $spoken"
                     is ArrowState.Paused -> "Resume the download of $spoken"
                     else -> "Download $spoken"
                 },
+                onLongClickLabel = menu.actions.singleOrNull()?.label ?: if (menu.actions.isEmpty()) null else "More",
+                onLongClick = if (menu.actions.isEmpty()) null else ({ menu.open = true }),
                 role = Role.Button,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
-    ) { Lit(on) {
+    ) {
+        RowMenuPopup(menu)
+        Lit(on) {
         val ring = when (arrow) {
             is ArrowState.Done -> Palette.Mint
             is ArrowState.Failed -> Palette.Rose
@@ -126,7 +137,7 @@ internal fun DownloadArrow(
             is ArrowState.Starting -> CircularProgressIndicator(
                 strokeWidth = 2.dp, modifier = Modifier.size(20.dp).semantics { contentDescription = "Starting the download of $spoken" }, color = Palette.Amber,
             )
-            is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = "Queued", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+            is ArrowState.Queued -> Icon(Icons.Rounded.Schedule, contentDescription = "Waiting, tap to pause", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
             is ArrowState.Running -> {
                 Ring(arrow.progress, Palette.Amber, mark)
                 Text("${(arrow.progress * 100).toInt()}", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = Palette.Amber)

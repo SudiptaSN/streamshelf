@@ -70,6 +70,7 @@ import io.github.sudiptasn.streamshelf.ui.icons.Close
 import io.github.sudiptasn.streamshelf.ui.icons.Icons
 import io.github.sudiptasn.streamshelf.ui.icons.PlayArrow
 import io.github.sudiptasn.streamshelf.ui.icons.Refresh
+import io.github.sudiptasn.streamshelf.ui.detail.TitleCache
 import io.github.sudiptasn.streamshelf.ui.streams.hasDurationText
 import io.github.sudiptasn.streamshelf.ui.streams.streamDurationText
 import io.github.sudiptasn.streamshelf.ui.theme.Palette
@@ -382,6 +383,9 @@ internal fun BoxScope.PlayerSourcesDrawer(
                 }
             }
 
+            val fallbackRuntime = remember(target.request.kind, target.request.metaId) {
+                TitleCache.details(target.request.kind, target.request.metaId)?.runtime
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -427,7 +431,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
                                 }
                                 Text(local.detail, style = MaterialTheme.typography.labelSmall, color = SourceDrawerTextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            if (isCurrentLocal) {
+                            if (isCurrentLocal && showVisualizer) {
                                 SourceSwitchVisualizer(barCount = 4, compact = true, active = isPlaybackActive, tint = accent)
                             }
                         }
@@ -458,7 +462,7 @@ internal fun BoxScope.PlayerSourcesDrawer(
                         .ifBlank { addonName }
                     val desc = stream.description?.trim().orEmpty()
                     val sizeHint = stream.sizeBytes?.takeIf { it > 0L && !SourceSizeRegex.containsMatchIn(desc) }?.let(::formatBytes)
-                    val durationHint = streamDurationText(stream)
+                    val durationHint = streamDurationText(stream, fallbackRuntime)
                         ?.takeIf { !hasDurationText(desc) && !hasDurationText(headline) }
                     Row(
                         Modifier
@@ -500,9 +504,9 @@ internal fun BoxScope.PlayerSourcesDrawer(
                         }
                         if (isResolving) {
                             CircularProgressIndicator(strokeWidth = 2.dp, color = accent, modifier = Modifier.size(20.dp))
-                        } else if (isCurrent) {
+                        } else if (isCurrent && showVisualizer) {
                             SourceSwitchVisualizer(barCount = 4, compact = true, active = isPlaybackActive, tint = accent)
-                        } else {
+                        } else if (!isCurrent) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Play stream", tint = SourceDrawerTextDim, modifier = Modifier.size(22.dp))
                         }
                     }
@@ -514,8 +518,28 @@ internal fun BoxScope.PlayerSourcesDrawer(
 
 private object SourcesFinishedSignal : CancellationException()
 
-private fun sameLocalPath(a: String, b: String): Boolean {
-    fun norm(s: String) = s.removePrefix("file://").trimEnd('/')
+internal fun sameLocalPath(a: String, b: String): Boolean {
+    fun decodePercent(input: String): String {
+        if ('%' !in input) return input
+        val out = ArrayList<Byte>(input.length)
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch == '%' && i + 2 < input.length) {
+                val hi = input[i + 1].digitToIntOrNull(16)
+                val lo = input[i + 2].digitToIntOrNull(16)
+                if (hi != null && lo != null) {
+                    out += ((hi shl 4) or lo).toByte()
+                    i += 3
+                    continue
+                }
+            }
+            for (b in ch.toString().encodeToByteArray()) out += b
+            i++
+        }
+        return out.toByteArray().decodeToString()
+    }
+    fun norm(s: String) = decodePercent(s).removePrefix("file://").trimEnd('/')
     return norm(a) == norm(b)
 }
 

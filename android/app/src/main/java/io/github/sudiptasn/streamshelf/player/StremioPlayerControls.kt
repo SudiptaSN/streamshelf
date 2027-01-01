@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons as ComposeIcons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -232,8 +234,9 @@ internal fun StremioPlayerControls(
                 if (state.live) LiveBadge(onGoLive?.let { fn -> { onBumpTimeout(); fn() } })
             }
 
-            // 2. CENTER TRANSPORT CLUSTER (-10s · Play/Pause · +10s)
+            // 2. CENTER TRANSPORT CLUSTER (-step · Play/Pause · +step)
             if (!state.buffering) {
+                val step = state.seekStepSecs
                 Row(
                     Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +250,14 @@ internal fun StremioPlayerControls(
                                 .clickable { onBumpTimeout(); onSeekBack() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 10 seconds", tint = Color.White, modifier = Modifier.size(38.dp))
+                            if (step == 10) {
+                                Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 10 seconds", tint = Color.White, modifier = Modifier.size(38.dp))
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(ComposeIcons.Rounded.FastRewind, contentDescription = "Rewind $step seconds", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Text("-${step}s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                     Box(
@@ -274,7 +284,14 @@ internal fun StremioPlayerControls(
                                 .clickable { onBumpTimeout(); onSeekForward() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(38.dp))
+                            if (step == 10) {
+                                Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(38.dp))
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(ComposeIcons.Rounded.FastForward, contentDescription = "Forward $step seconds", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    Text("+${step}s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }

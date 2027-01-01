@@ -384,4 +384,76 @@ class UnifiedDownloadsTest {
         assertEquals(0.25f, enrichedOffline.progress)
         assertTrue(!enrichedOffline.watched)
     }
+
+    @Test
+    fun urlDecodesSafUrisAndDisambiguatesSameNameDifferentYearAndKeepsLocalMovie() {
+        assertEquals(
+            "show.s01e01.1080p.mkv",
+            fileNameOf("content://com.android.externalstorage/tree/primary%3ADownloads/document/primary%3ADownloads%2FShow%20Name%2FShow.S01E01.1080p.mkv"),
+        )
+        assertEquals(
+            "Dune Collection",
+            effectiveCollectionOf(
+                OfflineMovie(
+                    downloadId = "col1", metaId = "tt1160419", kind = "movie", videoId = "tt1160419",
+                    name = "Dune", year = 2021, posterPath = null, description = null,
+                    filePath = "content://doc/primary%3AMovies%2FDune%20Collection%2FDune.2021.mkv",
+                    sizeBytes = 1_000_000_000L, positionMs = 0L, durationMs = 0L, watched = false,
+                    completedAt = 1L, collection = null,
+                ),
+            ),
+        )
+
+        // Same show name with different years stays distinct.
+        val officeUs = OfflineShow(
+            metaId = "tt0386676", kind = "series", name = "The Office", year = 2005,
+            posterPath = null, description = null, episodeCount = 0, sizeBytes = 0L, seasons = emptyList(),
+        )
+        val localOfficeUk = LocalShowGroup(
+            key = "the-office-2001",
+            metaId = "tt0290978",
+            name = "The Office",
+            year = 2001,
+            poster = null,
+            totalBytes = 500_000_000L,
+            episodes = listOf(
+                LocalVideoItem(
+                    uri = "/Shows/The Office (2001)/S01/The.Office.UK.S01E01.mkv",
+                    fileName = "The.Office.UK.S01E01.mkv",
+                    relativePath = "Shows/The Office (2001)/S01/The.Office.UK.S01E01.mkv",
+                    sizeBytes = 500_000_000L,
+                    root = "/Shows",
+                    parsed = ParsedMedia("The Office", 2001, isSeries = true, season = 1, episode = 1),
+                    metaId = "tt0290978",
+                ),
+            ),
+        )
+        val shows = unifyShows(
+            listOf(officeUs),
+            listOf(localOfficeUk),
+        )
+        assertEquals(2, shows.size)
+
+        // Local movies matching an offline metaId remain visible (not suppressed).
+        val offlineMovie = OfflineMovie(
+            downloadId = "dl1", metaId = "tt1160419", kind = "movie", videoId = "tt1160419",
+            name = "Dune", year = 2021, posterPath = null, description = null,
+            filePath = "/dl/Dune.2021.mkv", sizeBytes = 1_000_000_000L,
+            positionMs = 0L, durationMs = 0L, watched = false, completedAt = 1L, collection = null,
+        )
+        val localMovie = LocalVideoItem(
+            uri = "/Movies/Dune.2021.mkv",
+            fileName = "Dune.2021.mkv",
+            relativePath = "Movies/Dune.2021.mkv",
+            sizeBytes = 2_000_000_000L,
+            root = "/Movies",
+            parsed = ParsedMedia("Dune", 2021),
+            metaId = "tt1160419",
+        )
+        val movies = unifyMovies(
+            listOf(offlineMovie),
+            listOf(localMovie),
+        )
+        assertEquals(2, movies.size)
+    }
 }

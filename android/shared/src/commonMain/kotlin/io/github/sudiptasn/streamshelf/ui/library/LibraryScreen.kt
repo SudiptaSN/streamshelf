@@ -228,7 +228,7 @@ fun LibraryScreen(
                             Titled(Modifier.edgeToEdge()) { NewEpisodesRow(episodes, onOpen, onSeeAll = onNewEpisodes) }
                         }
                     }
-                    if (state.items.size > 1) {
+                    if (state.items.isNotEmpty() || filter.kind != null || filter.watched != null || filter.inProgress) {
                         item(key = "all", span = { GridItemSpan(maxLineSpan) }, contentType = "label") {
                             Titled(Modifier.edgeToEdge()) { LibraryFilterBar(filter, kinds, onChange = filterVm::set) }
                         }
@@ -256,7 +256,7 @@ fun LibraryScreen(
 }
 
 /** One of the words above the library of a television: a kind, or what was watched of all of them. */
-private data class LibraryView(val label: String, val kind: String? = null, val watched: Boolean? = null)
+private data class LibraryView(val label: String, val kind: String? = null, val watched: Boolean? = null, val inProgress: Boolean = false)
 
 /**
  * The library on a television: posters alone, seven across. What is being watched and has new episodes is not in rows of
@@ -274,13 +274,21 @@ private fun TvLibrary(
         return
     }
     val views = remember(kinds) {
-        listOf(LibraryView("All")) + (if (kinds.size > 1) kinds.map { LibraryView(kindPlural(it), kind = it) } else emptyList()) + LibraryView("Not watched", watched = false) + LibraryView("Watched", watched = true)
+        listOf(LibraryView("All")) +
+            (if (kinds.size > 1) kinds.map { LibraryView(kindPlural(it), kind = it) } else emptyList()) +
+            LibraryView("In progress", inProgress = true) +
+            LibraryView("Not watched", watched = false) +
+            LibraryView("Watched", watched = true)
     }
     // (A phone can ask for both at once. Here one word is chosen.)
-    val view = views.firstOrNull { it.kind == filter.kind && it.watched == filter.watched.takeIf { filter.kind == null } } ?: views.first()
+    val view = views.firstOrNull {
+        it.inProgress == filter.inProgress &&
+            it.kind == filter.kind &&
+            it.watched == filter.watched.takeIf { filter.kind == null && !filter.inProgress }
+    } ?: views.first()
     TvGridPage(
         spotlight,
-        strip = { TvStrip(views, { it.label }, { it == view }, { onFilter(filter.copy(kind = it.kind, watched = it.watched)) }) },
+        strip = { TvStrip(views, { it.label }, { it == view }, { onFilter(filter.copy(kind = it.kind, watched = it.watched, inProgress = it.inProgress)) }) },
         choices = { TvPick("Order", filter.sort.label, LibrarySort.entries, { it.label }, { it == filter.sort }, { onFilter(filter.copy(sort = it)) }) },
     ) {
         if (state.loading) return@TvGridPage BlankGrid()

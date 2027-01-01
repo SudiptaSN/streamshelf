@@ -8,6 +8,7 @@ import io.github.sudiptasn.streamshelf.bridge.StreamSource
 import io.github.sudiptasn.streamshelf.core.CoreProvider
 import io.github.sudiptasn.streamshelf.core.ioDispatcher
 import io.github.sudiptasn.streamshelf.live.Kinds
+import io.github.sudiptasn.streamshelf.platform.IncognitoState
 import io.github.sudiptasn.streamshelf.platform.Platform
 import io.github.sudiptasn.streamshelf.platform.isDownloadedFile
 import io.github.sudiptasn.streamshelf.torrents.Torrents
@@ -31,7 +32,7 @@ object OtherPlayer {
 
     /** The same for what the player plays now. */
     fun labelFor(request: PlayRequest): String? = when {
-        request.unresolved || isTorrentAddress(request.url) -> null
+        request.unresolved || isTorrentAddress(request.url) || isLoopbackStagingUrl(request.url) -> null
         isDownloadedFile(request.url) -> labelForFile()
         else -> label
     }
@@ -39,9 +40,11 @@ object OtherPlayer {
     /** Opens it at [startMs], or where it was left. Returns what went wrong, in words, or null. */
     suspend fun open(request: PlayRequest, startMs: Long? = null): String? {
         // An address on this device that lives only as long as the app's own player asks for it.
-        if (isTorrentAddress(request.url)) return "This video can only be played here"
+        if (isTorrentAddress(request.url) || isLoopbackStagingUrl(request.url)) return "This video can only be played here"
         val core = CoreProvider.await()
-        val from = startMs ?: withContext(ioDispatcher) { core.resumePosition(request.metaId, request.videoId) }
+        val from = startMs ?: if (IncognitoState.isEnabled()) 0L else withContext(ioDispatcher) {
+            core.resumePosition(request.metaId, request.videoId)
+        }
         return Platform.current.playElsewhere(request, from)
     }
 
@@ -61,6 +64,11 @@ object OtherPlayer {
         request.stream?.let(core::rememberStream)
     }
 }
+
+private val LOOPBACK_STAGING_URL = Regex("""^https?://(?:127\.0\.0\.1|localhost|\[::1])(?::\d+)?/staging/.*""", RegexOption.IGNORE_CASE)
+
+/** Localhost HTTP staging URLs created for streaming downloaded/in-progress files inside this app. */
+internal fun isLoopbackStagingUrl(url: String): Boolean = LOOPBACK_STAGING_URL.matches(url)
 
 /** A link can be handed over; not a torrent the app fetches itself, nor a page. */
 internal fun canGoOutside(stream: StreamItem, fetchedHere: Boolean): Boolean =

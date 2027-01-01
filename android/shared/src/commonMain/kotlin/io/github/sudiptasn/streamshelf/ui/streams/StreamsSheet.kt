@@ -73,7 +73,6 @@ import io.github.sudiptasn.streamshelf.torrents.Torrents
 import io.github.sudiptasn.streamshelf.ui.AppViewModel
 import io.github.sudiptasn.streamshelf.ui.addons.AppLinks
 import io.github.sudiptasn.streamshelf.ui.addons.Provides
-import io.github.sudiptasn.streamshelf.ui.common.AlertDialog
 import io.github.sudiptasn.streamshelf.ui.common.EpisodeArtwork
 import io.github.sudiptasn.streamshelf.ui.common.FilterChip
 import io.github.sudiptasn.streamshelf.ui.common.Foldable
@@ -101,6 +100,7 @@ import io.github.sudiptasn.streamshelf.ui.common.remotePlace
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.common.sheetHandle
 import io.github.sudiptasn.streamshelf.ui.common.windowDp
+import io.github.sudiptasn.streamshelf.ui.downloads.downloadActions
 import io.github.sudiptasn.streamshelf.ui.episodes.DeviceOffset
 import io.github.sudiptasn.streamshelf.ui.episodes.releaseDay
 import io.github.sudiptasn.streamshelf.ui.icons.Close
@@ -142,9 +142,6 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
     val uriHandler = LocalUriHandler.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var starting by remember(target) { mutableStateOf(setOf<String>()) }
-    // "Cancel" on the download banner asks first, as in the Downloads tab: it throws the part
-    // already downloaded away.
-    var cancelling by remember(target) { mutableStateOf<DownloadItem?>(null) }
 
     val snapshot = target.snapshot
     // A stream row and its download are the same thing when their stream keys are equal: that
@@ -226,17 +223,15 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
         }
     }
     val fetchStream = { stream: StreamItem, arrow: ArrowState, item: DownloadItem? ->
-        when (arrow) {
-            is ArrowState.Idle -> {
+        when {
+            arrow is ArrowState.Idle -> {
                 starting = starting + stream.id
                 app.startDownload(stream, snapshot) { error ->
                     starting = starting - stream.id
                     if (error != null) vm.notice(error)
                 }
             }
-            is ArrowState.Failed -> if (item != null) app.retry(item.id)
-            is ArrowState.Paused -> if (item != null) app.resume(item.id)
-            else -> Unit
+            item != null -> app.pressDownload(item.id)
         }
     }
     val browseAddons = {
@@ -285,8 +280,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         },
                         item.error?.takeIf { failed || Torrents.gate.enabled }?.let(::asSentence) ?: "Press OK for more",
                         onClick = null,
-                        actions = if (failed) listOf(RowAction("Try again", icon = House.retry) { app.retry(item.id) }, RowAction("Remove", icon = House.trash) { app.cancel(item.id) })
-                        else listOf(RowAction("Show the downloads", icon = House.download, run = onOpenDownloads), RowAction("Cancel the download", icon = House.close) { cancelling = item }),
+                        actions = downloadActions(app, item) + listOfNotNull(
+                            RowAction("Show the downloads", icon = House.download, run = onOpenDownloads).takeIf { !failed },
+                        ),
                     )
                 },
                 none = none, rows = rows,
@@ -302,6 +298,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         whyNot = if (taken) "This video is already downloaded or in the queue" else if (!stream.downloadable) "This stream can only be played" else null,
                         last = streamKey.isNotEmpty() && streamKey == state.lastKey && (state.lastSource == null || state.lastSource == stream.source), resolving = resolving,
                         onPlay = { if (resolving) vm.cancelPlay() else playStream(stream) }, onDownload = { fetchStream(stream, arrow, item) },
+                        choices = downloadActions(app, item.takeIf { streamKey !in doneKeys }),
                         elsewhere = OtherPlayer.labelFor(stream)?.let { RowAction(it, icon = House.external) { vm.openElsewhere(stream) } },
                     )
                 },
@@ -409,9 +406,9 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         text = text,
                         color = if (failed) Palette.Rose else Palette.Amber,
                         actions = if (failed) {
-                            listOf("Retry" to { app.retry(queuedForVideo.id) }, "Remove" to { app.cancel(queuedForVideo.id) })
+                            listOf("Retry" to { app.pressDownload(queuedForVideo.id) }, "Remove" to { app.cancel(queuedForVideo.id) })
                         } else {
-                            listOf("View" to onOpenDownloads, "Cancel" to { cancelling = queuedForVideo })
+                            listOf("View" to onOpenDownloads, "Cancel" to { app.askCancel(queuedForVideo) })
                         },
                     )
                 }
@@ -504,6 +501,7 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                         onPlay = { playStream(stream) },
                         onCancelPlay = vm::cancelPlay,
                         menu = rememberRowMenu(listOfNotNull(OtherPlayer.labelFor(stream)?.let { RowAction(it) { vm.openElsewhere(stream) } })),
+                        downloadMenu = downloadActions(app, item.takeIf { streamKey !in doneKeys }),
                         onDownload = { fetchStream(stream, arrow, item) },
                     )
                 }
@@ -524,21 +522,6 @@ fun StreamsSheet(app: AppViewModel, vm: StreamsViewModel, onOpenDownloads: () ->
                 item(key = "more") { LoadingLine("Waiting for more addons") }
             }
         }
-    }
-
-    cancelling?.let { item ->
-        AlertDialog(
-            onDismissRequest = { cancelling = null },
-            title = { Text("Cancel this download?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    cancelling = null
-                    app.cancel(item.id)
-                }) { Text("Cancel download", color = shade(Palette.Rose)) }
-            },
-            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Keep", color = shade(Palette.TextDim)) } },
-            containerColor = Palette.Slate,
-        )
     }
 }
 
@@ -712,6 +695,8 @@ private fun StreamRow(
     onDownload: () -> Unit,
     /** Long press: "Open in another app". */
     menu: RowMenu,
+    /** Long press on the download button: pause/resume/retry/cancel. */
+    downloadMenu: List<RowAction>,
     /** Another stream of this video is downloaded or queued: the arrow is dimmed and does nothing. */
     blocked: Boolean = false,
     /** The stream this video was last played with (what Resume starts). */
@@ -763,6 +748,7 @@ private fun StreamRow(
             }
             offersDownload -> DownloadArrow(
                 arrow, words.spoken, enabled = stream.downloadable && !blocked, onClick = onDownload,
+                menu = rememberRowMenu(downloadMenu),
                 whyNot = when {
                     blocked -> "This video is already downloaded or in the queue"
                     stream.playable && !stream.downloadable -> "This stream can only be played"

@@ -39,12 +39,15 @@ import io.github.sudiptasn.streamshelf.live.LiveSigns
 import io.github.sudiptasn.streamshelf.live.LiveTitles
 import io.github.sudiptasn.streamshelf.live.Song
 import io.github.sudiptasn.streamshelf.live.songOf
+import io.github.sudiptasn.streamshelf.platform.IncognitoState
+import io.github.sudiptasn.streamshelf.platform.SharedPrefsStore
 import io.github.sudiptasn.streamshelf.platform.fileAddress
 import io.github.sudiptasn.streamshelf.platform.isDownloadedFile
 import io.github.sudiptasn.streamshelf.player.LiveKeeper
 import io.github.sudiptasn.streamshelf.player.OpenedStream
 import io.github.sudiptasn.streamshelf.player.PlayRequest
 import io.github.sudiptasn.streamshelf.player.PlayerIntents
+import io.github.sudiptasn.streamshelf.player.PlayerPrefs
 import io.github.sudiptasn.streamshelf.player.ProgressReports
 import io.github.sudiptasn.streamshelf.player.buildPlayer
 import io.github.sudiptasn.streamshelf.player.endTolerance
@@ -189,7 +192,8 @@ class ListenService : MediaSessionService() {
         private var resumedAtMs = 0L
 
         // (No subtitles.)
-        val player = buildPlayer(this@ListenService, headers, "", mutableSetOf(), emptySet(), stream, backBufferMs = 0, radio = true)
+        val decodeSound = PlayerPrefs(SharedPrefsStore(this@ListenService, "player")).decodeSound
+        val player = buildPlayer(this@ListenService, headers, "", mutableSetOf(), emptySet(), stream, backBufferMs = 0, radio = true, decodesSound = { decodeSound })
         val keeper = LiveKeeper(player, request.kind, LIVE_RETRY_MS, this)
         val forSession = ForSession()
         val logo = squareLogo(this@ListenService, lifecycleScope, request.poster)
@@ -209,9 +213,13 @@ class ListenService : MediaSessionService() {
         fun open() {
             player.playWhenReady = true
             jobs += lifecycleScope.launch {
-                resumedAtMs = runCatching {
-                    withContext(Dispatchers.IO) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
-                }.getOrDefault(0L).coerceAtLeast(0)
+                resumedAtMs = if (IncognitoState.isEnabled()) {
+                    0L
+                } else {
+                    runCatching {
+                        withContext(Dispatchers.IO) { CoreProvider.get().resumePosition(request.metaId, request.videoId) }
+                    }.getOrDefault(0L).coerceAtLeast(0)
+                }
                 val item = MediaItem.Builder().setUri(address).setMediaMetadata(names()).build()
                 if (resumedAtMs > 0) player.setMediaItem(item, resumedAtMs) else player.setMediaItem(item)
                 player.prepare()

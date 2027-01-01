@@ -54,7 +54,7 @@ class NextUpTest {
         var searches = 0
         val subtitles = ArrayList<String>()
 
-        override suspend fun episodes(kind: String, metaId: String) = episodes
+        override suspend fun episodes(kind: String, metaId: String, title: String) = episodes
         override suspend fun download(metaId: String, videoId: String) = downloads[videoId]
         override suspend fun lastStream(metaId: String, videoId: String) = last
         override suspend fun streams(addonUrl: String, kind: String, metaId: String, videoId: String): List<StreamItem> {
@@ -372,7 +372,7 @@ class NextUpTest {
         source.resolve = { clock.sleep(10 * 60_000); error("nobody shares it") }
         nextUp.start(request())
         nextUp.next()
-        clock.pass(24_000)
+        clock.pass(34_000)
         assertTrue(player.chosen.isEmpty())
         clock.pass(2_000)
         assertEquals(1, player.chosen.size)

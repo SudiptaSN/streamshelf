@@ -16,17 +16,25 @@ object AioStreamsPreset {
         val configureUrl: String,
     )
 
-    /** Normalizes a user-supplied AIOStreams base URL (strips `/stremio/configure`, query, trailing `/`). */
+    /** Normalizes a user-supplied AIOStreams base URL (strips `/stremio/...`, `/manifest.json`, query, trailing `/`). */
     fun normalizeInstanceUrl(raw: String): String? {
         val trimmed = raw.trim().substringBefore('?').substringBefore('#')
         if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
             return null
         }
         val stripped = trimmed
-            .removeSuffix("/")
-            .replace(Regex("""/stremio(?:/configure)?$""", RegexOption.IGNORE_CASE), "")
             .trimEnd('/')
-        return stripped.takeIf { it.length > 10 && (it.contains('.') || it.contains("localhost", ignoreCase = true)) }
+            .replace(Regex("""/stremio(?:/.*)?$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""/manifest\.json$""", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+        val authority = stripped.substringAfter("://").substringBefore('/').trim()
+        if (authority.isEmpty() || authority.any { it.isWhitespace() }) return null
+        val validIpv6 = authority.startsWith("[") && authority.contains(']')
+        val validHost = validIpv6 ||
+            authority.equals("localhost", ignoreCase = true) ||
+            authority.startsWith("localhost:", ignoreCase = true) ||
+            ('.' in authority && !authority.startsWith('.') && !authority.endsWith('.'))
+        return stripped.takeIf { validHost }
     }
 
     /** Escapes a JSON string safely without pulling an extra serialization dependency into commonMain. */
@@ -143,18 +151,18 @@ object AioStreamsPreset {
         return """{"config":$config,"password":${jsonStr(password)}}"""
     }
 
-    private val UUID_REGEX = Regex(""""uuid"\s*:\s*"([^"]+)"""")
-    private val ENC_PASS_REGEX = Regex(""""encryptedPassword"\s*:\s*"([^"]+)"""")
-    private val MANIFEST_REGEX = Regex(""""manifest(?:Url)?"\s*:\s*"([^"]+)"""")
-    private val ERROR_MSG_REGEX = Regex(""""(?:message|error|detail)"\s*:\s*"((?:\\.|[^"\\])*)"""")
+    private val UUID_REGEX = Regex("""(?:^|[{,\s])"uuid"\s*:\s*"((?:\\.|[^"\\])+)"""")
+    private val ENC_PASS_REGEX = Regex("""(?:^|[{,\s])"encryptedPassword"\s*:\s*"((?:\\.|[^"\\])+)"""")
+    private val MANIFEST_REGEX = Regex("""(?:^|[{,\s])"manifest(?:Url)?"\s*:\s*"((?:\\.|[^"\\])+)"""")
+    private val ERROR_MSG_REGEX = Regex("""(?:^|[{,\s])"(?:message|detail|error)"\s*:\s*"((?:\\.|[^"\\])*)"""")
 
     /** Parses the `POST /api/v1/user` JSON response without extra serialization deps. */
     fun parseCreateUserResponse(instanceUrl: String, responseBody: String): CreatedAccount? {
-        val uuid = UUID_REGEX.find(responseBody)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        val uuid = UUID_REGEX.find(responseBody)?.groupValues?.getOrNull(1)?.let(::unescapeJson)?.trim()?.takeIf { it.isNotEmpty() }
             ?: return null
-        val encPass = ENC_PASS_REGEX.find(responseBody)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        val encPass = ENC_PASS_REGEX.find(responseBody)?.groupValues?.getOrNull(1)?.let(::unescapeJson)?.trim()?.takeIf { it.isNotEmpty() }
         val explicitManifest = MANIFEST_REGEX.find(responseBody)?.groupValues?.getOrNull(1)
-            ?.replace("\\/", "/")
+            ?.let(::unescapeJson)
             ?.trim()
             ?.takeIf { it.startsWith("http") }
         val manifestUrl = explicitManifest ?: encPass?.let { "$instanceUrl/stremio/$uuid/$it/manifest.json" }
@@ -167,7 +175,7 @@ object AioStreamsPreset {
         )
     }
 
-    private fun unescapeJson(s: String): String = buildString(s.length) {
+    internal fun unescapeJson(s: String): String = buildString(s.length) {
         var i = 0
         while (i < s.length) {
             val ch = s[i]
@@ -175,10 +183,23 @@ object AioStreamsPreset {
                 when (val next = s[i + 1]) {
                     'n' -> append('\n')
                     'r' -> append('\r')
-                    't' -> append(' ')
+                    't' -> append('\t')
+                    'b' -> append('\b')
+                    'f' -> append('\u000C')
                     '"' -> append('"')
                     '\\' -> append('\\')
                     '/' -> append('/')
+                    'u' -> if (i + 5 < s.length) {
+                        val hex = s.substring(i + 2, i + 6).toIntOrNull(16)
+                        if (hex != null) {
+                            append(hex.toChar())
+                            i += 6
+                            continue
+                        }
+                        append('u')
+                    } else {
+                        append('u')
+                    }
                     else -> append(next)
                 }
                 i += 2

@@ -43,6 +43,8 @@ import io.github.sudiptasn.streamshelf.local.LocalLibraryState
 import io.github.sudiptasn.streamshelf.local.MovieCollections
 import io.github.sudiptasn.streamshelf.platform.CollectionMovie
 import io.github.sudiptasn.streamshelf.platform.MovieCollectionInfo
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import io.github.sudiptasn.streamshelf.ui.OfflineFile
 import io.github.sudiptasn.streamshelf.ui.common.AlertDialog
 import io.github.sudiptasn.streamshelf.ui.common.Artwork
@@ -61,23 +63,55 @@ import kotlin.time.Clock
 /**
  * Remembers which collection a movie belongs to during this session so opening a movie from its
  * collection shelf and downloading it from the movie's own page preserves its collection folder.
+ * Bounded to [MAX_ENTRIES] entries to keep memory bounded over long sessions.
  */
 object CollectionContext {
-    private val byMetaId = SyncMap<String, String>()
+    private const val MAX_ENTRIES = 500
+    private val lock = SynchronizedObject()
+    private val byMetaId = LinkedHashMap<String, String>()
 
     fun remember(metaId: String, collectionName: String) {
         val cleanId = metaId.trim()
         val cleanCol = collectionName.trim()
         if (cleanId.isNotEmpty() && cleanCol.isNotEmpty()) {
-            byMetaId[cleanId] = cleanCol
+            synchronized(lock) {
+                if (cleanId in byMetaId) byMetaId.remove(cleanId)
+                byMetaId[cleanId] = cleanCol
+                while (byMetaId.size > MAX_ENTRIES) {
+                    val eldest = byMetaId.keys.firstOrNull() ?: break
+                    byMetaId.remove(eldest)
+                }
+            }
         }
     }
 
-    fun get(metaId: String): String? = byMetaId[metaId.trim()]
+    fun get(metaId: String): String? = synchronized(lock) { byMetaId[metaId.trim()] }
+
+    fun clear() = synchronized(lock) { byMetaId.clear() }
 }
 
-/** Checks whether a collection movie appears unreleased relative to [nowYear]. */
-internal fun CollectionMovie.isReleased(nowYear: Int): Boolean {
+private val ISO_DATE_PREFIX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+private fun todayUtcYearAndIso(): Pair<Int, String> {
+    val epochDay = Clock.System.now().epochSeconds.floorDiv(86_400L)
+    val z = epochDay + 719_468
+    val era = z.floorDiv(146_097L)
+    val doe = z - era * 146_097
+    val yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val day = (doy - (153 * mp + 2) / 5 + 1).toInt()
+    val month = (if (mp < 10) mp + 3 else mp - 9).toInt()
+    val year = (yoe + era * 400 + if (month <= 2) 1 else 0).toInt()
+    val mStr = month.toString().padStart(2, '0')
+    val dStr = day.toString().padStart(2, '0')
+    return year to "$year-$mStr-$dStr"
+}
+
+/** Checks whether a collection movie appears released relative to [nowYear] and optional [todayIso] (`YYYY-MM-DD`). */
+internal fun CollectionMovie.isReleased(nowYear: Int, todayIso: String? = null): Boolean {
+    val isoDate = released?.trim()?.take(10)?.takeIf { ISO_DATE_PREFIX.matches(it) }
+    if (isoDate != null && todayIso != null) return isoDate <= todayIso
     val relYear = released?.take(4)?.toIntOrNull() ?: year ?: return true
     return relYear <= nowYear
 }
@@ -106,11 +140,7 @@ fun MovieCollectionSection(
     }
     var showConfirm by remember(collection.name) { mutableStateOf(false) }
 
-    val nowYear = remember {
-        val secs = Clock.System.now().epochSeconds
-        // Approximate UTC calendar year without platform java.time (good enough for release-year guard).
-        1970 + (secs / 31_556_952L).toInt()
-    }
+    val (nowYear, todayIso) = remember { todayUtcYearAndIso() }
     val downloadedCount = remember(collection.movies, offlineFiles, localLibrary) {
         collection.movies.count { m ->
             offlineKey(m.id, m.id) in offlineFiles ||
@@ -123,16 +153,16 @@ fun MovieCollectionSection(
     val queuedCount = remember(collection.movies, queuedMetaIds) {
         collection.movies.count { it.id in queuedMetaIds }
     }
-    val pendingMovies = remember(collection.movies, offlineFiles, localLibrary, queuedMetaIds, nowYear) {
+    val pendingMovies = remember(collection.movies, offlineFiles, localLibrary, queuedMetaIds, nowYear, todayIso) {
         collection.movies.filter { m ->
-            m.isReleased(nowYear) &&
+            m.isReleased(nowYear, todayIso) &&
                 offlineKey(m.id, m.id) !in offlineFiles &&
                 m.id !in queuedMetaIds &&
                 localLibrary.findMatch(metaId = m.id, title = m.name, isSeries = false, year = m.year) == null
         }
     }
-    val unreleasedCount = remember(collection.movies, nowYear) {
-        collection.movies.count { !it.isReleased(nowYear) }
+    val unreleasedCount = remember(collection.movies, nowYear, todayIso) {
+        collection.movies.count { !it.isReleased(nowYear, todayIso) }
     }
     val safeFolderName = remember(collection.name) { MovieCollections.sanitizeSegment(collection.name) }
 

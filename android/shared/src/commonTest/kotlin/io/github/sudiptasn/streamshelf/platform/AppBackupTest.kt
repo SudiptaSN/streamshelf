@@ -14,6 +14,7 @@ private class MemoryBackupPlatform(
     override val isDebug: Boolean = false
     override val name: String = "Test"
     override fun isOnline(): Boolean = true
+    override val networkKey = kotlinx.coroutines.flow.MutableStateFlow(0L)
     override fun observeOnline() = kotlinx.coroutines.flow.emptyFlow<Boolean>()
     override fun ensureDownloadsRunning() {}
     override fun cancelFinishedNotifications(downloadIds: List<String>) {}

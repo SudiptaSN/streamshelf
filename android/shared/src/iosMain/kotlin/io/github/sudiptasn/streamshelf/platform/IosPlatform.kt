@@ -88,6 +88,7 @@ class IosPlatform private constructor(
     override val name: String = "iOS"
 
     private val online = MutableStateFlow(true)
+    private val _networkKey = MutableStateFlow(0L)
     private val openDownloads = MutableStateFlow(false)
     // Whether the core of this run has the storage key (set when the core is made, before the
     // transfers look at the queue): without it, downloads whose stream is sealed are not in the
@@ -97,7 +98,17 @@ class IosPlatform private constructor(
     private val transfers = Transfers(cleanUpAllowed = { coreHasStorageKey })
 
     override fun isOnline(): Boolean = online.value
+    override val networkKey: StateFlow<Long> = _networkKey.asStateFlow()
     override fun observeOnline(): Flow<Boolean> = online.asStateFlow()
+
+    override suspend fun clearAllCaches() {
+        withContext(ioDispatcher) {
+            io.github.sudiptasn.streamshelf.local.LocalLibraryStore(settings(io.github.sudiptasn.streamshelf.local.LocalLibraryStore.NAME)).clearCaches()
+            settings("intro_segments").clearAll()
+            runCatching { CoreProvider.await().clearCaches() }
+            clearMediaCache()
+        }
+    }
 
     // The background URLSession runs by itself.
     override fun ensureDownloadsRunning() {}
@@ -184,6 +195,7 @@ class IosPlatform private constructor(
         val monitor = nw_path_monitor_create()
         nw_path_monitor_set_update_handler(monitor) { path ->
             online.value = nw_path_get_status(path) == nw_path_status_satisfied
+            _networkKey.value = _networkKey.value + 1L
         }
         nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
         nw_path_monitor_start(monitor)
@@ -278,6 +290,14 @@ internal class UserDefaultsStore(private val group: String) : KeyValueStore {
     }
     override fun getBoolean(key: String, default: Boolean): Boolean = if (d.objectForKey(k(key)) == null) default else d.boolForKey(k(key))
     override fun putBoolean(key: String, value: Boolean) = d.setBool(value, forKey = k(key))
+    override fun clearKeysWithPrefix(prefix: String) {
+        val fullPrefix = "$group.$prefix"
+        d.dictionaryRepresentation().keys
+            .filterIsInstance<String>()
+            .filter { it.startsWith(fullPrefix) }
+            .forEach { d.removeObjectForKey(it) }
+    }
+    override fun clearAll() = clearKeysWithPrefix("")
 }
 
 /** Local notifications for finished downloads ("finished-<id>"). */

@@ -174,7 +174,14 @@ impl Torrents {
         // (Now, not with the first byte: after a jump nothing of the old place counts.)
         w.reads_from(from);
         // The answer begins with the first bytes: until then "nobody sends" can still be said.
-        let wait = if w.silent.load(SeqCst) { SILENT_WAIT.min(self.rules.silence) } else { self.rules.silence };
+        let base_wait = if !self.ctx.is_online() {
+            Duration::from_secs(1).min(self.rules.silence)
+        } else if w.silent.load(SeqCst) {
+            SILENT_WAIT.min(self.rules.silence)
+        } else {
+            self.rules.silence
+        };
+        let wait = base_wait;
         let Some(ready) = (tokio::select! {
             _ = closed(input) => return Ok(()),
             r = self.torrent_of(w, wait) => r,
@@ -192,7 +199,13 @@ impl Torrents {
         let mut head = Some(head);
         while left > 0 {
             let part = left.min(BUFFER as u64) as usize;
-            let wait = if head.is_some() { wait } else { self.rules.silence };
+            let wait = if !self.ctx.is_online() {
+                Duration::from_secs(1).min(self.rules.silence)
+            } else if head.is_some() {
+                wait
+            } else {
+                self.rules.silence
+            };
             let read = tokio::select! {
                 _ = closed(input) => return Ok(()),
                 r = unless_silent(&ready, wait, video.read(&mut buf[..part])) => r,

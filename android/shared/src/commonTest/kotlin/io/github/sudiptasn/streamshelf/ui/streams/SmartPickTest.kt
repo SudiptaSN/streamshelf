@@ -366,4 +366,40 @@ class SmartPickTest {
         ).copy(source = StreamSource.Torrent(h1, 0, emptyList()))
         assertTrue(isSeasonPack(rangePack, 1))
     }
+
+    @Test
+    fun durationParsingHandlesTightHmAvoidsTitleFalsePositivesAndNumericFallback() {
+        assertEquals("1h 52m", durationIn("Duration: 1h52min · 1080p"))
+        assertNull(durationIn("10 Minutes Gone 2019 1080p BluRay"))
+        assertNull(durationIn("3 Hours to Die 2020 1080p WEB-DL"))
+        assertNull(durationIn("60 Minutes S56E01 1080p"))
+        assertEquals(90, runtimeMinutes("90 min (1h 30m)"))
+        assertEquals("2h", streamDurationText(stream("1080p", "Some.Movie.2024.1080p"), 120))
+        assertEquals("1h 30m", streamDurationText(stream("1080p", "10 Minutes Gone 2019 1080p"), 90))
+    }
+
+    @Test
+    fun skipPacksExcludesHttpAndMultiSeasonAndCollectionPacks() {
+        val httpPack = stream(
+            "⚡ Cached",
+            "Dune Trilogy 2021-2026 1080p Box Set\n💾 24 GB",
+            size = 24 * gb,
+        )
+        val multiSeasonPack = stream(
+            "⚡ Cached",
+            "Some Show S01-S03 1080p\n💾 18 GB",
+            size = 18 * gb,
+        )
+        val singleEp = stream(
+            "1080p",
+            "Some.Show.S01E02.1080p.WEB.x264\n💾 1.2 GB",
+            size = 1200_000_000L,
+            filename = "Some.Show.S01E02.mkv",
+        )
+        assertTrue(isSeasonPack(httpPack))
+        assertTrue(isSeasonPack(multiSeasonPack, 1))
+        val wish = SmartWish("Some Show", movie = false, limitBytes = 5 * gb, maxHeight = 1080, skipPacks = true)
+        assertEquals(singleEp, pickStream(listOf(httpPack, multiSeasonPack, singleEp), wish))
+        assertNull(pickStream(listOf(httpPack, multiSeasonPack), wish))
+    }
 }

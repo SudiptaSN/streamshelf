@@ -31,6 +31,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_cancel_search(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_cancel_search().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_cancel_streams(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_cancel_streams().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_check_addon(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_check_addon().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_clear_caches(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_clear_caches().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_continue_watching(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_continue_watching().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_delete_offline(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_delete_offline().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_delete_offline_title().toInt()
@@ -78,6 +79,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_request_home(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_request_home().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_request_search(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_request_search().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_request_streams(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_request_streams().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_request_streams_of(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_request_streams_of().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_resolve_stream(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_resume_all_downloads(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_resume_all_downloads().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_resume_download(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_resume_download().toInt()
@@ -91,6 +93,7 @@ internal object IntegrityCheckingUniffiLib {
     fun uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_saved_subtitles().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_seen_new_episodes().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options().toInt()
+    fun uniffi_stremio_bridge_checksum_method_bridge_set_incognito(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_incognito().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_library_dir(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_metered(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_metered().toInt()
     fun uniffi_stremio_bridge_checksum_method_bridge_set_online(): Int = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_checksum_method_bridge_set_online().toInt()
@@ -150,6 +153,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_cancel_search(p0: Long, p1: Long, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_cancel_search(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_cancel_streams(p0: Long, p1: Long, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_cancel_streams(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_check_addon(p0: Long, p1: RustBufferByValue): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_check_addon(p0.toULong(), p1).toLong()
+    fun uniffi_stremio_bridge_fn_method_bridge_clear_caches(p0: Long): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_clear_caches(p0.toULong()).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_continue_watching(p0: Long, p1: UniffiStatus): RustBufferByValue = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_continue_watching(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_delete_offline(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_delete_offline(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_delete_offline_title(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_delete_offline_title(p0.toULong(), p1, p2)
@@ -197,6 +201,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_request_home(p0: Long, p1: Long, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_request_home(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_request_search(p0: Long, p1: Long, p2: RustBufferByValue, p3: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_request_search(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_request_streams(p0: Long, p1: Long, p2: RustBufferByValue, p3: RustBufferByValue, p4: RustBufferByValue, p5: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_request_streams(p0.toULong(), p1, p2, p3, p4, p5)
+    fun uniffi_stremio_bridge_fn_method_bridge_request_streams_of(p0: Long, p1: Long, p2: RustBufferByValue, p3: RustBufferByValue, p4: RustBufferByValue, p5: RustBufferByValue, p6: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_request_streams_of(p0.toULong(), p1, p2, p3, p4, p5, p6)
     fun uniffi_stremio_bridge_fn_method_bridge_resolve_stream(p0: Long, p1: RustBufferByValue): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_resolve_stream(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_resume_all_downloads(p0: Long, p1: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_resume_all_downloads(p0.toULong(), p1)
     fun uniffi_stremio_bridge_fn_method_bridge_resume_download(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_resume_download(p0.toULong(), p1, p2)
@@ -210,6 +215,7 @@ internal object UniffiLib {
     fun uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(p0: Long, p1: RustBufferByValue, p2: RustBufferByValue, p3: UniffiStatus): RustBufferByValue = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_saved_subtitles(p0.toULong(), p1, p2, p3)
     fun uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_seen_new_episodes(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_download_engine_options(p0: Long, p1: RustBufferByValue, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_download_engine_options(p0.toULong(), p1, p2)
+    fun uniffi_stremio_bridge_fn_method_bridge_set_incognito(p0: Long, p1: Byte, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_incognito(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0: Long, p1: RustBufferByValue): Long = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_library_dir(p0.toULong(), p1).toLong()
     fun uniffi_stremio_bridge_fn_method_bridge_set_metered(p0: Long, p1: Byte, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_metered(p0.toULong(), p1, p2)
     fun uniffi_stremio_bridge_fn_method_bridge_set_online(p0: Long, p1: Byte, p2: UniffiStatus): Unit = io.github.sudiptasn.streamshelf.corebridge.ffi.uniffi_stremio_bridge_fn_method_bridge_set_online(p0.toULong(), p1, p2)
@@ -349,6 +355,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_check_addon() and 0xFFFF) != 47093) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_clear_caches() and 0xFFFF) != 52247) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_continue_watching() and 0xFFFF) != 29066) {
@@ -492,6 +501,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams() and 0xFFFF) != 9113) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_request_streams_of() and 0xFFFF) != 47159) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_resolve_stream() and 0xFFFF) != 44410) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -529,6 +541,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_download_engine_options() and 0xFFFF) != 28721) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_incognito() and 0xFFFF) != 3495) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_stremio_bridge_checksum_method_bridge_set_library_dir() and 0xFFFF) != 9902) {
@@ -976,6 +991,31 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         { FfiConverterTypeAddonOffer.lift(it) },
         // Error FFI converter
         CoreExceptionErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Clears Rust transient caches (`saved_home`, `saved_calendar`, `saved_titles`, in-memory
+     * `metas`) without logging out or touching encrypted credentials or the library.
+     */
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearCaches`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_stremio_bridge_fn_method_bridge_clear_caches(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_stremio_bridge_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_stremio_bridge_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
     )
     }
 
@@ -1965,6 +2005,28 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
 
     
     /**
+     * `request_streams`, of some addons alone: those at `addon_urls` (`StreamGroup.addon_url`), as they failed
+     * before. The events are the same, and name only them. The ids of the streams differ from those of the other
+     * addons' streams in an earlier request.
+     */override fun `requestStreamsOf`(`requestId`: kotlin.Long, `kind`: kotlin.String, `metaId`: kotlin.String, `videoId`: kotlin.String, `addonUrls`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_request_streams_of(
+        it,
+        
+        FfiConverterLong.lower(`requestId`),
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`metaId`),
+        FfiConverterString.lower(`videoId`),
+        FfiConverterSequenceString.lower(`addonUrls`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * The link the player opens for this stream. A `Url` stream returns at once. A `Torrent`
      * stream is fetched by the app itself (Android): it returns an address on this device when the first
      * bytes are there, which can take a minute (`torrent_status` tells how it goes); cancelling
@@ -2232,6 +2294,23 @@ open class Bridge: Disposable, AutoCloseable, BridgeInterface
         it,
         
         FfiConverterTypeDownloadEngineOptions.lower(`options`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Enables or disables Incognito mode in Rust (suppresses `saved_titles` persistence and
+     * `look_for_new_episodes` while active; not persisted across sessions).
+     */override fun `setIncognito`(`incognito`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_stremio_bridge_fn_method_bridge_set_incognito(
+        it,
+        
+        FfiConverterBoolean.lower(`incognito`),_status)
 }
     }
     

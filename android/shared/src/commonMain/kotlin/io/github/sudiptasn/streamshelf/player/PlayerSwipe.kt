@@ -28,7 +28,6 @@ import io.github.sudiptasn.streamshelf.live.clockText
 import io.github.sudiptasn.streamshelf.ui.icons.Icons
 import io.github.sudiptasn.streamshelf.ui.icons.LightMode
 import io.github.sudiptasn.streamshelf.ui.icons.VolumeUp
-import io.github.sudiptasn.streamshelf.ui.theme.Palette
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -127,7 +126,7 @@ fun SwipeHint(swipe: Swipe?, modifier: Modifier = Modifier) {
                 is Swipe.Seek -> {
                     Text(clockText(shown.toMs), color = Color.White, style = MaterialTheme.typography.titleMedium)
                     LevelBar(if (shown.durationMs > 0) shown.toMs.toFloat() / shown.durationMs else 0f)
-                    Text((if (shown.byMs < 0) "\u2212" else "+") + clockText(abs(shown.byMs)), color = Palette.Amber, style = MaterialTheme.typography.titleMedium)
+                    Text((if (shown.byMs < 0) "\u2212" else "+") + clockText(abs(shown.byMs)), color = PlayerOverlayTheme.accent, style = MaterialTheme.typography.titleMedium)
                 }
                 is Swipe.Brightness -> {
                     Icon(Icons.Rounded.LightMode, contentDescription = "Brightness", tint = Color.White, modifier = Modifier.size(24.dp))
@@ -145,6 +144,6 @@ fun SwipeHint(swipe: Swipe?, modifier: Modifier = Modifier) {
 
 @Composable
 private fun LevelBar(level: Float) = LinearProgressIndicator(
-    progress = { level }, color = Palette.Amber, trackColor = Color.White.copy(alpha = 0.25f), drawStopIndicator = {},
+    progress = { level }, color = PlayerOverlayTheme.accent, trackColor = Color.White.copy(alpha = 0.25f), drawStopIndicator = {},
     modifier = Modifier.width(140.dp).height(4.dp),
 )

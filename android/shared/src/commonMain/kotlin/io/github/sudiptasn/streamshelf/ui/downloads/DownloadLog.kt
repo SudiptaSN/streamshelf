@@ -41,6 +41,8 @@ class DownloadLogBuffer(
 
     fun export(): String = entries.joinToString("\n")
 
+    fun lines(): List<String> = entries.toList()
+
     fun clear() {
         entries.clear()
     }
@@ -99,6 +101,11 @@ object DownloadLog {
     fun exportText(): String = synchronized(lock) {
         ensureLoadedLocked()
         if (buffer.size() == 0) "" else buffer.export()
+    }
+
+    fun entries(): List<String> = synchronized(lock) {
+        ensureLoadedLocked()
+        buffer.lines()
     }
 
     fun clear() {

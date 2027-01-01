@@ -66,4 +66,18 @@ class LibraryFilterTest {
         val filtered = LibraryFilter(inProgress = true).of(listOf(rewatch, finished, unstarted))
         assertEquals(listOf("tt1"), filtered.map { it.id })
     }
+
+    @Test
+    fun nameSortUsesDeterministicIdTieBreaker() {
+        val dupB = item("tt200", "movie", "Dune", 0)
+        val dupA = item("tt100", "movie", "Dune", 0)
+        assertEquals(
+            listOf("tt100", "tt200"),
+            LibraryFilter(sort = LibrarySort.Name).of(listOf(dupB, dupA)).map { it.id },
+        )
+        assertEquals(
+            listOf("tt200", "tt100"),
+            LibraryFilter(sort = LibrarySort.NameReverse).of(listOf(dupA, dupB)).map { it.id },
+        )
+    }
 }

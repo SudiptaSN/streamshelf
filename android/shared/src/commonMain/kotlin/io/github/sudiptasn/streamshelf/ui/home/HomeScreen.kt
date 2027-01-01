@@ -288,11 +288,13 @@ class HomeViewModel : ViewModel() {
                 null
             }
             val id = newRequestId()
+            var anyFreshRow = false
             val finished = withTimeoutOrNull(LOAD_LIMIT_MS) {
                 core.events
                     .onSubscription { withContext(ioDispatcher) { core.requestHome(id) } }
                     .first { event ->
                         if (event is CoreEvent.HomeRowLoaded && event.requestId == id) {
+                            anyFreshRow = true
                             board.put(event.index, event.row)
                             showBoard(final = false, filling = filling)
                         }
@@ -301,8 +303,8 @@ class HomeViewModel : ViewModel() {
             } as? CoreEvent.HomeFinished
             saved?.join()
             val error = if (finished == null) "The addons did not answer." else finished.error
-            // Nothing could be loaded: the rows of before stay, unless they are another account's.
-            if (error == null || !samePlaces) {
+            // Nothing could be loaded: the rows of before stay, unless fresh rows replaced an older addon set.
+            if (error == null || (!samePlaces && anyFreshRow)) {
                 board.finish(finished?.failed.orEmpty())
                 boardVersion = version
             }
@@ -316,7 +318,7 @@ class HomeViewModel : ViewModel() {
     /** Puts the board's rows on screen. [final]: the load is over. */
     private fun showBoard(final: Boolean, filling: Boolean = false, error: String? = null) {
         val rows = board.rows
-        if (rows.isNotEmpty()) FeedState.recordHomeRows(rows)
+        if (final && error == null && rows.isNotEmpty()) FeedState.recordHomeRows(rows)
         _state.update {
             // The picture stays, also while the first rows come in (it would change under the finger);
             // after a pull to refresh it is chosen anew.
@@ -482,6 +484,19 @@ fun HomeScreen(
                     if (state.filling) {
                         item(key = "filling", contentType = "filling") {
                             Box(Modifier.pulse(rememberPulse()).loading()) { BlankPosterRow() }
+                        }
+                    } else if (carouselItems.isEmpty() && (!feedPrefs.showContinueWatching || state.continueWatching.isEmpty()) && shownRows.isEmpty() && state.rows.isNotEmpty()) {
+                        item(key = "allHidden", contentType = "message") {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = PageSide, vertical = 32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Everything on Home is hidden by your Feed settings.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+                                TextButton(onClick = {
+                                    FeedState.update(feedPrefs.copy(showFeatured = true, showContinueWatching = true, hiddenHomeRows = emptySet()))
+                                }) { Text("Reset Home feed") }
+                            }
                         }
                     }
                 } }

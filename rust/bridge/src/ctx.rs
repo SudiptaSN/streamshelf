@@ -94,6 +94,7 @@ pub struct Ctx {
     torrents: RwLock<Option<TorrentOptions>>,
     download_engine: RwLock<DownloadEngineOptions>,
     metered: AtomicBool,
+    incognito: AtomicBool,
     who: RwLock<String>,
 }
 
@@ -125,6 +126,7 @@ impl Ctx {
             torrents: RwLock::new(config.torrents.clone()),
             download_engine: RwLock::new(config.download_engine.clone().unwrap_or_default()),
             metered: AtomicBool::new(config.metered),
+            incognito: AtomicBool::new(false),
             who: RwLock::default(),
             config,
         });
@@ -249,6 +251,15 @@ impl Ctx {
 
     pub fn set_metered(&self, metered: bool) {
         self.metered.store(metered, Relaxed);
+    }
+
+    /// True while Incognito mode is active (suppresses persistent viewing/title caches).
+    pub fn is_incognito(&self) -> bool {
+        self.incognito.load(Relaxed)
+    }
+
+    pub fn set_incognito(&self, incognito: bool) {
+        self.incognito.store(incognito, Relaxed);
     }
 
     /// Torrent downloads of the built-in way have to wait for Wi-Fi now.

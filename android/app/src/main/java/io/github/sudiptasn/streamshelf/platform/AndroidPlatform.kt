@@ -98,8 +98,24 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         runCatching {
             val loader = SingletonImageLoader.get(app)
             loader.memoryCache?.clear()
+            AppStartup.appScope.launch(Dispatchers.IO) {
+                runCatching { loader.diskCache?.clear() }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoilApi::class)
+    override suspend fun clearAllCaches() = withContext(Dispatchers.IO) {
+        runCatching {
+            val loader = SingletonImageLoader.get(app)
+            loader.memoryCache?.clear()
             loader.diskCache?.clear()
         }
+        addonCapsCache.clear()
+        io.github.sudiptasn.streamshelf.local.LocalLibraryStore(settings(io.github.sudiptasn.streamshelf.local.LocalLibraryStore.NAME)).clearCaches()
+        settings("intro_segments").clearAll()
+        runCatching { io.github.sudiptasn.streamshelf.core.CoreProvider.await().clearCaches() }
+        Unit
     }
 
     @Composable
@@ -127,6 +143,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     private fun family(file: Int, vararg weights: Int) = FontFamily(weights.map { Font(file, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) })
 
     override fun isOnline(): Boolean = Connectivity.isOnline(app)
+    override val networkKey: StateFlow<Long> get() = Connectivity.networkKey
     override fun observeOnline(): Flow<Boolean> = Connectivity.observe(app)
     override fun isMetered(): Boolean = Connectivity.isMetered(app)
     override val hasTorrentEngine: Boolean = true
@@ -490,82 +507,18 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         }.getOrNull()
     }
 
-    private data class SimilarCatalogSpec(val type: String, val catalogId: String, val extraName: String)
-    private data class AddonCaps(val servesMovieMeta: Boolean, val similarCatalogs: List<SimilarCatalogSpec>)
+    internal data class AddonEndpoint(val baseUrl: String, val query: String?) {
+        fun url(path: String): String = "$baseUrl/${path.trimStart('/')}${query?.let { "?$it" }.orEmpty()}"
+        val cacheKey: String get() = url("manifest.json")
+    }
+
+    internal data class SimilarCatalogSpec(val type: String, val catalogId: String, val extraName: String)
+    internal data class AddonCaps(val servesMovieMeta: Boolean, val similarCatalogs: List<SimilarCatalogSpec>)
 
     private val addonCapsCache = ConcurrentHashMap<String, AddonCaps>()
 
-    private fun manifestRootOf(addonUrl: String): String? =
-        addonUrl.trim()
-            .takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
-            ?.substringBefore("/manifest.json")
-            ?.trimEnd('/')
-            ?.takeIf { it.isNotBlank() }
-
-    private suspend fun discoverAddonCaps(root: String): AddonCaps {
-        addonCapsCache[root]?.let { return it }
-        val body = fetchText("$root/manifest.json", 4_500) ?: return AddonCaps(false, emptyList())
-        val caps = runCatching {
-            val manifest = JSONObject(body)
-            val resources = manifest.optJSONArray("resources")
-            val topTypes = buildSet {
-                val arr = manifest.optJSONArray("types")
-                if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i).lowercase())
-            }
-            var servesMovieMeta = false
-            if (resources != null) {
-                for (i in 0 until resources.length()) {
-                    when (val r = resources.opt(i)) {
-                        is String -> if (r.equals("meta", ignoreCase = true) && (topTypes.isEmpty() || "movie" in topTypes)) {
-                            servesMovieMeta = true
-                        }
-                        is JSONObject -> if (r.optString("name").equals("meta", ignoreCase = true)) {
-                            val rTypes = r.optJSONArray("types")
-                            val hasMovie = if (rTypes == null || rTypes.length() == 0) {
-                                topTypes.isEmpty() || "movie" in topTypes
-                            } else {
-                                (0 until rTypes.length()).any { rTypes.optString(it).equals("movie", ignoreCase = true) }
-                            }
-                            if (hasMovie) servesMovieMeta = true
-                        }
-                    }
-                }
-            }
-            val similarCatalogs = ArrayList<SimilarCatalogSpec>()
-            val catalogs = manifest.optJSONArray("catalogs")
-            if (catalogs != null) {
-                for (i in 0 until catalogs.length()) {
-                    val cat = catalogs.optJSONObject(i) ?: continue
-                    val catType = cat.optString("type").lowercase().ifBlank { continue }
-                    val catId = cat.optString("id").ifBlank { continue }
-                    val catName = cat.optString("name").lowercase()
-                    val extras = cat.optJSONArray("extra")
-                    var extraName: String? = null
-                    if (extras != null) {
-                        for (j in 0 until extras.length()) {
-                            val exName = extras.optJSONObject(j)?.optString("name").orEmpty()
-                            if (exName.equals("similar", ignoreCase = true) ||
-                                exName.equals("recommendations", ignoreCase = true) ||
-                                exName.equals("recommend", ignoreCase = true)
-                            ) {
-                                extraName = exName
-                                break
-                            }
-                        }
-                    }
-                    if (extraName == null && (catId.contains("similar", ignoreCase = true) || catName.contains("similar") || catName.contains("recommend"))) {
-                        extraName = "similar"
-                    }
-                    if (extraName != null) {
-                        similarCatalogs += SimilarCatalogSpec(catType, catId, extraName)
-                    }
-                }
-            }
-            AddonCaps(servesMovieMeta, similarCatalogs)
-        }.getOrDefault(AddonCaps(false, emptyList()))
-        addonCapsCache[root] = caps
-        return caps
-    }
+    private suspend fun discoverAddonCaps(endpoint: AddonEndpoint): AddonCaps =
+        discoverAddonCapsWith(endpoint, addonCapsCache) { url -> fetchText(url, 4_500) }
 
     private fun addonPriorityHint(root: String): Int {
         val low = root.lowercase()
@@ -585,67 +538,65 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
     ): List<SimilarItem> = withContext(Dispatchers.IO) {
         val type = if (kind == "series") "series" else "movie"
         // 1. Dynamically discover similar/recommendation catalogs on ANY installed addon (no hardcoded addon URLs/names).
-        val roots = addonUrls
-            .mapNotNull(::manifestRootOf)
-            .filter { !it.contains("v3-cinemeta.strem.io", ignoreCase = true) }
-            .distinct()
-            .sortedBy(::addonPriorityHint)
+        val endpoints = addonUrls
+            .mapNotNull(::parseAddonEndpoint)
+            .filter { !it.baseUrl.contains("v3-cinemeta.strem.io", ignoreCase = true) }
+            .distinctBy { it.cacheKey }
+            .sortedBy { addonPriorityHint(it.baseUrl) }
             .take(5)
         val encId = URLEncoder.encode(metaId, "UTF-8")
-        for (root in roots) {
-            val caps = discoverAddonCaps(root)
+        for (endpoint in endpoints) {
+            val caps = discoverAddonCaps(endpoint)
             for (spec in caps.similarCatalogs) {
                 if (spec.type != type) continue
-                val body = fetchText("$root/catalog/$type/${spec.catalogId}/${spec.extraName}=$encId.json", 6_500)
+                val body = fetchText(endpoint.url("catalog/$type/${spec.catalogId}/${spec.extraName}=$encId.json"), 6_500)
                 if (!body.isNullOrBlank()) {
                     val parsed = parseCatalogSimilar(body, type, metaId, limit = 24)
                     if (parsed.isNotEmpty()) return@withContext parsed
                 }
             }
         }
-        // 2. Universal zero-key Cinemeta fallback ranked by genre overlap + rating + year closeness.
+        // 2. Universal zero-key Cinemeta fallback ranked by genre overlap + rating + year closeness (multi-genre & top.json fallback).
         val targetGenres = genres.map { it.lowercase() }.toSet()
-        val primaryGenre = genres.firstOrNull()?.takeIf { it.isNotBlank() }
-        val url = if (primaryGenre != null) {
-            "https://v3-cinemeta.strem.io/catalog/$type/top/genre=${URLEncoder.encode(primaryGenre, "UTF-8")}.json"
-        } else {
-            "https://v3-cinemeta.strem.io/catalog/$type/top.json"
-        }
-        val body = fetchText(url, 10_000) ?: return@withContext emptyList()
-        runCatching {
-            val metas = JSONObject(body).optJSONArray("metas") ?: return@runCatching emptyList()
-            data class Scored(val item: SimilarItem, val score: Double)
-            val list = ArrayList<Scored>()
-            for (i in 0 until metas.length()) {
-                val m = metas.optJSONObject(i) ?: continue
-                val id = m.optString("id").takeIf { it.startsWith("tt") && it != metaId } ?: continue
-                val mGenres = m.optJSONArray("genres")
-                var overlap = 0
-                if (mGenres != null) {
-                    for (g in 0 until mGenres.length()) {
-                        if (mGenres.optString(g).lowercase() in targetGenres) overlap++
+        for (url in cinemetaSimilarUrls(type, genres)) {
+            val body = fetchText(url, 10_000) ?: continue
+            val parsed = runCatching {
+                val metas = JSONObject(body).optJSONArray("metas") ?: return@runCatching emptyList()
+                data class Scored(val item: SimilarItem, val score: Double)
+                val list = ArrayList<Scored>()
+                for (i in 0 until metas.length()) {
+                    val m = metas.optJSONObject(i) ?: continue
+                    val id = m.optString("id").takeIf { it.startsWith("tt") && it != metaId } ?: continue
+                    val mGenres = m.optJSONArray("genres")
+                    var overlap = 0
+                    if (mGenres != null) {
+                        for (g in 0 until mGenres.length()) {
+                            if (mGenres.optString(g).lowercase() in targetGenres) overlap++
+                        }
                     }
+                    val ratingStr = m.optString("imdbRating").takeIf { it.isNotBlank() }
+                    val rating = ratingStr?.toDoubleOrNull() ?: 6.0
+                    val yrStr = m.optString("releaseInfo").take(4).takeIf { it.isNotBlank() }
+                    val yr = yrStr?.toIntOrNull()
+                    val yearBonus = if (year != null && yr != null) (12 - kotlin.math.abs(year - yr)).coerceAtLeast(0) * 0.25 else 0.0
+                    val score = overlap * 10.0 + rating + yearBonus
+                    list += Scored(
+                        SimilarItem(
+                            id = id,
+                            kind = m.optString("type").ifBlank { type },
+                            name = m.optString("name").ifBlank { id },
+                            poster = m.optString("poster").takeIf { it.startsWith("http") },
+                            year = yrStr,
+                            rating = ratingStr,
+                        ),
+                        score,
+                    )
                 }
-                val ratingStr = m.optString("imdbRating").takeIf { it.isNotBlank() }
-                val rating = ratingStr?.toDoubleOrNull() ?: 6.0
-                val yrStr = m.optString("releaseInfo").take(4).takeIf { it.isNotBlank() }
-                val yr = yrStr?.toIntOrNull()
-                val yearBonus = if (year != null && yr != null) (12 - kotlin.math.abs(year - yr)).coerceAtLeast(0) * 0.25 else 0.0
-                val score = overlap * 10.0 + rating + yearBonus
-                list += Scored(
-                    SimilarItem(
-                        id = id,
-                        kind = m.optString("type").ifBlank { type },
-                        name = m.optString("name").ifBlank { id },
-                        poster = m.optString("poster").takeIf { it.startsWith("http") },
-                        year = yrStr,
-                        rating = ratingStr,
-                    ),
-                    score,
-                )
-            }
-            list.sortedByDescending { it.score }.take(24).map { it.item }
-        }.getOrDefault(emptyList())
+                list.sortedByDescending { it.score }.take(24).map { it.item }
+            }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return@withContext parsed
+        }
+        emptyList()
     }
 
     private fun parseCatalogSimilar(body: String, fallbackType: String, excludeId: String, limit: Int): List<SimilarItem> =
@@ -679,18 +630,18 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         val movies = LinkedHashMap<String, CollectionMovie>()
 
         // 1. Dynamically query ANY installed addon that serves movie metadata (prioritizing metadata addons first).
-        val metaRoots = addonUrls
-            .mapNotNull(::manifestRootOf)
-            .filter { !it.contains("v3-cinemeta.strem.io", ignoreCase = true) }
-            .distinct()
-            .sortedBy(::addonPriorityHint)
+        val metaEndpoints = addonUrls
+            .mapNotNull(::parseAddonEndpoint)
+            .filter { !it.baseUrl.contains("v3-cinemeta.strem.io", ignoreCase = true) }
+            .distinctBy { it.cacheKey }
+            .sortedBy { addonPriorityHint(it.baseUrl) }
             .take(5)
         var probed = 0
-        for (root in metaRoots) {
+        for (endpoint in metaEndpoints) {
             if (authoritativeParts || probed >= 3) break
-            if (!discoverAddonCaps(root).servesMovieMeta) continue
+            if (!discoverAddonCaps(endpoint).servesMovieMeta) continue
             probed++
-            val body = fetchText("$root/meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json", 5_500) ?: continue
+            val body = fetchText(endpoint.url("meta/movie/${URLEncoder.encode(metaId, "UTF-8")}.json"), 5_500) ?: continue
             runCatching {
                 val meta = JSONObject(body).optJSONObject("meta") ?: return@runCatching
                 val colObj = meta.optJSONObject("belongs_to_collection") ?: meta.optJSONObject("collection")
@@ -874,7 +825,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
         if (cleanTarget.isEmpty() || cleanTarget.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
             return@withContext "Invalid destination path."
         }
-        if (cleanSource.equals(cleanTarget, ignoreCase = true)) return@withContext null
+        if (cleanSource == cleanTarget) return@withContext null
+        val isCaseOnlyRename = cleanSource.equals(cleanTarget, ignoreCase = true)
 
         if (root.startsWith("content://")) {
             val resolver = app.contentResolver
@@ -884,7 +836,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             val dstName = cleanTarget.substringAfterLast('/')
             val srcDirParts = cleanSource.split('/').dropLast(1)
             try {
-                fun findChild(parentUri: Uri, name: String): Pair<Uri, String>? {
+                fun findChild(parentUri: Uri, name: String): Triple<Uri, String, String>? {
                     val parentId = DocumentsContract.getDocumentId(parentUri)
                     val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootUri, parentId)
                     val cols = arrayOf(
@@ -898,7 +850,7 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
                             val display = c.getString(1) ?: continue
                             if (display.equals(name, ignoreCase = true)) {
                                 val doc = DocumentsContract.buildDocumentUriUsingTree(rootUri, id)
-                                return doc to c.getString(2).orEmpty()
+                                return Triple(doc, c.getString(2).orEmpty(), display)
                             }
                         }
                     }
@@ -909,7 +861,13 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
                     for (segment in parts) {
                         val existing = findChild(cur, segment)
                         cur = when {
-                            existing != null && existing.second == DocumentsContract.Document.MIME_TYPE_DIR -> existing.first
+                            existing != null && existing.second == DocumentsContract.Document.MIME_TYPE_DIR -> {
+                                if (create && existing.third != segment) {
+                                    runCatching { DocumentsContract.renameDocument(resolver, existing.first, segment) }.getOrNull() ?: existing.first
+                                } else {
+                                    existing.first
+                                }
+                            }
                             existing != null -> return null
                             !create -> return null
                             else -> DocumentsContract.createDocument(resolver, cur, DocumentsContract.Document.MIME_TYPE_DIR, segment)
@@ -921,10 +879,19 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
 
                 val dstParent = ensureDir(dstDirParts, create = true)
                     ?: return@withContext "Could not create destination folder. Re-add this folder with write access."
-                if (findChild(dstParent, dstName) != null) {
+                val srcParent = ensureDir(srcDirParts, create = false) ?: rootUri
+                val sameParent = DocumentsContract.getDocumentId(srcParent) == DocumentsContract.getDocumentId(dstParent)
+                if (!sameParent && findChild(dstParent, dstName) != null) {
                     return@withContext "Destination already exists."
                 }
-                val srcParent = ensureDir(srcDirParts, create = false) ?: rootUri
+                if (sameParent) {
+                    if (!isCaseOnlyRename && findChild(dstParent, dstName) != null) {
+                        return@withContext "Destination already exists."
+                    }
+                    val renamed = runCatching { DocumentsContract.renameDocument(resolver, srcUri, dstName) }.getOrNull()
+                        ?: return@withContext "Could not rename file to $dstName."
+                    return@withContext null
+                }
                 val movedUri = runCatching {
                     DocumentsContract.moveDocument(resolver, srcUri, srcParent, dstParent)
                 }.getOrNull()
@@ -934,7 +901,8 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
                             ?.use { if (it.moveToFirst()) it.getString(0) else null }
                     }.getOrNull()
                     if (currentName != null && currentName != dstName) {
-                        runCatching { DocumentsContract.renameDocument(resolver, movedUri, dstName) }
+                        val renamed = runCatching { DocumentsContract.renameDocument(resolver, movedUri, dstName) }.getOrNull()
+                            ?: return@withContext "Moved file, but could not rename to $dstName."
                     }
                     return@withContext null
                 }
@@ -971,10 +939,16 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             val src = File(sourceUri)
             val dst = File(base, cleanTarget)
             if (!src.isFile) return@withContext "Source file is missing."
-            if (dst.exists()) return@withContext "Destination already exists."
+            if (!isCaseOnlyRename && dst.exists()) return@withContext "Destination already exists."
             val parent = dst.parentFile ?: return@withContext "Invalid destination folder."
             if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
                 return@withContext "Could not create folder ${parent.name}."
+            }
+            if (isCaseOnlyRename && runCatching { src.canonicalPath == dst.canonicalPath }.getOrDefault(false)) {
+                val tmp = File(parent, ".rename_${System.nanoTime()}_${dst.name}")
+                if (src.renameTo(tmp) && tmp.renameTo(dst)) return@withContext null
+                runCatching { if (tmp.exists() && !src.exists()) tmp.renameTo(src) }
+                return@withContext "Could not rename file to ${dst.name}."
             }
             if (src.renameTo(dst)) return@withContext null
             // Cross-filesystem fallback: copy to temp .part, verify length, rename, then delete src.
@@ -1337,6 +1311,230 @@ class AndroidPlatform(private val app: Application) : AppPlatform {
             libraryRoots = library.roots(),
         )
     }
+
+    internal companion object {
+        private val MANIFEST_SUFFIX = Regex("""/manifest\.json$""", RegexOption.IGNORE_CASE)
+
+        internal fun parseAddonEndpoint(addonUrl: String): AddonEndpoint? {
+            val trimmed = addonUrl.trim().substringBefore('#')
+            if (!trimmed.startsWith("https://", ignoreCase = true) && !trimmed.startsWith("http://", ignoreCase = true)) {
+                return null
+            }
+            val pathPart = trimmed.substringBefore('?')
+            val query = trimmed.substringAfter('?', "").takeIf { it.isNotBlank() }
+            val baseUrl = pathPart.trimEnd('/').replace(MANIFEST_SUFFIX, "").trimEnd('/')
+            if (baseUrl.isBlank() || baseUrl.equals("https:/", ignoreCase = true) || baseUrl.equals("http:/", ignoreCase = true)) {
+                return null
+            }
+            return AddonEndpoint(baseUrl = baseUrl, query = query)
+        }
+
+        private fun parseSimpleJson(src: String): Any? {
+            var i = 0
+            fun skipWs() {
+                while (i < src.length && src[i].isWhitespace()) i++
+            }
+            fun parseString(): String {
+                i++ // skip opening '"'
+                val sb = StringBuilder()
+                while (i < src.length) {
+                    val ch = src[i++]
+                    when (ch) {
+                        '"' -> return sb.toString()
+                        '\\' -> {
+                            if (i >= src.length) throw IllegalArgumentException("eof")
+                            when (val esc = src[i++]) {
+                                '"', '\\', '/' -> sb.append(esc)
+                                'b' -> sb.append('\b')
+                                'f' -> sb.append('\u000C')
+                                'n' -> sb.append('\n')
+                                'r' -> sb.append('\r')
+                                't' -> sb.append('\t')
+                                'u' -> {
+                                    if (i + 4 > src.length) throw IllegalArgumentException("unicode")
+                                    sb.append(src.substring(i, i + 4).toInt(16).toChar())
+                                    i += 4
+                                }
+                                else -> sb.append(esc)
+                            }
+                        }
+                        else -> sb.append(ch)
+                    }
+                }
+                throw IllegalArgumentException("unterminated string")
+            }
+            fun parseValue(): Any? {
+                skipWs()
+                if (i >= src.length) throw IllegalArgumentException("eof")
+                return when (src[i]) {
+                    '{' -> {
+                        i++
+                        val map = LinkedHashMap<String, Any?>()
+                        skipWs()
+                        if (i < src.length && src[i] == '}') { i++; return map }
+                        while (true) {
+                            skipWs()
+                            if (i >= src.length || src[i] != '"') throw IllegalArgumentException("expected key")
+                            val k = parseString()
+                            skipWs()
+                            if (i >= src.length || src[i] != ':') throw IllegalArgumentException("expected ':'")
+                            i++
+                            map[k] = parseValue()
+                            skipWs()
+                            if (i < src.length && src[i] == ',') { i++; continue }
+                            if (i < src.length && src[i] == '}') { i++; return map }
+                            throw IllegalArgumentException("expected ',' or '}'")
+                        }
+                    }
+                    '[' -> {
+                        i++
+                        val list = ArrayList<Any?>()
+                        skipWs()
+                        if (i < src.length && src[i] == ']') { i++; return list }
+                        while (true) {
+                            list.add(parseValue())
+                            skipWs()
+                            if (i < src.length && src[i] == ',') { i++; continue }
+                            if (i < src.length && src[i] == ']') { i++; return list }
+                            throw IllegalArgumentException("expected ',' or ']'")
+                        }
+                    }
+                    '"' -> parseString()
+                    't' -> if (src.startsWith("true", i)) { i += 4; true } else throw IllegalArgumentException("literal")
+                    'f' -> if (src.startsWith("false", i)) { i += 5; false } else throw IllegalArgumentException("literal")
+                    'n' -> if (src.startsWith("null", i)) { i += 4; null } else throw IllegalArgumentException("literal")
+                    else -> {
+                        val start = i
+                        while (i < src.length && src[i] !in charArrayOf(',', '}', ']', ' ', '\t', '\r', '\n')) i++
+                        val numStr = src.substring(start, i)
+                        numStr.toDoubleOrNull() ?: throw IllegalArgumentException("token: $numStr")
+                    }
+                }
+            }
+            val parsed = parseValue()
+            skipWs()
+            if (i != src.length) throw IllegalArgumentException("trailing data")
+            return parsed
+        }
+
+        internal fun parseAddonCaps(body: String): AddonCaps? = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            val manifest = parseSimpleJson(body) as? Map<String, Any?> ?: return@runCatching null
+            val hasManifestShape = "id" in manifest || "resources" in manifest || "catalogs" in manifest
+            if (!hasManifestShape) return@runCatching null
+            val topTypes = (manifest["types"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.lowercase() }
+                ?.toSet()
+                .orEmpty()
+            var servesMovieMeta = false
+            val resources = manifest["resources"] as? List<*>
+            if (resources != null) {
+                for (r in resources) {
+                    when (r) {
+                        is String -> if (r.equals("meta", ignoreCase = true) && (topTypes.isEmpty() || "movie" in topTypes)) {
+                            servesMovieMeta = true
+                        }
+                        is Map<*, *> -> {
+                            val rName = r["name"] as? String ?: ""
+                            if (rName.equals("meta", ignoreCase = true)) {
+                                val rTypes = (r["types"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                                val hasMovie = if (rTypes.isEmpty()) {
+                                    topTypes.isEmpty() || "movie" in topTypes
+                                } else {
+                                    rTypes.any { it.equals("movie", ignoreCase = true) }
+                                }
+                                if (hasMovie) servesMovieMeta = true
+                            }
+                        }
+                    }
+                }
+            }
+            val similarCatalogs = ArrayList<SimilarCatalogSpec>()
+            val catalogs = manifest["catalogs"] as? List<*>
+            if (catalogs != null) {
+                for (entry in catalogs) {
+                    val cat = entry as? Map<*, *> ?: continue
+                    val catType = (cat["type"] as? String)?.lowercase()?.ifBlank { null } ?: continue
+                    val catId = (cat["id"] as? String)?.ifBlank { null } ?: continue
+                    val catName = (cat["name"] as? String).orEmpty().lowercase()
+                    val isSimilarNamed = catId.contains("similar", ignoreCase = true) ||
+                        catName.contains("similar") ||
+                        catName.contains("recommend")
+                    val extras = cat["extra"] as? List<*>
+                    var extraName: String? = null
+                    if (extras != null) {
+                        for (j in extras) {
+                            val exName = ((j as? Map<*, *>)?.get("name") as? String).orEmpty()
+                            if (exName.equals("similar", ignoreCase = true) ||
+                                exName.equals("recommendations", ignoreCase = true) ||
+                                exName.equals("recommend", ignoreCase = true) ||
+                                (isSimilarNamed && exName.equals("id", ignoreCase = true))
+                            ) {
+                                extraName = exName
+                                break
+                            }
+                        }
+                    }
+                    if (extraName == null) {
+                        val extraSupported = cat["extraSupported"] as? List<*>
+                        if (extraSupported != null) {
+                            for (j in extraSupported) {
+                                val exName = j as? String ?: continue
+                                if (exName.equals("similar", ignoreCase = true) ||
+                                    exName.equals("recommendations", ignoreCase = true) ||
+                                    exName.equals("recommend", ignoreCase = true) ||
+                                    (isSimilarNamed && exName.equals("id", ignoreCase = true))
+                                ) {
+                                    extraName = exName
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (extraName != null) {
+                        similarCatalogs += SimilarCatalogSpec(catType, catId, extraName)
+                    }
+                }
+            }
+            AddonCaps(servesMovieMeta, similarCatalogs)
+        }.getOrNull()
+
+        internal suspend fun discoverAddonCapsWith(
+            endpoint: AddonEndpoint,
+            cache: MutableMap<String, AddonCaps>,
+            fetch: suspend (String) -> String?,
+        ): AddonCaps {
+            cache[endpoint.cacheKey]?.let { return it }
+            val body = fetch(endpoint.url("manifest.json")) ?: return AddonCaps(false, emptyList())
+            val caps = parseAddonCaps(body) ?: return AddonCaps(false, emptyList())
+            cache[endpoint.cacheKey] = caps
+            return caps
+        }
+
+        internal fun cinemetaSimilarUrls(type: String, genres: List<String>): List<String> {
+            val urls = LinkedHashSet<String>()
+            val candidates = ArrayList<String>()
+            for (raw in genres) {
+                val g = raw.trim()
+                if (g.isEmpty()) continue
+                candidates += g
+                when (g.lowercase()) {
+                    "science fiction" -> candidates += "Sci-Fi"
+                    "sci-fi & fantasy" -> { candidates += "Sci-Fi"; candidates += "Fantasy" }
+                    "action & adventure" -> { candidates += "Action"; candidates += "Adventure" }
+                    "war & politics" -> candidates += "War"
+                }
+                if ('&' in g || '/' in g) {
+                    g.split('&', '/').map { it.trim() }.filter { it.isNotEmpty() }.forEach { candidates += it }
+                }
+            }
+            for (g in candidates.distinct()) {
+                urls += "https://v3-cinemeta.strem.io/catalog/$type/top/genre=${URLEncoder.encode(g, "UTF-8")}.json"
+            }
+            urls += "https://v3-cinemeta.strem.io/catalog/$type/top.json"
+            return urls.toList()
+        }
+    }
 }
 
 /** Android SharedPreferences as the shared [KeyValueStore]. */
@@ -1349,5 +1547,13 @@ class SharedPrefsStore(context: Context, name: String) : KeyValueStore {
     override fun getBoolean(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
     override fun putBoolean(key: String, value: Boolean) {
         prefs.edit().putBoolean(key, value).apply()
+    }
+    override fun clearKeysWithPrefix(prefix: String) {
+        val keys = prefs.all.keys.filter { it.startsWith(prefix) }
+        if (keys.isEmpty()) return
+        prefs.edit().apply { keys.forEach(::remove) }.apply()
+    }
+    override fun clearAll() {
+        prefs.edit().clear().apply()
     }
 }

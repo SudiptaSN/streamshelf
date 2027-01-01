@@ -27,7 +27,7 @@ import kotlinx.coroutines.selects.select
 /** What [NextUp] asks the core and the platform for ([CoreNextUpSource]). */
 interface NextUpSource {
     /** The episodes of a title. Null: not known. */
-    suspend fun episodes(kind: String, metaId: String): EpisodeList?
+    suspend fun episodes(kind: String, metaId: String, title: String = ""): EpisodeList?
 
     /** The finished download of a video, if its file is still on the device. */
     suspend fun download(metaId: String, videoId: String): String?
@@ -448,7 +448,7 @@ class NextUp(
         val request = request ?: return
         if (episodes?.complete == true || loading?.isActive == true) return
         loading = scope.launch {
-            val list = orNull { source.episodes(request.kind, request.metaId) } ?: return@launch
+            val list = orNull { source.episodes(request.kind, request.metaId, request.title) } ?: return@launch
             episodes = list
             findNext()
         }
@@ -639,7 +639,7 @@ class NextUp(
         const val SEARCH_AGAIN_MS = 15_000L
 
         /** How long the user waits for a stream that is not there yet before they get the list. */
-        const val PATIENCE_MS = 25_000L
+        const val PATIENCE_MS = 35_000L
 
         const val TRY_AGAIN_MS = 2_000L
         const val MAX_TRIES = 3

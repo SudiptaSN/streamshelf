@@ -640,9 +640,29 @@ impl Offline {
         let mut changed = false;
         let mut present = HashSet::new();
         let mut known = HashSet::new();
-        let looked: Vec<(Place, Vec<info::Found>)> = self.places().into_iter().map(|p| { let found = info::scan(&p); (p, found) }).collect();
+        let prev_present = self.present().clone();
+        let places = self.places();
+        let mut unavailable_picked = Vec::new();
+        let mut looked: Vec<(Place, Vec<info::Found>)> = Vec::with_capacity(places.len());
+        for p in places {
+            if matches!(p, Place::Picked { .. }) && p.list("").is_none() {
+                unavailable_picked.push(p);
+                continue;
+            }
+            let found = info::scan(&p);
+            looked.push((p, found));
+        }
         for (place, found) in &looked {
             present.extend(found.iter().map(|f| place.address(&f.file)).filter(|a| place::is_picked(a)));
+        }
+        // Grace period for temporarily unmounted / permission-revoked SAF roots (`P2-DIR-02`):
+        // never drop or hide rows belonging to a picked root while `place.list("")` is `None`.
+        if !unavailable_picked.is_empty() {
+            for addr in prev_present.iter().chain(rows.iter().filter_map(|r| r.file_path.as_ref())) {
+                if place::is_picked(addr) && unavailable_picked.iter().any(|p| p.rel_of(addr).is_some()) {
+                    present.insert(addr.clone());
+                }
+            }
         }
         self.find_unlisted(&rows, &mut present);
         *self.present() = present;

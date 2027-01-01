@@ -1,6 +1,6 @@
 package io.github.sudiptasn.streamshelf.ui.detail
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,10 +31,13 @@ import io.github.sudiptasn.streamshelf.ui.common.Blank
 import io.github.sudiptasn.streamshelf.ui.common.BlankLine
 import io.github.sudiptasn.streamshelf.ui.common.Button
 import io.github.sudiptasn.streamshelf.ui.common.PageSide
+import io.github.sudiptasn.streamshelf.ui.common.RowAction
+import io.github.sudiptasn.streamshelf.ui.common.RowMenuPopup
 import io.github.sudiptasn.streamshelf.ui.common.TextScale
 import io.github.sudiptasn.streamshelf.ui.common.fittingTextScale
 import io.github.sudiptasn.streamshelf.ui.common.markIn
 import io.github.sudiptasn.streamshelf.ui.common.onTv
+import io.github.sudiptasn.streamshelf.ui.common.rememberRowMenu
 import io.github.sudiptasn.streamshelf.ui.common.shade
 import io.github.sudiptasn.streamshelf.ui.common.windowDp
 import io.github.sudiptasn.streamshelf.ui.icons.Download
@@ -72,6 +75,7 @@ internal class TitleAction(
     /** What a tap does, for a screen reader. */
     val does: String? = null,
     val enabled: Boolean = true,
+    val menu: List<RowAction> = emptyList(),
     val icon: @Composable () -> Unit,
     val onClick: () -> Unit,
 ) {
@@ -79,8 +83,8 @@ internal class TitleAction(
     val words: String get() = if (label == "Streams") "Other versions" else label
 
     constructor(
-        label: String, icon: ImageVector, color: Color = Palette.TextDim, spoken: String? = null, state: String? = null, does: String? = null, enabled: Boolean = true, onClick: () -> Unit,
-    ) : this(label, color, spoken, state, does, enabled, { Icon(icon, contentDescription = null, tint = if (onTv) shade(Stage.Paper) else color, modifier = Modifier.size(24.dp)) }, onClick)
+        label: String, icon: ImageVector, color: Color = Palette.TextDim, spoken: String? = null, state: String? = null, does: String? = null, enabled: Boolean = true, menu: List<RowAction> = emptyList(), onClick: () -> Unit,
+    ) : this(label, color, spoken, state, does, enabled, menu, { Icon(icon, contentDescription = null, tint = if (onTv) shade(Stage.Paper) else color, modifier = Modifier.size(24.dp)) }, onClick)
 }
 
 @Composable
@@ -93,13 +97,24 @@ internal fun TitleActions(actions: List<TitleAction>, modifier: Modifier = Modif
     Row(modifier.fillMaxWidth().padding(horizontal = if (onTv) PageSide else 12.dp).height(RowHeight)) {
         TextScale(scale) {
             actions.forEach { action ->
+                val rowMenu = rememberRowMenu(action.menu)
                 Column(
                     Modifier.width(place).height(RowHeight).clip(MaterialTheme.shapes.medium)
-                        .clickable(interactionSource = null, indication = markIn(MaterialTheme.shapes.medium), enabled = action.enabled, role = Role.Button, onClickLabel = action.does, onClick = action.onClick)
+                        .combinedClickable(
+                            interactionSource = null,
+                            indication = markIn(MaterialTheme.shapes.medium),
+                            enabled = action.enabled,
+                            role = Role.Button,
+                            onClickLabel = action.does,
+                            onLongClickLabel = rowMenu.actions.singleOrNull()?.label ?: if (rowMenu.actions.isEmpty()) null else "More",
+                            onLongClick = if (rowMenu.actions.isEmpty()) null else ({ rowMenu.open = true }),
+                            onClick = action.onClick,
+                        )
                         .semantics { action.state?.let { stateDescription = it } },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 ) {
+                    RowMenuPopup(rowMenu)
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { action.icon() }
                     Text(
                         action.label, style = MaterialTheme.typography.labelSmall, color = action.color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
@@ -111,19 +126,25 @@ internal fun TitleActions(actions: List<TitleAction>, modifier: Modifier = Modif
     }
 }
 
-/** The film's download: starts it, says how far it is, and leads to it. */
-internal fun downloadAction(arrow: ArrowState, onDownload: () -> Unit, onRetry: () -> Unit, onResume: () -> Unit, onShow: () -> Unit): TitleAction = when (arrow) {
+/** The film's download: starts it, toggles pause/resume/retry on press, or opens downloads when done. */
+internal fun downloadAction(
+    arrow: ArrowState,
+    onDownload: () -> Unit,
+    onPress: () -> Unit,
+    onShow: () -> Unit,
+    menu: List<RowAction> = emptyList(),
+): TitleAction = when (arrow) {
     ArrowState.Idle -> TitleAction("Download", Icons.Rounded.Download, onClick = onDownload)
     ArrowState.Starting -> TitleAction(
         "Download", state = "Finding a stream", enabled = false,
         icon = { CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp), color = Palette.Amber) }, onClick = {},
     )
-    ArrowState.Queued -> TitleAction("Queued", Icons.Rounded.Schedule, does = "Show the downloads", onClick = onShow)
+    ArrowState.Queued -> TitleAction("Queued", Icons.Rounded.Schedule, does = "Pause the download", menu = menu, onClick = onPress)
     is ArrowState.Running -> TitleAction(
-        "${(arrow.progress * 100).toInt()}%", Palette.Amber, state = "Downloading", does = "Show the downloads", icon = { Ring(arrow.progress, Palette.Amber, 22.dp) }, onClick = onShow,
+        "${(arrow.progress * 100).toInt()}%", Palette.Amber, state = "Downloading", does = "Pause the download", menu = menu, icon = { Ring(arrow.progress, Palette.Amber, 22.dp) }, onClick = onPress,
     )
-    is ArrowState.Paused -> TitleAction("Paused", Icons.Rounded.Pause, does = "Resume the download", onClick = onResume)
-    ArrowState.Failed -> TitleAction("Failed", Icons.Rounded.Refresh, Palette.Rose, does = "Retry the download", onClick = onRetry)
+    is ArrowState.Paused -> TitleAction("Paused", Icons.Rounded.Pause, does = "Resume the download", menu = menu, onClick = onPress)
+    ArrowState.Failed -> TitleAction("Failed", Icons.Rounded.Refresh, Palette.Rose, does = "Retry the download", menu = menu, onClick = onPress)
     ArrowState.Done -> TitleAction("Saved", Icons.Rounded.DownloadDone, Palette.Mint, state = "Downloaded", does = "Show the downloads", onClick = onShow)
 }
 

@@ -36,7 +36,7 @@ const RETRIES: u32 = 5;
 
 pub(super) fn fastdl_settings(opts: &DownloadEngineOptions) -> Settings {
     let mode = if opts.auto_tune {
-        Mode::Auto
+        Mode::InOrder { files: 3, connections: 12 }
     } else {
         Mode::Fixed {
             parallel: opts.parallel_files.clamp(1, 16) as usize,
@@ -130,6 +130,8 @@ struct Live {
 
 struct Entry {
     id: String,
+    /// When its title's turn is (`Row::turn`).
+    turn: i64,
     /// The profiles that have it, as in the database (`Db::profiles_of`).
     profiles: Vec<String>,
     meta: MetaSnapshot,
@@ -178,6 +180,7 @@ impl Entry {
     fn new(id: String, meta: MetaSnapshot, stream: StreamItem) -> Entry {
         Entry {
             id,
+            turn: i64::MAX,
             profiles: Vec::new(),
             meta,
             stream,
@@ -199,6 +202,12 @@ impl Entry {
             saved_at: None,
             samples: VecDeque::new(),
         }
+    }
+
+    /// Titles in the order they were asked for; the episodes of one as they are watched, specials last.
+    fn place(&self) -> (i64, bool, i32, i32) {
+        let season = self.meta.season.unwrap_or(0);
+        (self.turn, season == 0, season, self.meta.episode.unwrap_or(0))
     }
 
     fn is_of(&self, who: &str) -> bool {
@@ -247,6 +256,8 @@ pub(super) struct State {
     unsent: bool,
     /// The connectivity `apply_online` last saw (it acts on the change to "online").
     online: bool,
+    /// The order the engine was last told.
+    order: Vec<ItemId>,
 }
 
 /// What `finalize` needs of an entry (it runs without the state lock).
@@ -257,8 +268,12 @@ struct FinalizeJob {
     /// The size and file name the addon named for the stream.
     size_hint: Option<i64>,
     filename: Option<String>,
+    /// First safe non-metadata line of `StreamItem::description`, used as filename fallback.
+    description: Option<String>,
     /// Multi-segment relative path for torrent packs (preserves pack structure & filename untouched).
     pack_path: Option<String>,
+    /// False for single-file `"External Torrent"` picks so `.packpath` never bypasses `Shows/`/`Movies/`.
+    use_pack_path: bool,
     /// `StreamItem::binge_group` of the stream.
     group: Option<String>,
 }
@@ -322,12 +337,46 @@ fn non_empty(s: String) -> Option<String> {
     (!s.trim().is_empty()).then_some(s)
 }
 
+fn safe_desc_filename_line(raw: Option<&str>) -> Option<String> {
+    let mut fallback: Option<String> = None;
+    for raw_line in raw?.lines() {
+        let cleaned = clean(raw_line);
+        let line = cleaned.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("://") || lower.contains("magnet:") || lower.contains("token=") {
+            continue;
+        }
+        if line.chars().any(|c| matches!(c, '💾' | '👤' | '⚙' | '🌐' | '🔊' | '💬' | '⚡')) {
+            continue;
+        }
+        let capped: String = line.chars().take(140).collect();
+        let trimmed = capped.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if paths::extension_of(trimmed).is_some() {
+            return Some(trimmed.to_string());
+        }
+        if fallback.is_none()
+            && !trimmed.contains('•')
+            && !trimmed.contains('·')
+            && !(trimmed.len() < 24 && size_at(trimmed).is_some())
+        {
+            fallback = Some(trimmed.to_string());
+        }
+    }
+    fallback
+}
+
 /// The finished file in a staging folder: the largest file that is not a partial download.
 fn finished_file(dir: &Path) -> Option<PathBuf> {
     let mut best: Option<(u64, PathBuf)> = None;
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().to_lowercase();
-        if name.ends_with(".part") || name.ends_with(".meta") || name.ends_with(".tmp") || name.ends_with(".packpath") {
+        if name.ends_with(".part") || name.ends_with(".meta") || name.ends_with(".tmp") || name.ends_with(".packpath") || name.ends_with(".nopack") {
             continue;
         }
         let Ok(md) = e.metadata() else { continue };
@@ -435,17 +484,23 @@ fn move_into_library(offline: &Offline, staging: &Path, job: &FinalizeJob, recor
         return Err(PLACEHOLDER.to_string());
     }
     let ext = paths::pick_extension(&name, job.filename.as_deref());
-    let staged_pack = std::fs::read_to_string(staging.join(".packpath")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    let rel = paths::rel_target_with_source(
+    let staged_pack = if job.use_pack_path {
+        std::fs::read_to_string(staging.join(".packpath")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let desc_hint = safe_desc_filename_line(job.description.as_deref());
+    let rel = paths::rel_target_with_hints(
         &job.meta,
         &ext,
-        staged_pack.as_deref().or(job.pack_path.as_deref()),
-        job.filename.as_deref(),
+        if job.use_pack_path { staged_pack.as_deref().or(job.pack_path.as_deref()) } else { None },
+        &[job.filename.as_deref(), desc_hint.as_deref()],
         &name,
     );
     let res = offline.put_finished_at(&file, &job.meta, &rel, record);
     if res.is_ok() {
         let _ = std::fs::remove_file(staging.join(".packpath"));
+        let _ = std::fs::remove_file(staging.join(".nopack"));
     }
     res
 }
@@ -522,7 +577,8 @@ impl Downloads {
             external,
             links,
             torrents,
-            state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true }),
+            server: tokio::sync::OnceCell::new(),
+            state: Mutex::new(State { entries: Vec::new(), last_emit: Instant::now(), unsent: false, online: true, order: Vec::new() }),
             wake: tokio::sync::Notify::new(),
             emit_gate: Mutex::new(()),
             stopped: std::sync::atomic::AtomicBool::new(false),
@@ -628,6 +684,7 @@ impl Downloads {
                 }
             }
             let mut e = Entry::new(row.id, row.meta, stream);
+            e.turn = st.entries.iter().find(|o| o.meta.meta_id == e.meta.meta_id).map_or(row.turn, |o| o.turn);
             self.read_profiles(&mut e);
             e.others = stored::others_from_json(&row.stream_json).into();
             // How far it was: shown until its transfer runs again (a paused one: until resumed).
@@ -659,6 +716,17 @@ impl Downloads {
                 }
             }
             st.entries.push(e);
+        }
+        self.put_in_order(&mut st);
+    }
+
+    /// The queue is in the order in which it is worked on, and the engine knows it.
+    fn put_in_order(&self, st: &mut State) {
+        st.entries.sort_by_key(Entry::place);
+        let order: Vec<ItemId> = st.entries.iter().filter_map(|e| e.mid).collect();
+        if order != st.order {
+            self.manager.set_order(&order);
+            st.order = order;
         }
     }
 
@@ -709,6 +777,9 @@ impl Downloads {
         if let Err(err) = std::fs::create_dir_all(&dir) {
             e.phase = Phase::Failed(format!("Cannot create the download folder: {err}"));
             return;
+        }
+        if torrent && e.stream.addon_name == "External Torrent" {
+            let _ = std::fs::write(dir.join(".nopack"), b"1");
         }
         let headers = stored::link_headers(&e.stream);
         match self.manager.add(&e.id, &link, &dir, &headers) {
@@ -862,6 +933,7 @@ impl Downloads {
             let mut st = self.lock();
             st.last_emit = Instant::now();
             st.unsent = false;
+            self.put_in_order(&mut st);
             self.items_of(&mut st, Some(&self.ctx.who()))
         };
         self.ctx.emit(CoreEvent::DownloadsChanged { items });
@@ -974,9 +1046,12 @@ impl Downloads {
             let mut e = Entry::new(id.clone(), meta.clone(), stream);
             self.read_profiles(&mut e);
             e.others = others;
+            let title = st.entries.iter().find(|o| o.meta.meta_id == e.meta.meta_id).map(|o| o.turn);
+            e.turn = title.unwrap_or_else(|| st.entries.iter().map(|o| o.turn).max().unwrap_or(0) + 1);
             self.enqueue(&mut e);
             self.persist(&e);
             st.entries.push(e);
+            self.put_in_order(&mut st);
             break id;
         };
         // Poster and the episode's thumbnail, for the offline library.
@@ -1237,6 +1312,9 @@ impl Downloads {
             }
         };
         let Some(e) = removed else { return self.emit() };
+        if let Some(srv) = self.server.get() {
+            srv.unregister(&e.id);
+        }
         if let Some(mid) = e.mid {
             self.manager.remove(&[mid], true);
         }
@@ -1443,25 +1521,25 @@ impl Downloads {
                         e.samples.clear();
                         e.live.speed = 0;
                         e.live.note = None;
-                        let pack_path = e
-                            .stream
-                            .filename
-                            .as_deref()
-                            .filter(|f| f.contains('/') || f.contains('\\'))
-                            .or_else(|| {
-                                (e.stream.addon_name == "External Torrent")
-                                    .then_some(e.stream.description.as_deref())
-                                    .flatten()
-                                    .filter(|d| d.contains('/') || d.contains('\\'))
-                            })
-                            .map(str::to_owned);
+                        let use_pack_path = e.stream.addon_name != "External Torrent";
+                        let pack_path = if use_pack_path {
+                            e.stream
+                                .filename
+                                .as_deref()
+                                .filter(|f| f.contains('/') || f.contains('\\'))
+                                .map(str::to_owned)
+                        } else {
+                            None
+                        };
                         finished.push(FinalizeJob {
                             id: e.id.clone(),
                             meta: e.meta.clone(),
                             mid: e.mid,
                             size_hint: expected_size(&e.stream, v.progress.size().unwrap_or(received)),
                             filename: e.stream.filename.clone(),
+                            description: safe_desc_filename_line(e.stream.description.as_deref()),
                             pack_path,
+                            use_pack_path,
                             group: e.stream.binge_group.clone(),
                         });
                         changed = true;
@@ -1695,6 +1773,9 @@ impl Downloads {
                         }
                     }
                     e.stream = s;
+                    if let Some(srv) = self.server.get() {
+                        srv.update_stream(&e.id, e.stream.clone());
+                    }
                     e.refetch_bytes = Some(e.live.downloaded);
                     // The failed item in the Manager takes the fresh link, with the request
                     // headers that came with it (the old ones belong to the dead link), and
@@ -1781,7 +1862,7 @@ mod unit {
     use crate::offline::tests::snapshot;
 
     fn job(id: &str) -> FinalizeJob {
-        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, pack_path: None, group: None }
+        FinalizeJob { id: id.into(), meta: snapshot("tt1", "movie", "Moved", Some(2001), None, None), mid: None, size_hint: None, filename: None, description: None, pack_path: None, use_pack_path: true, group: None }
     }
 
     /// A finished file is in the library only together with its record.
@@ -1818,5 +1899,21 @@ mod unit {
         // Nothing downloaded: an error, no panic.
         std::fs::remove_file(staging.join("other.mkv.part")).unwrap();
         assert!(move_into_library(&offline, &staging, &job("d1"), |_, _| Ok(true)).is_err());
+    }
+
+    #[test]
+    fn description_hint_is_used_when_filename_is_missing_and_staging_name_is_generic() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (ctx, _events) = crate::offline::tests::test_ctx(tmp.path());
+        let offline = Offline::open(ctx.clone()).unwrap();
+        let downloads = ctx.downloads_dir.clone();
+        let staging = paths::staging_dir(&downloads, "d2");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("videoplayback.mkv"), vec![2u8; 2048]).unwrap();
+
+        let mut j = job("d2");
+        j.description = Some("1080p • 2.4 GB\nMoved.2001.1080p.WEB.x265-GRP.mkv".into());
+        let moved = move_into_library(&offline, &staging, &j, |_, _| Ok(true)).unwrap();
+        assert!(moved.ends_with("Movies/Moved (2001)/Moved.2001.1080p.WEB.x265-GRP.mkv"), "{moved}");
     }
 }
