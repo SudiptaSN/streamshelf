@@ -68,8 +68,32 @@ const TRACKERS: [&str; 6] = [
 
 /// A tracker on the web is asked again after this long (the usual time).
 const TRACKER_INTERVAL: Duration = Duration::from_secs(30 * 60);
-/// More are not asked: a list of thousands would make everybody's phone flood somebody's server.
+/// Default tracker cap when no torrent options are configured.
 const DEFAULT_MAX_TRACKERS: usize = 100;
+
+/// Resolves tracker limit: `<= 0` means unlimited (`usize::MAX`).
+pub(super) fn resolve_max_trackers(raw: i32) -> usize {
+    if raw <= 0 { usize::MAX } else { raw as usize }
+}
+
+/// Resolves peer limit for `librqbit`'s `Semaphore`: `<= 0` means unlimited (`Semaphore::MAX_PERMITS`).
+pub(super) fn resolve_peer_limit(raw: i32) -> usize {
+    if raw <= 0 {
+        tokio::sync::Semaphore::MAX_PERMITS
+    } else {
+        (raw as usize).min(tokio::sync::Semaphore::MAX_PERMITS)
+    }
+}
+
+/// Resolves parallel torrent downloads: `<= 0` means unlimited (`usize::MAX`).
+pub(super) fn resolve_max_parallel(raw: i32) -> usize {
+    if raw <= 0 { usize::MAX } else { raw as usize }
+}
+
+/// Resolves peer connect timeout in seconds (floor of 1s, no arbitrary upper cap).
+pub(super) fn resolve_connect_timeout_secs(raw: i32) -> u64 {
+    raw.max(1) as u64
+}
 
 const VIDEO_EXTS: [&str; 12] = ["mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "divx"];
 
@@ -406,11 +430,11 @@ impl Torrents {
         let opts = self.ctx.torrent_options();
         let max_trackers = opts
             .as_ref()
-            .map(|o| o.max_trackers.clamp(10, 200) as usize)
+            .map(|o| resolve_max_trackers(o.max_trackers))
             .unwrap_or(DEFAULT_MAX_TRACKERS);
         let peer_limit = opts
             .as_ref()
-            .map(|o| o.peer_limit.clamp(10, 500) as usize)
+            .map(|o| resolve_peer_limit(o.peer_limit))
             .unwrap_or(if self.ctx.is_metered() { 100 } else { 250 });
         let cached_info = self.folders.info(hash);
         let is_private = cached_info
@@ -490,7 +514,7 @@ impl Torrents {
         std::fs::create_dir_all(self.folders.root())?;
         let opts = self.ctx.torrent_options();
         let dht_enabled = self.rules.public && opts.as_ref().is_none_or(|o| o.dht_enabled);
-        let connect_timeout = Duration::from_secs(opts.as_ref().map(|o| o.connect_timeout_secs.clamp(1, 15) as u64).unwrap_or(3));
+        let connect_timeout = Duration::from_secs(opts.as_ref().map(|o| resolve_connect_timeout_secs(o.connect_timeout_secs)).unwrap_or(3));
         let options = SessionOptions {
             dht: dht_enabled.then(|| directory(&self.ctx.data_dir)),
             // Enable TCP + uTP listener on an ephemeral port with UPnP for public torrents to maximize
@@ -552,7 +576,7 @@ impl Torrents {
     }
 
     pub(crate) fn max_parallel(&self) -> usize {
-        self.ctx.torrent_options().map(|o| o.max_parallel.clamp(1, 12) as usize).unwrap_or(4)
+        self.ctx.torrent_options().map(|o| resolve_max_parallel(o.max_parallel)).unwrap_or(4)
     }
 
     pub(crate) fn seed_after_finish(&self) -> bool {
@@ -615,7 +639,7 @@ impl Torrents {
         let opts = self.ctx.torrent_options();
         let max_trackers = opts
             .as_ref()
-            .map(|o| o.max_trackers.clamp(10, 200) as usize)
+            .map(|o| resolve_max_trackers(o.max_trackers))
             .unwrap_or(DEFAULT_MAX_TRACKERS);
         let cfg_trackers = opts.as_ref().map(|o| o.extra_trackers.as_slice()).unwrap_or(&[]);
         let mut seen = HashSet::new();

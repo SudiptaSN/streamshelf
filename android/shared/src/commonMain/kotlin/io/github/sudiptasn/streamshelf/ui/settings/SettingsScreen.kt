@@ -269,10 +269,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         app.setTorrentPrefs(torrentPrefs.copy(httpAutoTune = it, speedProfile = SpeedProfile.CUSTOM))
                     }
                     if (!torrentPrefs.httpAutoTune) {
-                        IntChoiceRow("HTTP parallel files", TorrentPrefs.HTTP_PARALLEL_CHOICES, torrentPrefs.httpParallelFiles, { "$it" }, min = 1, max = 16) {
+                        IntChoiceRow("HTTP parallel files", TorrentPrefs.HTTP_PARALLEL_CHOICES, torrentPrefs.httpParallelFiles, { "$it" }, min = 1, max = null) {
                             app.setTorrentPrefs(torrentPrefs.copy(httpParallelFiles = it, speedProfile = SpeedProfile.CUSTOM))
                         }
-                        IntChoiceRow("HTTP connections / file", TorrentPrefs.HTTP_CONNS_CHOICES, torrentPrefs.httpConnsPerFile, { "$it" }, min = 1, max = 32) {
+                        IntChoiceRow("HTTP connections / file", TorrentPrefs.HTTP_CONNS_CHOICES, torrentPrefs.httpConnsPerFile, { "$it" }, min = 1, max = null) {
                             app.setTorrentPrefs(torrentPrefs.copy(httpConnsPerFile = it, speedProfile = SpeedProfile.CUSTOM))
                         }
                     }
@@ -295,13 +295,19 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                         "Custom extra trackers",
                         value = torrentPrefs.customTrackers.lines().count { it.isNotBlank() }.takeIf { it > 0 }?.let { "$it added" } ?: "None",
                     ) { showCustomTrackers = true }
-                    IntChoiceRow("Max peers per torrent", TorrentPrefs.PEER_CHOICES, torrentPrefs.peerLimit, { "$it" }, min = 10, max = 500) {
+                    IntChoiceRow(
+                        "Max peers per torrent", TorrentPrefs.PEER_CHOICES, torrentPrefs.peerLimit,
+                        { if (it == 0) "Unlimited" else "$it" }, min = 0, max = null, zeroNote = "0 = Unlimited",
+                    ) {
                         app.setTorrentPrefs(torrentPrefs.copy(peerLimit = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    IntChoiceRow("Parallel torrent files", TorrentPrefs.PARALLEL_CHOICES, torrentPrefs.maxParallelTorrents, { "$it" }, min = 1, max = 12) {
+                    IntChoiceRow(
+                        "Parallel torrent files", TorrentPrefs.PARALLEL_CHOICES, torrentPrefs.maxParallelTorrents,
+                        { if (it == 0) "Unlimited" else "$it" }, min = 0, max = null, zeroNote = "0 = Unlimited",
+                    ) {
                         app.setTorrentPrefs(torrentPrefs.copy(maxParallelTorrents = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    IntChoiceRow("Peer connect timeout", TorrentPrefs.TIMEOUT_CHOICES, torrentPrefs.connectTimeoutSecs, { "${it}s" }, min = 1, max = 15, unit = "s") {
+                    IntChoiceRow("Peer connect timeout", TorrentPrefs.TIMEOUT_CHOICES, torrentPrefs.connectTimeoutSecs, { "${it}s" }, min = 1, max = null, unit = "s") {
                         app.setTorrentPrefs(torrentPrefs.copy(connectTimeoutSecs = it, speedProfile = SpeedProfile.CUSTOM))
                     }
                     IntChoiceRow(
@@ -317,7 +323,10 @@ fun SettingsScreen(app: AppViewModel, addons: AddonsViewModel, onSignIn: () -> U
                     ) {
                         app.setTorrentPrefs(torrentPrefs.copy(downloadLimitKbps = it, speedProfile = SpeedProfile.CUSTOM))
                     }
-                    IntChoiceRow("Max trackers / torrent", TorrentPrefs.TRACKER_CAP_CHOICES, torrentPrefs.maxTrackers, { "$it" }, min = 10, max = 200) {
+                    IntChoiceRow(
+                        "Max trackers / torrent", TorrentPrefs.TRACKER_CAP_CHOICES, torrentPrefs.maxTrackers,
+                        { if (it == 0) "Unlimited" else "$it" }, min = 0, max = null, zeroNote = "0 = Unlimited",
+                    ) {
                         app.setTorrentPrefs(torrentPrefs.copy(maxTrackers = it, speedProfile = SpeedProfile.CUSTOM))
                     }
                     SwitchRow("Enable DHT", torrentPrefs.dhtEnabled) {

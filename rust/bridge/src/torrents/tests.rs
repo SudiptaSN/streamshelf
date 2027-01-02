@@ -957,3 +957,24 @@ fn external_torrent_single_subfolder_file_keeps_organized_destination() {
     assert!(!app.ctx.downloads_dir.join("Subfolder").exists(), "P2-TOR-03: must not place single external torrent pick into pack root Subfolder");
     app.close();
 }
+
+#[test]
+fn torrent_limit_resolvers_allow_unlimited_and_high_custom_values() {
+    assert_eq!(resolve_max_trackers(0), usize::MAX);
+    assert_eq!(resolve_max_trackers(-5), usize::MAX);
+    assert_eq!(resolve_max_trackers(1000), 1000);
+    assert_eq!(resolve_max_trackers(i32::MAX), i32::MAX as usize);
+
+    assert_eq!(resolve_peer_limit(0), tokio::sync::Semaphore::MAX_PERMITS);
+    assert_eq!(resolve_peer_limit(-1), tokio::sync::Semaphore::MAX_PERMITS);
+    assert_eq!(resolve_peer_limit(2000), 2000);
+    assert_eq!(resolve_peer_limit(i32::MAX), (i32::MAX as usize).min(tokio::sync::Semaphore::MAX_PERMITS));
+
+    assert_eq!(resolve_max_parallel(0), usize::MAX);
+    assert_eq!(resolve_max_parallel(-2), usize::MAX);
+    assert_eq!(resolve_max_parallel(50), 50);
+
+    assert_eq!(resolve_connect_timeout_secs(0), 1);
+    assert_eq!(resolve_connect_timeout_secs(-3), 1);
+    assert_eq!(resolve_connect_timeout_secs(120), 120);
+}

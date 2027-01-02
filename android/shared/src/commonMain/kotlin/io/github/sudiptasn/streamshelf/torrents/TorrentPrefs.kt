@@ -132,30 +132,30 @@ data class TorrentPrefs(
         enabled = true,
         accepted = true,
         mobileData = mobileData,
-        peerLimit = peerLimit.coerceIn(10, 500),
-        maxParallel = maxParallelTorrents.coerceIn(1, 12),
-        connectTimeoutSecs = connectTimeoutSecs.coerceIn(1, 15),
+        peerLimit = peerLimit.coerceAtLeast(0),
+        maxParallel = maxParallelTorrents.coerceAtLeast(0),
+        connectTimeoutSecs = connectTimeoutSecs.coerceAtLeast(1),
         uploadLimitKbps = uploadLimitKbps.coerceAtLeast(0),
         downloadLimitKbps = downloadLimitKbps.coerceAtLeast(0),
         dhtEnabled = dhtEnabled,
         seedAfterFinish = seedAfterFinish,
-        maxTrackers = maxTrackers.coerceIn(10, 200),
+        maxTrackers = maxTrackers.coerceAtLeast(0),
         extraTrackers = mergedTrackers(),
     )
 
     fun engineOptions() = DownloadEngineOptions(
-        parallelFiles = httpParallelFiles.coerceIn(1, 16),
-        connectionsPerFile = httpConnsPerFile.coerceIn(1, 32),
+        parallelFiles = httpParallelFiles.coerceAtLeast(1),
+        connectionsPerFile = httpConnsPerFile.coerceAtLeast(1),
         autoTune = httpAutoTune,
     )
 
     companion object {
-        val PEER_CHOICES = listOf(60, 120, 180, 250, 350, 500)
-        val PARALLEL_CHOICES = listOf(1, 2, 4, 6, 8, 12)
+        val PEER_CHOICES = listOf(0, 60, 120, 180, 250, 350, 500)
+        val PARALLEL_CHOICES = listOf(0, 1, 2, 4, 6, 8, 12)
         val TIMEOUT_CHOICES = listOf(2, 3, 4, 5, 8, 12)
         val UPLOAD_KBPS_CHOICES = listOf(0, 250, 500, 1000, 2500, 5000)
         val DOWNLOAD_KBPS_CHOICES = listOf(0, 1024, 2560, 5120, 10240, 20480)
-        val TRACKER_CAP_CHOICES = listOf(30, 60, 100, 120, 150, 200)
+        val TRACKER_CAP_CHOICES = listOf(0, 30, 60, 100, 120, 150, 200)
         val HTTP_PARALLEL_CHOICES = listOf(2, 3, 4, 6, 8, 12)
         val HTTP_CONNS_CHOICES = listOf(4, 8, 12, 16, 24, 32)
     }

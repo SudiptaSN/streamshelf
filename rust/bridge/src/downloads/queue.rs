@@ -39,8 +39,8 @@ pub(super) fn fastdl_settings(opts: &DownloadEngineOptions) -> Settings {
         Mode::InOrder { files: 3, connections: 12 }
     } else {
         Mode::Fixed {
-            parallel: opts.parallel_files.clamp(1, 16) as usize,
-            connections: opts.connections_per_file.clamp(1, 32) as usize,
+            parallel: opts.parallel_files.max(1) as usize,
+            connections: opts.connections_per_file.max(1) as usize,
         }
     };
     Settings { mode, retries: RETRIES }
@@ -1915,5 +1915,22 @@ mod unit {
         j.description = Some("1080p • 2.4 GB\nMoved.2001.1080p.WEB.x265-GRP.mkv".into());
         let moved = move_into_library(&offline, &staging, &j, |_, _| Ok(true)).unwrap();
         assert!(moved.ends_with("Movies/Moved (2001)/Moved.2001.1080p.WEB.x265-GRP.mkv"), "{moved}");
+    }
+
+    #[test]
+    fn fastdl_settings_passes_high_custom_limits_without_bridge_cap() {
+        let s = fastdl_settings(&DownloadEngineOptions {
+            parallel_files: 64,
+            connections_per_file: 128,
+            auto_tune: false,
+        });
+        assert_eq!(s.mode, Mode::Fixed { parallel: 64, connections: 128 });
+
+        let floored = fastdl_settings(&DownloadEngineOptions {
+            parallel_files: 0,
+            connections_per_file: -3,
+            auto_tune: false,
+        });
+        assert_eq!(floored.mode, Mode::Fixed { parallel: 1, connections: 1 });
     }
 }

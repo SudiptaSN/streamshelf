@@ -171,4 +171,47 @@ class TorrentGateTest {
         assertFalse(isTorrentAddress("https://files.example/v.mkv"))
         assertFalse(isTorrentAddress("/storage/emulated/0/video.mkv"))
     }
+
+    @Test
+    fun customAndUnlimitedTorrentAndEngineLimitsAreNotCapped() {
+        val high = TorrentPrefs(
+            peerLimit = 2000,
+            maxParallelTorrents = 50,
+            connectTimeoutSecs = 120,
+            uploadLimitKbps = 50_000,
+            downloadLimitKbps = 100_000,
+            maxTrackers = 1000,
+            httpParallelFiles = 64,
+            httpConnsPerFile = 128,
+        )
+        store.save(high)
+        val reloaded = store.load()
+        val opts = reloaded.options()
+        assertEquals(2000, opts.peerLimit)
+        assertEquals(50, opts.maxParallel)
+        assertEquals(120, opts.connectTimeoutSecs)
+        assertEquals(50_000, opts.uploadLimitKbps)
+        assertEquals(100_000, opts.downloadLimitKbps)
+        assertEquals(1000, opts.maxTrackers)
+        val eng = reloaded.engineOptions()
+        assertEquals(64, eng.parallelFiles)
+        assertEquals(128, eng.connectionsPerFile)
+
+        val unlimited = TorrentPrefs(
+            peerLimit = 0,
+            maxParallelTorrents = 0,
+            connectTimeoutSecs = 0,
+            maxTrackers = 0,
+            httpParallelFiles = 0,
+            httpConnsPerFile = 0,
+        )
+        val uOpts = unlimited.options()
+        assertEquals(0, uOpts.peerLimit)
+        assertEquals(0, uOpts.maxParallel)
+        assertEquals(1, uOpts.connectTimeoutSecs)
+        assertEquals(0, uOpts.maxTrackers)
+        val uEng = unlimited.engineOptions()
+        assertEquals(1, uEng.parallelFiles)
+        assertEquals(1, uEng.connectionsPerFile)
+    }
 }
